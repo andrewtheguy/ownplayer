@@ -148,9 +148,15 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // 409 is the only authoritative "session gone" signal; everything else is transient.
+  // `token` is the one the failed request carried. Two requests can be out at
+  // once (the heartbeat, a progress write, a check from the status page), and
+  // the later answer may arrive after a takeover: it is about a token this tab
+  // no longer holds, so it changes nothing here.
   const handleSessionError = useCallback(
-    (e: unknown): 'displaced' | 'transient' | 'error' => {
-      if (e instanceof ApiError && e.status === 409) {
+    (e: unknown, token: string): 'displaced' | 'transient' => {
+      const gone = e instanceof ApiError && e.status === 409
+      if (tokenRef.current !== token) return gone ? 'displaced' : 'transient'
+      if (gone) {
         tokenRef.current = null
         clearStoredToken()
         setStatus('displaced')
@@ -158,14 +164,8 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
         setTransientError(null)
         return 'displaced'
       }
-      const message = e instanceof Error ? e.message : String(e)
-      if (tokenRef.current != null) {
-        setTransientError(message)
-        return 'transient'
-      }
-      setStatus('error')
-      setError(message)
-      return 'error'
+      setTransientError(e instanceof Error ? e.message : String(e))
+      return 'transient'
     },
     [],
   )
@@ -183,10 +183,10 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     if (!token) return 'inactive'
     try {
       await playerApi.validate(token)
-      setTransientError(null)
+      if (tokenRef.current === token) setTransientError(null)
       return 'ok'
     } catch (e) {
-      return handleSessionError(e)
+      return handleSessionError(e, token)
     }
   }, [handleSessionError])
 
@@ -210,7 +210,7 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
         noteProgressSaved()
         return 'ok'
       } catch (e) {
-        return handleSessionError(e)
+        return handleSessionError(e, token)
       }
     },
     [handleSessionError, noteProgressSaved],
