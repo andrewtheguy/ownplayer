@@ -63,7 +63,8 @@ its command is `s3player server`, overridable at run time (e.g. `s3player index`
 
 ## P2P (experimental)
 
-The [Apple app](https://github.com/andrewtheguy/s3player-app) can reach the
+The [Apple app](https://github.com/andrewtheguy/s3player-app) and the
+[Windows app](https://github.com/andrewtheguy/s3player-windows) can reach the
 server without a public URL. With `--p2p`, the server also listens on
 [iroh](https://www.iroh.computer): the app dials the server's endpoint ID, and
 the two connect directly where the networks allow it and through a public relay
@@ -88,8 +89,8 @@ anyone who has it can reach the sign-in, as with a URL, so the password is
 still what protects the server.
 
 The server needs outbound internet access, to register with n0's public relays
-and address lookup. It also announces itself over mDNS, which lets the Mac app
-find it on the same network with no relay; iOS does not allow an app mDNS
+and address lookup. It also announces itself over mDNS, which lets the Mac and
+Windows apps find it on the same network with no relay; iOS does not allow an app mDNS
 without a special entitlement, so the iOS app always uses the address lookup.
 In a container, mDNS only works with host networking.
 
@@ -140,8 +141,10 @@ so `Cargo.lock` picks it up, commit both, merge to `main`,
 then run the **Release** workflow (`.github/workflows/release.yml`) from the
 Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
 the frontend once, builds Linux (x86_64, arm64) and macOS (arm64) binaries,
-publishes them as a GitHub release together with the Apple app's P2P core
-(`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
+publishes them as a GitHub release together with the apps' P2P core
+(`libs3player-apple.xcframework.zip` for the Apple app, see `build-apple.sh`,
+and `s3player-p2p-windows.dll.zip` for the Windows app, see
+`build-windows.ps1`), and pushes
 multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
 marks the release as a prerelease and skips the `latest` image tag.
 
