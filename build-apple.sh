@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 #
 # Build the P2P client core (crates/s3player-p2p) for the Apple app: a static
-# library for iOS devices, the iOS Simulator (Apple Silicon hosts) and macOS
-# (universal: the Mac app is released for Apple Silicon and Intel), bundled
-# with its C header into dist/apple/libs3player-app.xcframework.
+# library for iOS devices, the iOS Simulator and macOS, all Apple Silicon
+# only, bundled with its C header into dist/apple/libs3player-app.xcframework.
 #
 # The sibling app (../s3player-app) links it through its own Swift package: by
 # default the copy a release of this repo publishes
@@ -18,10 +17,7 @@
 set -euo pipefail
 
 PROFILE="${1:-release}"
-# One xcframework slice each, except the two macOS targets, which are joined
-# into one universal library: a slice is a platform, not an architecture.
-IOS_TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
-MACOS_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
+TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
 # The app's deployment targets (../s3player-app/project.yml). A library built
 # for a newer OS than the app's makes the linker warn.
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.4}"
@@ -44,8 +40,8 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
 DIST="$SCRIPT_DIR/dist/apple"
 XCFRAMEWORK="$DIST/libs3player-app.xcframework"
 
-build() {
-  local target=$1
+libraries=()
+for target in "${TARGETS[@]}"; do
   if ! rustup target list --installed | grep -q "^${target}$"; then
     echo "Installing Rust target ${target}..."
     rustup target add "$target"
@@ -53,23 +49,8 @@ build() {
   echo "Building libs3player_p2p.a [$PROFILE] for $target ..."
   # shellcheck disable=SC2086  # CARGO_FLAGS is empty or one word
   cargo build -p s3player-p2p --lib --locked ${CARGO_FLAGS} --target "$target"
-}
-
-libraries=()
-for target in "${IOS_TARGETS[@]}"; do
-  build "$target"
   libraries+=(-library "${TARGET_DIR}/${target}/${OUT_SUBDIR}/libs3player_p2p.a" -headers "$HEADERS")
 done
-
-macos_libraries=()
-for target in "${MACOS_TARGETS[@]}"; do
-  build "$target"
-  macos_libraries+=("${TARGET_DIR}/${target}/${OUT_SUBDIR}/libs3player_p2p.a")
-done
-MACOS_UNIVERSAL="${TARGET_DIR}/apple-macos-universal/${OUT_SUBDIR}/libs3player_p2p.a"
-mkdir -p "$(dirname "$MACOS_UNIVERSAL")"
-lipo -create "${macos_libraries[@]}" -output "$MACOS_UNIVERSAL"
-libraries+=(-library "$MACOS_UNIVERSAL" -headers "$HEADERS")
 
 echo "Creating $(basename "$XCFRAMEWORK") ..."
 mkdir -p "$DIST"
