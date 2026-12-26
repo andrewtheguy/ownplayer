@@ -142,7 +142,7 @@ The indexer is safe to re-run: every write is an upsert or a conditional update.
 /shows/:show_id/:year          → MonthsPage
 /shows/:show_id/:year/:month   → EpisodesPage
 /player/:episode_id            → PlayerPage
-/status                        → StatusPage     (version, last progress save, API URL, P2P endpoint ID)
+/status                        → StatusPage     (version, API URL, P2P endpoint ID, asked for again by a button; player session, with a check-now button; last progress save)
 ```
 
 In release builds the SPA is embedded in the binary and served by `assets::static_handler`, which answers any path that is not a bundled file with `index.html`. That is how deep links survive a hard refresh.

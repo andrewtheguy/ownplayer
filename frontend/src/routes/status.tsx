@@ -1,13 +1,97 @@
-import { Check, Copy } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { Check, Copy, RefreshCw } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { apiUrl, type StatusResponse } from '@/lib/api'
+import { apiFetch, apiUrl, type StatusResponse } from '@/lib/api'
 import {
   PLAYER_SESSION_STATUS_LABEL,
   usePlayerSession,
 } from '@/lib/playerSession'
 import { useDocumentTitle } from '@/lib/use-document-title'
-import { useFetch } from '@/lib/use-fetch'
+import { cn } from '@/lib/utils'
+
+/**
+ * What the server says of itself, asked for when the page opens and again by
+ * `reload`, which keeps the last answer on screen until the next one is in.
+ */
+function useServerStatus() {
+  const [state, setState] = useState<{
+    data: StatusResponse | null
+    error: string | null
+    loading: boolean
+  }>({ data: null, error: null, loading: true })
+  // Numbers the requests, so only the latest one's answer is shown.
+  const latest = useRef(0)
+
+  const reload = useCallback(() => {
+    latest.current += 1
+    const request = latest.current
+    setState((prev) => ({ ...prev, loading: true }))
+    apiFetch<StatusResponse>('/status')
+      .then((data) => {
+        if (latest.current !== request) return
+        setState({ data, error: null, loading: false })
+      })
+      .catch((e: unknown) => {
+        if (latest.current !== request) return
+        const error = e instanceof Error ? e.message : String(e)
+        setState({ data: null, error, loading: false })
+      })
+  }, [])
+
+  useEffect(() => {
+    reload()
+    return () => {
+      latest.current += 1
+    }
+  }, [reload])
+
+  return { ...state, reload }
+}
+
+/** A small button that asks for one part of the page again. */
+function RefreshButton({
+  label,
+  busy,
+  onClick,
+}: {
+  label: string
+  busy: boolean
+  onClick: () => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      disabled={busy}
+      onClick={onClick}
+    >
+      <RefreshCw className={cn(busy && 'animate-spin')} />
+    </Button>
+  )
+}
+
+function Section({
+  title,
+  action,
+  children,
+}: {
+  title: string
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="mb-6">
+      <div className="mb-2 flex h-6 items-center gap-2">
+        <h2 className="text-sm font-medium">{title}</h2>
+        {action}
+      </div>
+      <dl className="divide-y rounded-lg border">{children}</dl>
+    </section>
+  )
+}
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
@@ -63,36 +147,37 @@ function Copyable({ text, label }: { text: string; label: string }) {
 
 export function StatusPage() {
   useDocumentTitle('Status')
-  const { data, error, loading } = useFetch<StatusResponse>('/status')
+  const { data, error, loading, reload } = useServerStatus()
   const {
     status: sessionStatus,
     transientError,
     lastProgressSavedAt,
+    validate,
   } = usePlayerSession()
+  const [checkingSession, setCheckingSession] = useState(false)
   const origin = window.location.origin
-  // Shown while the server's answer is on its way, or instead of it.
-  const pending = loading ? 'Loading…' : `Unavailable: ${error}`
+  // Shown until the server has answered, or instead of its answer.
+  const pending = error ? `Unavailable: ${error}` : 'Loading…'
+
+  const checkSession = () => {
+    setCheckingSession(true)
+    void validate().finally(() => setCheckingSession(false))
+  }
 
   return (
     <>
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Status</h1>
-      <dl className="divide-y rounded-lg border">
+      <Section
+        title="Server"
+        action={
+          <RefreshButton
+            label="Ask the server again"
+            busy={loading}
+            onClick={reload}
+          />
+        }
+      >
         <Row label="Version">{data ? data.version : pending}</Row>
-        <Row label="Player session">
-          {PLAYER_SESSION_STATUS_LABEL[sessionStatus]}
-        </Row>
-        <Row
-          label="Last progress saved"
-          note={
-            transientError
-              ? `The latest request failed: ${transientError}`
-              : 'When the server last accepted a playback position from this tab.'
-          }
-        >
-          {lastProgressSavedAt != null
-            ? new Date(lastProgressSavedAt).toLocaleString()
-            : 'Not in this tab yet'}
-        </Row>
         <Row
           label="API URL"
           note={`The app's API URL sign-in takes this address. Requests go to ${origin}${apiUrl('')}.`}
@@ -120,7 +205,41 @@ export function StatusPage() {
             pending
           )}
         </Row>
-      </dl>
+      </Section>
+      <Section title="This tab">
+        <Row
+          label="Player session"
+          note={
+            sessionStatus === 'active'
+              ? 'Checked with the server every 30 seconds while the tab is in view.'
+              : undefined
+          }
+        >
+          <span className="flex items-center gap-2">
+            {PLAYER_SESSION_STATUS_LABEL[sessionStatus]}
+            {/* Only a session this tab holds can be asked about. */}
+            {sessionStatus === 'active' && (
+              <RefreshButton
+                label="Check the session with the server now"
+                busy={checkingSession}
+                onClick={checkSession}
+              />
+            )}
+          </span>
+        </Row>
+        <Row
+          label="Last progress saved"
+          note={
+            transientError
+              ? `The latest request failed: ${transientError}`
+              : 'When the server last accepted a playback position from this tab.'
+          }
+        >
+          {lastProgressSavedAt != null
+            ? new Date(lastProgressSavedAt).toLocaleString()
+            : 'Not in this tab yet'}
+        </Row>
+      </Section>
     </>
   )
 }
