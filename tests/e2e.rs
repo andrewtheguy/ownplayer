@@ -863,6 +863,16 @@ async fn auth_gate_login_flows() {
         );
     }
 
+    // What a client's status view shows of the server: no endpoint without
+    // `--p2p`.
+    assert_eq!(
+        server.get_json("/api/v1/status").await,
+        (
+            StatusCode::OK,
+            json!({ "version": env!("CARGO_PKG_VERSION"), "p2p_endpoint_id": null })
+        )
+    );
+
     drop(server);
     fx.cleanup().await;
 }
@@ -1494,6 +1504,20 @@ async fn p2p_serves_the_api_behind_the_same_password() {
             { "id": "rthk-radio1", "show_count": 2 },
             { "id": "rthk-radio2", "show_count": 1 },
         ] })
+    );
+
+    // The status a client shows names this endpoint, whichever way it asks.
+    let expected = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "p2p_endpoint_id": server_key.public().to_string(),
+    });
+    assert_eq!(
+        send_json(get("/api/v1/status")).await,
+        (StatusCode::OK, expected.clone())
+    );
+    assert_eq!(
+        server.get_json("/api/v1/status").await,
+        (StatusCode::OK, expected)
     );
 
     let audio_path = format!("/api/v1/shows/episodes/{m4a}/audio");

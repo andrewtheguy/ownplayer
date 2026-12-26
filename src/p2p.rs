@@ -131,8 +131,9 @@ mod tests {
 
     use axum::serve::Listener;
     use reqwest::StatusCode;
-    use s3player_p2p::client::{ClientConfig, Session, State};
+    use s3player_p2p::client::{ClientConfig, Session, Snapshot, State};
     use s3player_p2p::iroh::EndpointAddr;
+    use s3player_p2p::paths::ConnPathKind;
     use serde_json::{Value, json};
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpStream;
@@ -249,6 +250,43 @@ mod tests {
 
         session.stop().await;
         server.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_has_the_paths_of_a_live_connection_only() {
+        let (server, addr) = start_server().await;
+        let session = start_client(addr).await;
+        // Asking does not connect.
+        assert_eq!(
+            session.snapshot(),
+            Snapshot {
+                state: State::Connecting,
+                paths: Vec::new()
+            }
+        );
+
+        session.wait_connected(Duration::from_secs(20)).await;
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.state, State::Connected);
+        // Without relays there is the one direct path, to loopback.
+        let [path] = snapshot.paths.as_slice() else {
+            panic!("expected one path, got {:?}", snapshot.paths);
+        };
+        assert_eq!(path.kind, ConnPathKind::Direct);
+        assert!(path.selected);
+        assert!(path.display.starts_with("Direct 127.0.0.1:"), "{path:?}");
+
+        // A connection the server closed has no paths, before any request
+        // has found that out.
+        server.close().await;
+        assert_eq!(
+            session.snapshot(),
+            Snapshot {
+                state: State::Connecting,
+                paths: Vec::new()
+            }
+        );
+        session.stop().await;
     }
 
     #[tokio::test]

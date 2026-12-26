@@ -54,6 +54,7 @@ For standalone native, mobile, desktop, or CLI clients the JSON API is sufficien
 - **Identity** — the server's endpoint ID is the public half of `P2P_SECRET_KEY`, which therefore has to be set and kept. A client dials it and never accepts connections itself.
 - **Finding each other** — the server uses iroh's n0 preset: it registers with n0's public relays, publishes its relay address to n0's DNS, and announces itself over mDNS. A client resolves the endpoint ID through n0's DNS, and the Mac app also looks on the local network over mDNS. iOS has no mDNS: iroh's sends raw multicast, which iOS refuses without the `com.apple.developer.networking.multicast` entitlement, so the dependency is compiled out there. Connections start on the relay and move to a direct path when hole punching succeeds; `P2P_PORT` fixes the server's UDP port for a firewall rule.
 - **The app's side** — `crates/s3player-p2p/src/client.rs`: a loopback TCP listener on a random port, each of whose connections is copied onto a stream of its own. The app's HTTP stack talks to `http://127.0.0.1:<port>` and is otherwise unchanged. The iroh connection is made on demand and replaced when it dies; while the server cannot be reached, local connections are closed unanswered, which the app sees as a transport error. The bridge copies bytes and checks nothing, and any process on the device can connect to it, which gives that process what it would have over a URL: the sign-in.
+- **Status** — `GET /api/v1/status` gives the endpoint ID, which the web UI's status page shows for copying into the app. The app's own status sheet shows how its connection reaches the server: `Session::snapshot` (`crates/s3player-p2p/src/paths.rs`) lists the connection's open paths, each direct or through a relay, with the one traffic goes over marked. It is read when asked for; nothing watches the connection.
 - **Packaging** — the crate is a static library with a C interface (`src/ffi.rs`, declared by hand in `apple/s3player_p2p.h`). `build-apple.sh` builds it for iOS, the iOS Simulator and macOS into `dist/apple/libs3player-app.xcframework`; the release workflow publishes that as `libs3player-apple.xcframework.zip`, which the app pins by URL and checksum.
 
 ### Public API
@@ -72,6 +73,7 @@ Clients hold the version in one place and move with the server: `API_BASE` in `f
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
 | `POST /api/v1/auth/login` | none | `{"password"}` → `{"token"}`; 401 `wrong_password` |
+| `GET /api/v1/status` | site | `{"version", "p2p_endpoint_id"}`: the server's version and its iroh endpoint ID, `null` without `--p2p` |
 | `GET /api/v1/shows/stations` | site | Stations with show counts |
 | `GET /api/v1/shows/stations/{station}/shows` | site | Shows of a station with episode counts and favorite flag |
 | `GET /api/v1/shows/favorites` | site | Favorite shows, latest-aired first |
@@ -140,6 +142,7 @@ The indexer is safe to re-run: every write is an upsert or a conditional update.
 /shows/:show_id/:year          → MonthsPage
 /shows/:show_id/:year/:month   → EpisodesPage
 /player/:episode_id            → PlayerPage
+/status                        → StatusPage     (version, last progress save, API URL, P2P endpoint ID)
 ```
 
 In release builds the SPA is embedded in the binary and served by `assets::static_handler`, which answers any path that is not a bundled file with `index.html`. That is how deep links survive a hard refresh.
@@ -161,6 +164,7 @@ In release builds the SPA is embedded in the binary and served by `assets::stati
   - State machine: `inactive → pending → active | displaced | error`. Transient call failures (network, 5xx) keep the active session and surface a non-blocking `transientError`; only HTTP 409 flips to `displaced`.
   - A periodic heartbeat calls `validate` while paused.
   - Exposes `postProgress` (which carries the `completed` flag) and `claim`.
+  - Keeps `lastProgressSavedAt`, when the server last accepted a progress write from this tab (mirrored to `sessionStorage`, key `s3player.last_progress_saved_at`), for the status page.
 
 ### Build / dev
 

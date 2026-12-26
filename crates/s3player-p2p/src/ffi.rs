@@ -16,7 +16,7 @@ use anyhow::Context;
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
-use crate::client::{ClientConfig, Session, State};
+use crate::client::{ClientConfig, Session, Snapshot, State};
 use crate::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
 
 /// A running session: the value behind the pointer the app holds.
@@ -38,6 +38,14 @@ unsafe fn from_c<'a>(text: *const c_char) -> anyhow::Result<&'a str> {
     unsafe { CStr::from_ptr(text) }
         .to_str()
         .context("argument is not UTF-8")
+}
+
+fn state_name(state: State) -> &'static str {
+    match state {
+        State::Connecting => "connecting",
+        State::Connected => "connected",
+        State::Unreachable => "unreachable",
+    }
 }
 
 fn state_code(state: State) -> i32 {
@@ -161,6 +169,43 @@ pub unsafe extern "C" fn s3player_p2p_state(handle: *const Handle) -> i32 {
     state_code(unsafe { &*handle }.session.state())
 }
 
+/// Where the connection stands and how it reaches the server right now, for
+/// a status view, as JSON:
+///
+/// ```json
+/// { "state": "connected",
+///   "paths": [
+///     { "kind": "direct", "display": "Direct 192.0.2.7:52186 (rtt 12ms)", "selected": true },
+///     { "kind": "relay", "display": "Relay https://… (rtt 42ms)", "selected": false } ] }
+/// ```
+///
+/// `state` is `connecting`, `connected` or `unreachable`. `paths` has every
+/// open path of the connection, empty unless connected; `kind` is `direct`,
+/// `relay` or `other`, and `selected` marks the one traffic goes over. It is
+/// a snapshot: nothing connects or waits for it.
+///
+/// # Safety
+/// As [`s3player_p2p_port`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_connection(handle: *const Handle) -> *mut c_char {
+    into_c(snapshot_json(&unsafe { &*handle }.session.snapshot()))
+}
+
+fn snapshot_json(snapshot: &Snapshot) -> String {
+    let paths: Vec<_> = snapshot
+        .paths
+        .iter()
+        .map(|path| {
+            serde_json::json!({
+                "kind": path.kind.as_str(),
+                "display": path.display,
+                "selected": path.selected,
+            })
+        })
+        .collect();
+    serde_json::json!({ "state": state_name(snapshot.state), "paths": paths }).to_string()
+}
+
 /// Tell the session the device's network changed.
 ///
 /// # Safety
@@ -194,5 +239,34 @@ pub unsafe extern "C" fn s3player_p2p_stop(handle: *mut Handle) {
 pub unsafe extern "C" fn s3player_p2p_free_string(text: *mut c_char) {
     if !text.is_null() {
         drop(unsafe { CString::from_raw(text) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::{ConnPath, ConnPathKind};
+
+    #[test]
+    fn a_snapshot_is_written_as_the_json_the_app_reads() {
+        let snapshot = Snapshot {
+            state: State::Connected,
+            paths: vec![ConnPath {
+                kind: ConnPathKind::Relay,
+                display: "Relay https://relay.example/ (rtt 42ms)".to_owned(),
+                selected: true,
+            }],
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&snapshot_json(&snapshot)).unwrap(),
+            serde_json::json!({
+                "state": "connected",
+                "paths": [{
+                    "kind": "relay",
+                    "display": "Relay https://relay.example/ (rtt 42ms)",
+                    "selected": true,
+                }],
+            })
+        );
     }
 }

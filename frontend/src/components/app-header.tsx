@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { type PlayerSessionStatus, usePlayerSession } from '@/lib/playerSession'
-
-const STATUS_LABEL: Record<PlayerSessionStatus, string> = {
-  active: 'Active',
-  pending: 'Pending',
-  inactive: 'Inactive',
-  displaced: 'Displaced',
-  error: 'Error',
-}
+import {
+  PLAYER_SESSION_STATUS_LABEL,
+  type PlayerSessionStatus,
+  usePlayerSession,
+} from '@/lib/playerSession'
 
 const STATUS_DOT: Record<PlayerSessionStatus, string> = {
   active: 'bg-green-500',
@@ -55,12 +51,18 @@ export function AppHeader() {
           s3player
         </Link>
         <div className="flex items-center gap-3">
+          <Link
+            to="/status"
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            Status
+          </Link>
           <span className="flex items-center gap-2 text-sm text-muted-foreground">
             <span
               aria-hidden="true"
               className={`h-2 w-2 rounded-full ${STATUS_DOT[displayStatus]}`}
             />
-            {STATUS_LABEL[displayStatus]}
+            {PLAYER_SESSION_STATUS_LABEL[displayStatus]}
           </span>
           {showTakeOver && (
             <button

@@ -21,6 +21,7 @@ use iroh::{Endpoint, EndpointAddr, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
+use crate::paths::{ConnPath, connection_paths};
 use crate::{ALPN, EndpointConfig, Mdns, Role, bind_endpoint};
 
 /// Dialing the server.
@@ -53,6 +54,14 @@ pub enum State {
     Unreachable,
 }
 
+/// Where the connection stands and how it reaches the server, at one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub state: State,
+    /// The connection's paths; empty unless `state` is `Connected`.
+    pub paths: Vec<ConnPath>,
+}
+
 pub struct Session {
     inner: Arc<Inner>,
     port: u16,
@@ -63,7 +72,15 @@ struct Inner {
     endpoint: Endpoint,
     server: EndpointAddr,
     link: tokio::sync::Mutex<Link>,
-    state: Mutex<State>,
+    status: Mutex<Status>,
+}
+
+/// What a status call reads. Kept outside `link`, whose lock is held for as
+/// long as a dial takes.
+struct Status {
+    state: State,
+    /// The connection of `State::Connected`.
+    conn: Option<Connection>,
 }
 
 /// The connection to the server, behind the lock that makes dialing it
@@ -92,7 +109,10 @@ impl Session {
             endpoint,
             server: config.server,
             link: Default::default(),
-            state: Mutex::new(State::Connecting),
+            status: Mutex::new(Status {
+                state: State::Connecting,
+                conn: None,
+            }),
         });
         let accept_task = tokio::spawn(accept_loop(listener, inner.clone()));
         Ok(Self {
@@ -109,6 +129,27 @@ impl Session {
 
     pub fn state(&self) -> State {
         self.inner.state()
+    }
+
+    /// The state and the connection's paths as they are now. It neither
+    /// connects nor waits for a connection being made.
+    pub fn snapshot(&self) -> Snapshot {
+        let status = self.inner.status.lock().expect("status lock");
+        match &status.conn {
+            // A connection that died is only replaced by the next request.
+            Some(conn) if conn.close_reason().is_some() => Snapshot {
+                state: State::Connecting,
+                paths: Vec::new(),
+            },
+            Some(conn) => Snapshot {
+                state: status.state,
+                paths: connection_paths(conn),
+            },
+            None => Snapshot {
+                state: status.state,
+                paths: Vec::new(),
+            },
+        }
     }
 
     /// Connect to the server now instead of on the first request, and report
@@ -134,11 +175,12 @@ impl Session {
 
 impl Inner {
     fn state(&self) -> State {
-        *self.state.lock().expect("state lock")
+        self.status.lock().expect("status lock").state
     }
 
-    fn set_state(&self, state: State) {
-        *self.state.lock().expect("state lock") = state;
+    /// `conn` is the connection of `State::Connected`, and `None` otherwise.
+    fn set_status(&self, state: State, conn: Option<Connection>) {
+        *self.status.lock().expect("status lock") = Status { state, conn };
     }
 
     /// The live connection to the server, dialing if there is none. `fresh`
@@ -150,7 +192,7 @@ impl Inner {
                 return Some(conn.clone());
             }
             link.conn = None;
-            self.set_state(State::Connecting);
+            self.set_status(State::Connecting, None);
         }
         if !fresh && link.failed_at.is_some_and(|at| at.elapsed() < REDIAL_PAUSE) {
             return None;
@@ -161,7 +203,7 @@ impl Inner {
                 log::info!("p2p: connected to the server");
                 link.conn = Some(conn.clone());
                 link.failed_at = None;
-                self.set_state(State::Connected);
+                self.set_status(State::Connected, Some(conn.clone()));
                 return Some(conn);
             }
             Ok(Err(e)) => format!("{e:#}"),
@@ -169,7 +211,7 @@ impl Inner {
         };
         log::warn!("p2p: could not connect to the server: {failure}");
         link.failed_at = Some(Instant::now());
-        self.set_state(State::Unreachable);
+        self.set_status(State::Unreachable, None);
         // An endpoint that came up before the network did can keep a stale
         // view of it; this makes the next dial look again.
         self.endpoint.network_change().await;
@@ -185,7 +227,7 @@ impl Inner {
             .is_some_and(|current| current.stable_id() == conn.stable_id())
         {
             link.conn = None;
-            self.set_state(State::Connecting);
+            self.set_status(State::Connecting, None);
         }
     }
 }

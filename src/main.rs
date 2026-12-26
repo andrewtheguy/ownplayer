@@ -11,6 +11,7 @@ mod s3;
 mod server;
 mod show_metadata;
 mod shows;
+mod status;
 mod summaries;
 #[cfg(test)]
 mod test_support;

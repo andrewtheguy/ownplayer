@@ -21,6 +21,7 @@ use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 
 pub mod client;
 pub mod ffi;
+pub mod paths;
 
 /// The protocol of a connection: HTTP/1.1 on every bi-directional stream.
 /// Changes with that framing, not with the API version, which stays in the
