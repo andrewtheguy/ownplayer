@@ -79,7 +79,7 @@ s3player server --p2p           # with P2P_SECRET_KEY set; logs the endpoint ID 
 | ---------------- | -------------------------------------------------------------- |
 | `P2P_ENABLED`    | `true` to serve over iroh as well (same as `--p2p`)            |
 | `P2P_SECRET_KEY` | The server's iroh key, from `s3player p2p-keygen`. Required with P2P: the endpoint ID is derived from it, so it must stay the same across restarts |
-| `P2P_PORT`       | Fixed UDP port instead of a random one, for a firewall rule or port forward that makes direct connections more likely |
+| `P2P_PORT`       | Fixed UDP port (IPv4 and IPv6) instead of a random one, for a firewall rule or port forward that makes direct connections more likely |
 
 In the app, choose **P2P** on the sign-in screen and enter the endpoint ID and
 the site password. Sign-in is the same as over a URL: the password is exchanged

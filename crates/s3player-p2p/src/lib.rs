@@ -11,12 +11,12 @@
 //!
 //! [`ffi`] is the C interface the app links (`apple/s3player_p2p.h`).
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
 use anyhow::{Context, bail};
 pub use iroh;
 use iroh::address_lookup::{DnsAddressLookup, PkarrResolver};
-use iroh::endpoint::{default_relay_mode, presets};
+use iroh::endpoint::{BindOpts, default_relay_mode, presets};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 
 pub mod client;
@@ -88,7 +88,7 @@ pub struct EndpointConfig {
     /// n0's relays and address lookup. Off only in tests, which connect by
     /// address.
     pub relay: bool,
-    /// A fixed UDP port instead of a random one.
+    /// A fixed UDP port instead of a random one, on IPv4 and IPv6 alike.
     pub bind_port: Option<u16>,
 }
 
@@ -106,8 +106,16 @@ pub async fn bind_endpoint(config: EndpointConfig) -> anyhow::Result<Endpoint> {
         builder = builder.secret_key(secret_key).alpns(vec![ALPN.to_vec()]);
     }
     if let Some(port) = config.bind_port {
+        // Each replaces iroh's own bind for its family only, so both are
+        // named: a firewall rule for the port has to hold for IPv6 too. IPv6
+        // stays optional, as it is in iroh's default, for hosts without it.
         builder = builder
             .bind_addr(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))
+            .context("invalid bind address")?
+            .bind_addr_with_opts(
+                SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0),
+                BindOpts::default().set_is_required(false),
+            )
             .context("invalid bind address")?;
     }
     #[cfg(not(target_os = "ios"))]
@@ -134,6 +142,32 @@ mod tests {
         assert_eq!(parse_endpoint_id(&format!("  {text}\n")).unwrap(), id);
         for bad in ["", "abc", &text[1..], &format!("{text}0"), &"z".repeat(64)] {
             assert!(parse_endpoint_id(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fixed_port_is_bound_for_every_address_family() {
+        // A port that was free a moment ago, as the end-to-end tests pick one.
+        let port = {
+            let probe = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        let endpoint = bind_endpoint(EndpointConfig {
+            role: Role::Client,
+            mdns: Mdns::Off,
+            relay: false,
+            bind_port: Some(port),
+        })
+        .await
+        .unwrap();
+        let sockets = endpoint.bound_sockets();
+        endpoint.close().await;
+
+        assert!(sockets.iter().any(|s| s.is_ipv4()), "{sockets:?}");
+        assert!(sockets.iter().all(|s| s.port() == port), "{sockets:?}");
+        // IPv6 is optional, so only a host that has it must have bound it.
+        if std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_ok() {
+            assert!(sockets.iter().any(|s| s.is_ipv6()), "{sockets:?}");
         }
     }
 

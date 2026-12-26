@@ -67,8 +67,11 @@ pub struct P2pArgs {
     pub p2p_secret_key: Option<String>,
 
     /// Fixed UDP port for iroh instead of a random one
+    // Text, parsed in `config`: clap would reject a bad or empty value here
+    // even with P2P off, and an empty `P2P_PORT=` is how an env file leaves
+    // it unset.
     #[arg(long, env = "P2P_PORT")]
-    pub p2p_port: Option<u16>,
+    pub p2p_port: Option<String>,
 }
 
 impl P2pArgs {
@@ -86,9 +89,18 @@ impl P2pArgs {
                 "--p2p needs --p2p-secret-key (P2P_SECRET_KEY); make one with `s3player p2p-keygen`",
             )
             .and_then(|key| parse_secret_key(key).context("--p2p-secret-key (P2P_SECRET_KEY)"))?;
+        let port = self
+            .p2p_port
+            .as_deref()
+            .filter(|port| !port.is_empty())
+            .map(|port| {
+                port.parse::<u16>()
+                    .with_context(|| format!("--p2p-port (P2P_PORT): '{port}' is not a port"))
+            })
+            .transpose()?;
         Ok(Some(P2pConfig {
             secret_key,
-            port: self.p2p_port,
+            port,
             relay: true,
         }))
     }
@@ -230,8 +242,10 @@ mod tests {
     fn p2p_is_off_unless_asked_for() {
         assert!(server_p2p(&[]).config().unwrap().is_none());
         // Its other settings are not even read then.
-        let ignored = server_p2p(&["--p2p-secret-key=nope"]);
+        let ignored = server_p2p(&["--p2p-secret-key=nope", "--p2p-port=nope"]);
         assert!(ignored.config().unwrap().is_none());
+        // An env file's `P2P_PORT=` among them.
+        assert!(server_p2p(&["--p2p-port="]).config().unwrap().is_none());
     }
 
     #[test]
@@ -247,10 +261,10 @@ mod tests {
         );
         assert_eq!(config.port, Some(4433));
         assert!(config.relay);
-        assert_eq!(
-            server_p2p(&["--p2p", &key]).config().unwrap().unwrap().port,
-            None
-        );
+        // No port, or an empty one, leaves it to iroh.
+        for args in [vec!["--p2p", &key], vec!["--p2p", &key, "--p2p-port="]] {
+            assert_eq!(server_p2p(&args).config().unwrap().unwrap().port, None);
+        }
 
         for (args, needle) in [
             (vec!["--p2p"], "--p2p needs --p2p-secret-key"),
@@ -258,6 +272,7 @@ mod tests {
                 vec!["--p2p", "--p2p-secret-key=short"],
                 "not a valid secret key",
             ),
+            (vec!["--p2p", &key, "--p2p-port=70000"], "is not a port"),
         ] {
             let error = match server_p2p(&args).config() {
                 Ok(_) => panic!("{args:?} was accepted"),
