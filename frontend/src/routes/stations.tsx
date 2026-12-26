@@ -18,7 +18,7 @@ import {
   type RecentResponse,
   type StationsResponse,
 } from '@/lib/api'
-import { readStoredToken } from '@/lib/playerSession'
+import { readStoredToken, usePlayerSession } from '@/lib/playerSession'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import { useFetch } from '@/lib/use-fetch'
 
@@ -93,6 +93,7 @@ export function StationsPage() {
 
   const [dismissTarget, setDismissTarget] = useState<RecentEpisode | null>(null)
   const [dismissBusy, setDismissBusy] = useState(false)
+  const { noteProgressSaved } = usePlayerSession()
   const dismissSessionToken = dismissTarget ? readStoredToken() : null
 
   const handleRemoveInProgress = (episode: RecentEpisode) => {
@@ -123,6 +124,7 @@ export function StationsPage() {
           episode.duration_ms,
           true,
         )
+        noteProgressSaved()
       }
       setDismissTarget(null)
     } catch (err) {

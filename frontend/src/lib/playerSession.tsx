@@ -33,12 +33,40 @@ function clearStoredToken(): void {
   } catch {}
 }
 
+// When the server last accepted a progress write from this tab, for the
+// status page. Kept with the token, so a reload does not forget it.
+const LAST_PROGRESS_SAVED_KEY = 's3player.last_progress_saved_at'
+
+function readLastProgressSavedAt(): number | null {
+  try {
+    const at = Number(sessionStorage.getItem(LAST_PROGRESS_SAVED_KEY))
+    return at > 0 ? at : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastProgressSavedAt(at: number): void {
+  try {
+    sessionStorage.setItem(LAST_PROGRESS_SAVED_KEY, String(at))
+  } catch {}
+}
+
 export type PlayerSessionStatus =
   | 'inactive'
   | 'pending'
   | 'active'
   | 'displaced'
   | 'error'
+
+export const PLAYER_SESSION_STATUS_LABEL: Record<PlayerSessionStatus, string> =
+  {
+    active: 'Active',
+    pending: 'Pending',
+    inactive: 'Inactive',
+    displaced: 'Displaced',
+    error: 'Error',
+  }
 
 export type SessionWriteResult =
   | 'ok'
@@ -51,6 +79,14 @@ export interface PlayerSessionContextValue {
   status: PlayerSessionStatus
   error: string | null
   transientError: string | null
+  /** Epoch milliseconds of the last progress write the server accepted. */
+  lastProgressSavedAt: number | null
+  /**
+   * Record that the server accepted a progress write just now, which also
+   * clears `transientError`. `postProgress` does it itself; this is for a
+   * write made without it.
+   */
+  noteProgressSaved: () => void
   claim: () => Promise<SessionWriteResult>
   validate: () => Promise<SessionWriteResult>
   postProgress: (
@@ -75,6 +111,9 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
   )
   const [error, setError] = useState<string | null>(null)
   const [transientError, setTransientError] = useState<string | null>(null)
+  const [lastProgressSavedAt, setLastProgressSavedAt] = useState<number | null>(
+    readLastProgressSavedAt,
+  )
 
   // Re-entry guard: a duplicate call (double-tap, assistive tech) within the
   // render-commit window where the takeover button is still clickable returns
@@ -131,6 +170,14 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const noteProgressSaved = useCallback(() => {
+    const now = Date.now()
+    writeLastProgressSavedAt(now)
+    setLastProgressSavedAt(now)
+    // A write got through, so an earlier failure is no longer the latest news.
+    setTransientError(null)
+  }, [])
+
   const validate = useCallback(async (): Promise<SessionWriteResult> => {
     const token = tokenRef.current
     if (!token) return 'inactive'
@@ -160,13 +207,13 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
           durationMs,
           completed,
         )
-        setTransientError(null)
+        noteProgressSaved()
         return 'ok'
       } catch (e) {
         return handleSessionError(e)
       }
     },
-    [handleSessionError],
+    [handleSessionError, noteProgressSaved],
   )
 
   // Verify a rehydrated token once on mount so a stale one flips to 'displaced'
@@ -199,6 +246,8 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     status,
     error,
     transientError,
+    lastProgressSavedAt,
+    noteProgressSaved,
     claim,
     validate,
     postProgress,

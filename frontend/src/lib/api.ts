@@ -202,6 +202,12 @@ export interface ClaimResponse {
   session_token: string
 }
 
+export interface StatusResponse {
+  version: string
+  /** The server's iroh endpoint ID, or null when it does not serve P2P. */
+  p2p_endpoint_id: string | null
+}
+
 export const showsApi = {
   listFavorites: () => apiFetch<FavoritesResponse>('/shows/favorites'),
   addFavorite: (id: number) =>

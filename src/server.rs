@@ -8,13 +8,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
 use log::info;
+use s3player_p2p::iroh::EndpointId;
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 use crate::p2p::P2pConfig;
 use crate::s3::S3;
-use crate::{assets, audio, auth, p2p, player, shows, summaries};
+use crate::{assets, audio, auth, p2p, player, shows, status, summaries};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -23,6 +24,9 @@ pub struct AppState {
     pub site_password: Arc<str>,
     /// `auth::expected_token(site_password)`, computed once.
     pub auth_token: Arc<str>,
+    /// The endpoint this server is also served on; set by [`serve`] once it
+    /// is bound.
+    pub p2p_endpoint_id: Option<EndpointId>,
 }
 
 impl AppState {
@@ -32,6 +36,7 @@ impl AppState {
             s3,
             site_password: site_password.into(),
             auth_token: auth::expected_token(site_password).into(),
+            p2p_endpoint_id: None,
         }
     }
 }
@@ -109,6 +114,7 @@ async fn api_version_gate(req: Request, next: Next) -> Response {
 fn api_router() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(auth::api_login))
+        .route("/status", get(status::get_status))
         .route("/shows/stations", get(shows::list_stations))
         .route("/shows/stations/{station}/shows", get(shows::list_shows))
         .route("/shows/favorites", get(shows::list_favorites))
@@ -174,7 +180,7 @@ pub fn router(state: AppState) -> Router {
 /// Serve on `host:port` and, with `p2p`, over iroh as well, until SIGINT or
 /// SIGTERM. Both get the same router, so the same auth gate.
 pub async fn serve(
-    state: AppState,
+    mut state: AppState,
     host: &str,
     port: u16,
     p2p: Option<P2pConfig>,
@@ -192,6 +198,7 @@ pub async fn serve(
         Some(config) => Some(p2p::bind(config).await?),
         None => None,
     };
+    state.p2p_endpoint_id = p2p.as_ref().map(|(endpoint, _)| endpoint.id());
 
     // One signal stops both servers.
     let shutdown = CancellationToken::new();
