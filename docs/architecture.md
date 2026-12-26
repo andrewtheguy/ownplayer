@@ -164,7 +164,7 @@ In release builds the SPA is embedded in the binary and served by `assets::stati
   - State machine: `inactive → pending → active | displaced | error`. Transient call failures (network, 5xx) keep the active session and surface a non-blocking `transientError`; only HTTP 409 flips to `displaced`.
   - A periodic heartbeat calls `validate` while paused.
   - Exposes `postProgress` (which carries the `completed` flag) and `claim`.
-  - Keeps `lastProgressSavedAt`, when the server last accepted a progress write from this tab (mirrored to `sessionStorage`, key `s3player.last_progress_saved_at`), for the status page.
+  - Keeps `lastProgressSavedAt`, when the server last accepted a progress write from this tab (mirrored to `sessionStorage`, key `s3player.last_progress_saved_at`), for the status page. The Stations page's "Mark as completed" writes progress itself and records it with `noteProgressSaved`.
 
 ### Build / dev
 

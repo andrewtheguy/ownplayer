@@ -81,6 +81,11 @@ export interface PlayerSessionContextValue {
   transientError: string | null
   /** Epoch milliseconds of the last progress write the server accepted. */
   lastProgressSavedAt: number | null
+  /**
+   * Record that the server accepted a progress write just now. `postProgress`
+   * does it itself; this is for a write made without it.
+   */
+  noteProgressSaved: () => void
   claim: () => Promise<SessionWriteResult>
   validate: () => Promise<SessionWriteResult>
   postProgress: (
@@ -164,6 +169,12 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const noteProgressSaved = useCallback(() => {
+    const now = Date.now()
+    writeLastProgressSavedAt(now)
+    setLastProgressSavedAt(now)
+  }, [])
+
   const validate = useCallback(async (): Promise<SessionWriteResult> => {
     const token = tokenRef.current
     if (!token) return 'inactive'
@@ -193,16 +204,14 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
           durationMs,
           completed,
         )
-        const now = Date.now()
-        writeLastProgressSavedAt(now)
-        setLastProgressSavedAt(now)
+        noteProgressSaved()
         setTransientError(null)
         return 'ok'
       } catch (e) {
         return handleSessionError(e)
       }
     },
-    [handleSessionError],
+    [handleSessionError, noteProgressSaved],
   )
 
   // Verify a rehydrated token once on mount so a stale one flips to 'displaced'
@@ -236,6 +245,7 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     error,
     transientError,
     lastProgressSavedAt,
+    noteProgressSaved,
     claim,
     validate,
     postProgress,
