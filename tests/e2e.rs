@@ -4,7 +4,7 @@
 //!
 //! Every test gets its own bucket and database, so tests run in parallel.
 
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +14,9 @@ use aws_sdk_s3::primitives::ByteStream;
 use rand::Rng;
 use reqwest::StatusCode;
 use reqwest::header::{self, HeaderMap};
+use s3player_p2p::client::{ClientConfig, Session, State};
+use s3player_p2p::iroh::{EndpointAddr, SecretKey};
+use s3player_p2p::secret_key_to_string;
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, PgPool};
@@ -1411,6 +1414,171 @@ async fn server_exits_cleanly_on_sigterm() {
         stderr(&output)
     );
     fx.cleanup().await;
+}
+
+/// The app's side of P2P against the real server: the client core's loopback
+/// bridge, connected by address so the test needs no relay.
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn p2p_serves_the_api_behind_the_same_password() {
+    let mut fx = Fixture::new().await;
+    seed_catalog(&fx).await;
+    fx.index(false);
+    let pool = fx.pool().await;
+    let m4a = episode_id(&pool, &key(STATION, "2026-03-22", "morning_a.m4a")).await;
+    let audio = audio_bytes(1000);
+
+    let server_key = SecretKey::generate();
+    let udp_port = UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut command = fx.command(&["server"]);
+    command
+        .env("P2P_ENABLED", "true")
+        .env("P2P_SECRET_KEY", secret_key_to_string(&server_key))
+        .env("P2P_PORT", udp_port.to_string());
+    let server = Server::start(command).ready().await;
+
+    let session = Session::start(ClientConfig {
+        server: EndpointAddr::new(server_key.public())
+            .with_ip_addr((Ipv4Addr::LOCALHOST, udp_port).into()),
+        mdns: false,
+        relay: false,
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        session.wait_connected(Duration::from_secs(30)).await,
+        State::Connected
+    );
+    let base = format!("http://127.0.0.1:{}", session.port());
+    let stations = format!("{base}/api/v1/shows/stations");
+
+    // Gated like the HTTP listener, and opened by the same sign-in.
+    let (status, _) = send_json(server.http.get(&stations)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send_json(
+        server
+            .http
+            .post(format!("{base}/api/v1/auth/login"))
+            .json(&json!({ "password": "wrong" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body, json!({ "detail": "wrong_password" }));
+    let (status, body) = send_json(
+        server
+            .http
+            .post(format!("{base}/api/v1/auth/login"))
+            .json(&json!({ "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // One token for both ways in.
+    assert_eq!(body["token"], server.token.as_str());
+    let get = |path: &str| {
+        server
+            .http
+            .get(format!("{base}{path}"))
+            .bearer_auth(&server.token)
+    };
+
+    let (status, body) = send_json(get("/api/v1/shows/stations")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "stations": [
+            { "id": "rthk-radio1", "show_count": 2 },
+            { "id": "rthk-radio2", "show_count": 1 },
+        ] })
+    );
+
+    let audio_path = format!("/api/v1/shows/episodes/{m4a}/audio");
+    let response = get(&audio_path).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/mp4");
+    assert_eq!(response.headers()[header::CONTENT_LENGTH], "1000");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), audio.as_slice());
+    let response = get(&audio_path)
+        .header(header::RANGE, "bytes=100-199")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers()[header::CONTENT_RANGE],
+        "bytes 100-199/1000"
+    );
+    assert_eq!(response.bytes().await.unwrap().as_ref(), &audio[100..200]);
+
+    // A write, with a body and the player's own session header.
+    let (status, body) = send_json(
+        server
+            .http
+            .post(format!("{base}/api/v1/player/session/claim"))
+            .bearer_auth(&server.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let player_token = body["session_token"].as_str().expect("session_token");
+    let saved = server
+        .http
+        .post(format!("{base}/api/v1/player/episodes/{m4a}/progress"))
+        .bearer_auth(&server.token)
+        .header("X-Player-Session", player_token)
+        .json(&json!({ "position_ms": 4200, "duration_ms": 60000 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    // Read back over HTTP: both ways in share one state.
+    let (_, body) = server
+        .get_json(&format!("/api/v1/player/episodes/{m4a}/progress"))
+        .await;
+    assert_eq!(body["position_ms"], 4200);
+
+    session.stop().await;
+    drop(server);
+    fx.cleanup().await;
+}
+
+/// `--p2p` without what it needs stops the server before it connects to
+/// anything, and `p2p-keygen` needs no settings at all.
+#[test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+fn p2p_settings_are_checked_at_startup() {
+    let binary = env!("CARGO_BIN_EXE_s3player");
+    let output = Command::new(binary)
+        .args(["server", "--p2p"])
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env_clear()
+        .env("SITE_PASSWORD", PASSWORD)
+        .env("S3_ENDPOINT", "http://127.0.0.1:1")
+        .env("S3_BUCKET", "b")
+        .env("S3_REGION", "r")
+        .env("S3_ACCESS_KEY_ID", "k")
+        .env("S3_SECRET_ACCESS_KEY", "s")
+        .env("DATABASE_URL", "postgres://nobody@127.0.0.1:1/none")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--p2p needs --p2p-secret-key"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = Command::new(binary)
+        .arg("p2p-keygen")
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\nP2P_SECRET_KEY="), "{stdout}");
 }
 
 #[test]

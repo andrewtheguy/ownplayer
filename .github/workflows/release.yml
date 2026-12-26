@@ -139,7 +139,9 @@ jobs:
       - name: Build
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
-        run: cargo build --release --locked
+        # The server alone: the workspace's default members also hold the
+        # app's P2P core, which build-apple builds for its own targets.
+        run: cargo build --release --locked -p s3player
 
       - name: Rename binary
         run: mv target/release/s3player target/release/s3player-linux-${{ matrix.arch }}
@@ -186,7 +188,9 @@ jobs:
       - name: Build
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
-        run: cargo build --release --locked
+        # The server alone: the workspace's default members also hold the
+        # app's P2P core, which build-apple builds for its own targets.
+        run: cargo build --release --locked -p s3player
 
       - name: Rename binary
         run: mv target/release/s3player target/release/s3player-macos-${{ matrix.arch }}
@@ -201,8 +205,48 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-macos-${{ matrix.arch }}
 
+  # The P2P client core the Apple app links (../s3player-app pins this asset
+  # by URL and checksum): crates/s3player-p2p for iOS, the iOS Simulator and
+  # macOS, as one xcframework.
+  build-apple:
+    needs: prepare
+    runs-on: ${{ inputs.mac_runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore release-apple
+
+      - name: Build the xcframework
+        # Installs the Rust targets it is missing.
+        run: ./build-apple.sh release
+
+      - name: Package the xcframework
+        # The bundle at the root of the zip, as a Swift package binary target
+        # expects it.
+        run: |
+          cd dist/apple
+          zip -r libs3player-apple.xcframework.zip libs3player-app.xcframework
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3player-apple
+          path: dist/apple/libs3player-apple.xcframework.zip
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save release-apple
+
   release:
-    needs: [prepare, build-linux, build-macos]
+    needs: [prepare, build-linux, build-macos, build-apple]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -219,7 +263,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" artifacts/s3player-* --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" artifacts/s3player-* artifacts/libs3player-apple.xcframework.zip --clobber
 
       - name: Publish release (remove draft, creates the tag)
         env:

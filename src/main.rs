@@ -5,6 +5,7 @@ mod cli;
 mod db;
 mod error;
 mod indexer;
+mod p2p;
 mod player;
 mod s3;
 mod server;
@@ -21,17 +22,25 @@ use cli::{Cli, Commands};
 async fn main() -> anyhow::Result<()> {
     // A missing .env is fine; settings then come from the real environment.
     let _ = dotenvy::dotenv();
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info,sqlx::postgres::notice=warn"),
-    )
+    // iroh and its mDNS report every span and packet at info, through
+    // `tracing`'s log bridge: with P2P on that is several lines a packet.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
+        "info,sqlx::postgres::notice=warn,iroh=warn,tracing::span=warn,swarm_discovery=warn",
+    ))
     .init();
 
     match Cli::parse().command {
         Commands::Server(args) => {
+            // Before anything connects: a bad P2P setting stops the server here.
+            let p2p = args.p2p.config()?;
             let pool = db::connect(&args.db).await?;
             let s3 = args.s3.build().await;
             let state = server::AppState::new(pool, s3, &args.site_password);
-            server::serve(state, &args.host, args.port).await
+            server::serve(state, &args.host, args.port, p2p).await
+        }
+        Commands::P2pKeygen => {
+            print!("{}", cli::p2p_keygen());
+            Ok(())
         }
         Commands::Index(args) => {
             let pool = db::connect(&args.db).await?;

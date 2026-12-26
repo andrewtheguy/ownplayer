@@ -1,5 +1,6 @@
 /target
 tmp/
+dist/
 .git
 .github
 .env

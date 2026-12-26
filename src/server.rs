@@ -9,10 +9,12 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use log::info;
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
+use crate::p2p::P2pConfig;
 use crate::s3::S3;
-use crate::{assets, audio, auth, player, shows, summaries};
+use crate::{assets, audio, auth, p2p, player, shows, summaries};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -169,7 +171,14 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-pub async fn serve(state: AppState, host: &str, port: u16) -> anyhow::Result<()> {
+/// Serve on `host:port` and, with `p2p`, over iroh as well, until SIGINT or
+/// SIGTERM. Both get the same router, so the same auth gate.
+pub async fn serve(
+    state: AppState,
+    host: &str,
+    port: u16,
+    p2p: Option<P2pConfig>,
+) -> anyhow::Result<()> {
     let addr = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -179,10 +188,31 @@ pub async fn serve(state: AppState, host: &str, port: u16) -> anyhow::Result<()>
         .await
         .with_context(|| format!("failed to bind to {addr}"))?;
     info!("listening on http://{addr}");
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")
+    let p2p = match p2p {
+        Some(config) => Some(p2p::bind(config).await?),
+        None => None,
+    };
+
+    // One signal stops both servers.
+    let shutdown = CancellationToken::new();
+    tokio::spawn({
+        let shutdown = shutdown.clone();
+        async move {
+            shutdown_signal().await;
+            shutdown.cancel();
+        }
+    });
+    let http = axum::serve(listener, router(state.clone()))
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned());
+    let Some((endpoint, p2p_listener)) = p2p else {
+        return http.await.context("server error");
+    };
+    let p2p =
+        axum::serve(p2p_listener, router(state)).with_graceful_shutdown(shutdown.cancelled_owned());
+    let served = tokio::try_join!(http.into_future(), p2p.into_future());
+    // After the streams are done, so their last responses get out.
+    endpoint.close().await;
+    served.map(|_| ()).context("server error")
 }
 
 async fn shutdown_signal() {
