@@ -1444,6 +1444,7 @@ async fn p2p_serves_the_api_behind_the_same_password() {
     let session = Session::start(ClientConfig {
         server: EndpointAddr::new(server_key.public())
             .with_ip_addr((Ipv4Addr::LOCALHOST, udp_port).into()),
+        secret_key: SecretKey::generate(),
         mdns: false,
         relay: false,
     })
