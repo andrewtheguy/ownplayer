@@ -26,7 +26,7 @@ works) or the matching command-line flag (`s3player server --help`):
 | `SITE_PASSWORD`         | Single password protecting the app (`server` only) |
 | `SERVER_HOST`           | Bind address (default `127.0.0.1`)     |
 | `SERVER_PORT`           | Bind port (default `8000`)             |
-| `RUST_LOG`              | Log filter (default `info`)            |
+| `RUST_LOG`              | Log filter (default `info`, with iroh's own logging at `warn`) |
 
 S3 requests use path-style addressing.
 
@@ -61,6 +61,38 @@ playing episode in browser storage that only secure contexts get.
 The Docker image defaults `SERVER_HOST=0.0.0.0` so the container is reachable;
 its command is `s3player server`, overridable at run time (e.g. `s3player index`).
 
+## P2P (experimental)
+
+The [Apple app](https://github.com/andrewtheguy/s3player-app) can reach the
+server without a public URL. With `--p2p`, the server also listens on
+[iroh](https://www.iroh.computer): the app dials the server's endpoint ID, and
+the two connect directly where the networks allow it and through a public relay
+otherwise. Nothing has to be opened, forwarded or given a hostname. The web UI
+is unaffected and still needs the HTTP listener.
+
+```
+s3player p2p-keygen             # prints P2P_SECRET_KEY and the endpoint ID it belongs to
+s3player server --p2p           # with P2P_SECRET_KEY set; logs the endpoint ID at startup
+```
+
+| Variable         | Purpose                                                        |
+| ---------------- | -------------------------------------------------------------- |
+| `P2P_ENABLED`    | `true` to serve over iroh as well (same as `--p2p`)            |
+| `P2P_SECRET_KEY` | The server's iroh key, from `s3player p2p-keygen`. Required with P2P: the endpoint ID is derived from it, so it must stay the same across restarts |
+| `P2P_PORT`       | Fixed UDP port (IPv4 and IPv6) instead of a random one, for a firewall rule or port forward that makes direct connections more likely |
+
+In the app, choose **P2P** on the sign-in screen and enter the endpoint ID and
+the site password. Sign-in is the same as over a URL: the password is exchanged
+for the same bearer token. The endpoint ID is an address, not a secret:
+anyone who has it can reach the sign-in, as with a URL, so the password is
+still what protects the server.
+
+The server needs outbound internet access, to register with n0's public relays
+and address lookup. It also announces itself over mDNS, which lets the Mac app
+find it on the same network with no relay; iOS does not allow an app mDNS
+without a special entitlement, so the iOS app always uses the address lookup.
+In a container, mDNS only works with host networking.
+
 ## Development
 
 Requires Rust, [Bun](https://bun.sh), and `clang` + `mold` (see
@@ -94,6 +126,13 @@ Postgres container, and tears both down afterwards. Set
 `S3PLAYER_E2E_DATABASE_URL` to use an existing Postgres instead (its user
 must be able to create databases).
 
+To try the web UI or the Apple app against a real server without setting one
+up, `./scripts/dev-stack.sh` serves this working tree on `127.0.0.1:8010`
+against the same Silo and Postgres, with a few playable episodes indexed
+(`--p2p` also serves over iroh and prints the endpoint ID). It needs ffmpeg as
+well, prints the site password, and stops everything on Ctrl-C. For the web
+UI, run it with `DEV_STACK_PORT=8000`, where `bun run dev` expects the backend.
+
 ## Releases
 
 Releases are cut manually: bump `version` in `Cargo.toml`, run `cargo check`
@@ -101,11 +140,12 @@ so `Cargo.lock` picks it up, commit both, merge to `main`,
 then run the **Release** workflow (`.github/workflows/release.yml`) from the
 Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
 the frontend once, builds Linux (x86_64, arm64) and macOS (arm64) binaries,
-publishes them as a GitHub release, and pushes multi-arch images to
-`ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
+publishes them as a GitHub release together with the Apple app's P2P core
+(`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
+multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
 marks the release as a prerelease and skips the `latest` image tag.
 
-The macOS build runs on the organization's self-hosted `macvm` runners by
+The macOS and Apple-core builds run on the organization's self-hosted `macvm` runners by
 default. Pick `mac_runner` = `macos-latest` when starting the run to use
 GitHub's Macs instead: when the self-hosted runners are down, and for a run
 from a branch other than `main`, which the `macvm` runner group does not serve.

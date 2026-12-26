@@ -13,12 +13,13 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 
 ### Structure
 
-The backend is one crate at the repo root with one module per concern; the frontend is a separate Vite app that release builds embed into the binary.
+The backend is one crate at the repo root with one module per concern; the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/s3player-p2p`, holds the iroh transport shared with the Apple app.
 
-- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server` or `index`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`).
+- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
 - **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
 - **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper.
 - **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
+- **P2P (experimental)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are the workspace crate `crates/s3player-p2p`.
 - **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
 - **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
 - **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
@@ -30,7 +31,7 @@ The backend is one crate at the repo root with one module per concern; the front
 
 ### Entry
 
-`s3player server` connects the pool, bootstraps the schema, builds the S3 client, and binds `$SERVER_HOST:$SERVER_PORT`. Missing required settings fail at argument parsing, before anything connects. `s3player index [--overwrite]` runs the indexer once and exits. SIGINT/SIGTERM stop the server gracefully.
+`s3player server` connects the pool, bootstraps the schema, builds the S3 client, and binds `$SERVER_HOST:$SERVER_PORT`. Missing required settings fail at argument parsing, before anything connects. With `--p2p` it also binds an iroh endpoint and serves the same router on it; `--p2p` without a valid `P2P_SECRET_KEY` fails before anything connects. `s3player index [--overwrite]` runs the indexer once and exits. `s3player p2p-keygen` prints a new P2P key and its endpoint ID, and needs no settings. SIGINT/SIGTERM stop the server gracefully, both listeners together.
 
 ### Auth gate
 
@@ -43,6 +44,17 @@ The backend is one crate at the repo root with one module per concern; the front
 The auth token is a deterministic HMAC-SHA256 value keyed by the shared site password over a fixed message. Browsers receive it as a browser-session cookie from the HTML form at `/login`; non-browser clients (mobile apps, CLIs, scripts) obtain the same token by `POST /api/v1/auth/login` with `{"password": "..."}` and present it as a bearer token. There is no per-user identity, and the token does not expire unless `SITE_PASSWORD` rotates. Comparisons are constant-time.
 
 For standalone native, mobile, desktop, or CLI clients the JSON API is sufficient without CORS: authenticate with `/api/v1/auth/login`, send the bearer token, use the browse/detail/player endpoints for metadata and playback state, and either the proxied audio stream or the presigned audio URL for media.
+
+### P2P (experimental)
+
+`s3player server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the Apple app uses it; the web UI is served over HTTP as before.
+
+- **Transport** — one iroh connection (QUIC, ALPN `s3player/http/1`) per client; every bi-directional stream on it is one plain HTTP/1.1 connection. The server feeds accepted streams to axum through a custom `axum::serve::Listener` (`p2p::P2pListener`) and serves them the same `server::router` as the TCP listener. The ALPN names this framing and changes with it; the API version stays in the request path.
+- **Auth** — unchanged, because the router is: `POST /api/v1/auth/login` with the site password, then the bearer token. Nothing in the P2P path authenticates a client. Its iroh key is made up for each session and identifies nobody. The endpoint ID is an address, as a URL is: knowing it gets a client as far as the password gate.
+- **Identity** — the server's endpoint ID is the public half of `P2P_SECRET_KEY`, which therefore has to be set and kept. A client dials it and never accepts connections itself.
+- **Finding each other** — the server uses iroh's n0 preset: it registers with n0's public relays, publishes its relay address to n0's DNS, and announces itself over mDNS. A client resolves the endpoint ID through n0's DNS, and the Mac app also looks on the local network over mDNS. iOS has no mDNS: iroh's sends raw multicast, which iOS refuses without the `com.apple.developer.networking.multicast` entitlement, so the dependency is compiled out there. Connections start on the relay and move to a direct path when hole punching succeeds; `P2P_PORT` fixes the server's UDP port for a firewall rule.
+- **The app's side** — `crates/s3player-p2p/src/client.rs`: a loopback TCP listener on a random port, each of whose connections is copied onto a stream of its own. The app's HTTP stack talks to `http://127.0.0.1:<port>` and is otherwise unchanged. The iroh connection is made on demand and replaced when it dies; while the server cannot be reached, local connections are closed unanswered, which the app sees as a transport error. The bridge copies bytes and checks nothing, and any process on the device can connect to it, which gives that process what it would have over a URL: the sign-in.
+- **Packaging** — the crate is a static library with a C interface (`src/ffi.rs`, declared by hand in `apple/s3player_p2p.h`). `build-apple.sh` builds it for iOS, the iOS Simulator and macOS into `dist/apple/libs3player-app.xcframework`; the release workflow publishes that as `libs3player-apple.xcframework.zip`, which the app pins by URL and checksum.
 
 ### Public API
 
@@ -204,11 +216,12 @@ The two filters are mutually exclusive, so an episode should not appear in both.
 - Pure functions: sidecar parsing and chapter normalization (`show_metadata.rs`), summary prefix and chapter-file parsing (`summaries.rs`), month ranges (`shows.rs`), token/`next` helpers (`auth.rs`), `positive_id`/`limit_param` (`server.rs`), error rendering (`error.rs`), CLI parsing (`cli.rs`), `DATABASE_URL` vs `POSTGRES_*` resolution (`db.rs`).
 - S3 logic against `aws-smithy-mocks` clients: listing pagination and fetches (`s3.rs`), station discovery and sidecar decoding (`indexer.rs`), the audio proxy's 200/206 headers and S3-error → 404/416/502 mapping plus presigning (`audio.rs`), summaries (`summaries.rs`).
 - Router tests through `tower::ServiceExt::oneshot` with a lazy, never-connecting pool (`test_support.rs`): login form and cookie flow, bearer/cookie auth, 401/redirect behaviour, validation 422s, missing session tokens.
+- P2P in process (`p2p.rs`): a server endpoint and the app's bridge on loopback, with relays off and the same lazy pool. Sign-in and the auth gate work through the bridge as they do over HTTP, and a server that is gone shows as a transport error and an `Unreachable` state. One of these waits out the 15s dial timeout.
 
-`tests/e2e.rs` is the end-to-end suite: it runs the real `s3player` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, the player session, `POSTGRES_*` settings, and SIGTERM shutdown. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `S3PLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
+`tests/e2e.rs` is the end-to-end suite: it runs the real `s3player` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, the player session, `POSTGRES_*` settings, SIGTERM shutdown, and P2P: the app's bridge against the real binary, by address so no relay is involved, for sign-in, browsing, audio and progress writes. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `S3PLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
 
 ## Deployment
 
 The Dockerfile builds the release binary (frontend embedded) in a Rust image with Bun, then copies it into a `debian:trixie-slim` runtime with `tini`. `ENTRYPOINT` is `tini --` and `CMD` is `s3player server`, with `SERVER_HOST=0.0.0.0`. The `runtime-prebuilt` target wraps a binary built outside Docker (used by the release workflow); the `export` target extracts binaries (`docker-bake.hcl`, `build-docker.sh`).
 
-CI (`.github/workflows/ci.yml`) runs clippy, unit tests, a CLI smoke test, the e2e suite (`scripts/e2e.sh` with a Postgres service container), and the frontend lint/typecheck/build. The release workflow (`release.yml`) builds the frontend once, embeds it into Linux and macOS binaries via `S3PLAYER_PREBUILT_FRONTEND`, publishes a GitHub release, and pushes multi-arch images. There is no automated indexer run; `s3player index` is invoked manually or by an out-of-band scheduler when new files land in S3.
+CI (`.github/workflows/ci.yml`) runs clippy, unit tests, a CLI smoke test, the e2e suite (`scripts/e2e.sh` with a Postgres service container), and the frontend lint/typecheck/build. The release workflow (`release.yml`) builds the frontend once, embeds it into Linux and macOS binaries via `S3PLAYER_PREBUILT_FRONTEND`, builds the Apple app's P2P core with `build-apple.sh`, publishes a GitHub release, and pushes multi-arch images. There is no automated indexer run; `s3player index` is invoked manually or by an out-of-band scheduler when new files land in S3.

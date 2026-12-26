@@ -1,0 +1,186 @@
+//! The C interface the Apple app links: `apple/s3player_p2p.h` declares these
+//! functions by hand, so the two change together.
+//!
+//! A session owns its tokio runtime. Every call blocks the calling thread
+//! until it is done, so the app makes them off the main thread, and never two
+//! at once with [`s3player_p2p_stop`], which frees the session.
+//!
+//! Strings are NUL-terminated UTF-8. One returned by a function here is freed
+//! with [`s3player_p2p_free_string`] and nothing else.
+
+use std::ffi::{CStr, CString, c_char};
+use std::ptr;
+use std::time::Duration;
+
+use anyhow::Context;
+use tokio::runtime::Runtime;
+
+use crate::client::{ClientConfig, Session, State};
+use crate::parse_endpoint_id;
+
+/// A running session: the value behind the pointer the app holds.
+pub struct Handle {
+    runtime: Runtime,
+    session: Session,
+}
+
+fn into_c(text: String) -> *mut c_char {
+    CString::new(text).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// `text` is null or a valid NUL-terminated string.
+unsafe fn from_c<'a>(text: *const c_char) -> anyhow::Result<&'a str> {
+    if text.is_null() {
+        anyhow::bail!("missing argument");
+    }
+    unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .context("argument is not UTF-8")
+}
+
+fn state_code(state: State) -> i32 {
+    match state {
+        State::Connecting => 0,
+        State::Connected => 1,
+        State::Unreachable => 2,
+    }
+}
+
+/// Log to stderr at `RUST_LOG`'s level, or warnings plus this crate's own
+/// messages. Safe to call more than once.
+#[unsafe(no_mangle)]
+pub extern "C" fn s3player_p2p_init_logging() {
+    let _ = env_logger::Builder::from_env(
+        env_logger::Env::default()
+            .default_filter_or("warn,s3player_p2p=info,swarm_discovery::socket=error"),
+    )
+    .try_init();
+}
+
+/// Whether `server_id` is a well-formed endpoint ID.
+///
+/// # Safety
+/// `server_id` is null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_is_endpoint_id(server_id: *const c_char) -> bool {
+    unsafe { from_c(server_id) }
+        .and_then(parse_endpoint_id)
+        .is_ok()
+}
+
+/// Start a session towards the server `server_id`: bind the loopback bridge
+/// and the iroh endpoint. The server is not contacted yet; see
+/// [`s3player_p2p_wait_connected`]. `mdns` also looks the server up on the
+/// local network (ignored on iOS).
+///
+/// Returns null on failure, with a message in `*error` when `error` is not
+/// null.
+///
+/// # Safety
+/// `server_id` is null or a valid NUL-terminated string, and `error` is null
+/// or points to writable storage for one pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_start(
+    server_id: *const c_char,
+    mdns: bool,
+    error: *mut *mut c_char,
+) -> *mut Handle {
+    let started = (|| {
+        let server = parse_endpoint_id(unsafe { from_c(server_id) }?)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .context("failed to start the runtime")?;
+        let session = runtime.block_on(Session::start(ClientConfig {
+            server: server.into(),
+            mdns,
+            relay: true,
+        }))?;
+        Ok::<_, anyhow::Error>(Handle { runtime, session })
+    })();
+    match started {
+        Ok(handle) => Box::into_raw(Box::new(handle)),
+        Err(e) => {
+            if !error.is_null() {
+                unsafe { *error = into_c(format!("{e:#}")) };
+            }
+            ptr::null_mut()
+        }
+    }
+}
+
+/// The loopback port to send requests to: `http://127.0.0.1:<port>`.
+///
+/// # Safety
+/// `handle` came from [`s3player_p2p_start`] and has not been stopped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_port(handle: *const Handle) -> u16 {
+    unsafe { &*handle }.session.port()
+}
+
+/// Connect to the server now and wait up to `timeout_ms` for the outcome:
+/// 0 still connecting, 1 connected, 2 unreachable.
+///
+/// # Safety
+/// As [`s3player_p2p_port`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_wait_connected(
+    handle: *const Handle,
+    timeout_ms: u32,
+) -> i32 {
+    let handle = unsafe { &*handle };
+    let timeout = Duration::from_millis(timeout_ms.into());
+    state_code(
+        handle
+            .runtime
+            .block_on(handle.session.wait_connected(timeout)),
+    )
+}
+
+/// Where the connection stands, without waiting; the codes of
+/// [`s3player_p2p_wait_connected`].
+///
+/// # Safety
+/// As [`s3player_p2p_port`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_state(handle: *const Handle) -> i32 {
+    state_code(unsafe { &*handle }.session.state())
+}
+
+/// Tell the session the device's network changed.
+///
+/// # Safety
+/// As [`s3player_p2p_port`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_network_changed(handle: *const Handle) {
+    let handle = unsafe { &*handle };
+    handle.runtime.block_on(handle.session.network_changed());
+}
+
+/// Stop the session and free it. `handle` is invalid afterwards.
+///
+/// # Safety
+/// `handle` is null, or came from [`s3player_p2p_start`], has not been stopped,
+/// and no other call on it is running.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_stop(handle: *mut Handle) {
+    if handle.is_null() {
+        return;
+    }
+    let Handle { runtime, session } = *unsafe { Box::from_raw(handle) };
+    runtime.block_on(session.stop());
+    runtime.shutdown_timeout(Duration::from_secs(2));
+}
+
+/// Free a string a function here returned. Null is ignored.
+///
+/// # Safety
+/// `text` is null or a string returned by this library, not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_free_string(text: *mut c_char) {
+    if !text.is_null() {
+        drop(unsafe { CString::from_raw(text) });
+    }
+}

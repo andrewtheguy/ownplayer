@@ -1,4 +1,9 @@
+use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
+use s3player_p2p::iroh::SecretKey;
+use s3player_p2p::{parse_secret_key, secret_key_to_string};
+
+use crate::p2p::P2pConfig;
 
 /// Every setting also reads from its environment variable; a `.env` in the
 /// working directory is loaded first.
@@ -19,6 +24,8 @@ pub enum Commands {
     Server(ServerArgs),
     /// Index audio files from S3 into Postgres (one-shot)
     Index(IndexArgs),
+    /// Print a new P2P secret key for `server --p2p`, and its endpoint ID
+    P2pKeygen,
 }
 
 #[derive(Args)]
@@ -36,10 +43,78 @@ pub struct ServerArgs {
     pub site_password: String,
 
     #[command(flatten)]
+    pub p2p: P2pArgs,
+
+    #[command(flatten)]
     pub s3: S3Args,
 
     #[command(flatten)]
     pub db: DbArgs,
+}
+
+/// Experimental: also serve over iroh, where the server is reached by its
+/// endpoint ID and needs no public address. Off unless `--p2p` is given; the
+/// other settings are only read then. Clients sign in with the site password
+/// as they do over a URL.
+#[derive(Args)]
+pub struct P2pArgs {
+    /// Also serve over iroh (experimental)
+    #[arg(long = "p2p", env = "P2P_ENABLED")]
+    pub enabled: bool,
+
+    /// The server's iroh secret key, from `s3player p2p-keygen`
+    #[arg(long, env = "P2P_SECRET_KEY", hide_env_values = true)]
+    pub p2p_secret_key: Option<String>,
+
+    /// Fixed UDP port for iroh instead of a random one
+    // Text, parsed in `config`: clap would reject a bad or empty value here
+    // even with P2P off, and an empty `P2P_PORT=` is how an env file leaves
+    // it unset.
+    #[arg(long, env = "P2P_PORT")]
+    pub p2p_port: Option<String>,
+}
+
+impl P2pArgs {
+    /// The P2P settings, `None` when it is off. Enabling it without a valid
+    /// key is an error: the key's public half is the server's address, so a
+    /// new one on every start would leave clients dialing the old one.
+    pub fn config(&self) -> anyhow::Result<Option<P2pConfig>> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        let secret_key = self
+            .p2p_secret_key
+            .as_deref()
+            .context(
+                "--p2p needs --p2p-secret-key (P2P_SECRET_KEY); make one with `s3player p2p-keygen`",
+            )
+            .and_then(|key| parse_secret_key(key).context("--p2p-secret-key (P2P_SECRET_KEY)"))?;
+        let port = self
+            .p2p_port
+            .as_deref()
+            .filter(|port| !port.is_empty())
+            .map(|port| {
+                port.parse::<u16>()
+                    .with_context(|| format!("--p2p-port (P2P_PORT): '{port}' is not a port"))
+            })
+            .transpose()?;
+        Ok(Some(P2pConfig {
+            secret_key,
+            port,
+            relay: true,
+        }))
+    }
+}
+
+/// The output of `s3player p2p-keygen`: lines to paste into the server's
+/// environment.
+pub fn p2p_keygen() -> String {
+    let key = SecretKey::generate();
+    format!(
+        "# Endpoint ID of this key, to enter in the app: {}\nP2P_SECRET_KEY={}\n",
+        key.public(),
+        secret_key_to_string(&key)
+    )
 }
 
 #[derive(Args)]
@@ -152,6 +227,75 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    fn server_p2p(args: &[&str]) -> P2pArgs {
+        let base = ["server", "--site-password=pw", "--database-url=x"];
+        let args: Vec<&str> = base.into_iter().chain(args.iter().copied()).collect();
+        let Commands::Server(args) = parse(&args).unwrap().command else {
+            panic!("expected server");
+        };
+        args.p2p
+    }
+
+    #[test]
+    fn p2p_is_off_unless_asked_for() {
+        assert!(server_p2p(&[]).config().unwrap().is_none());
+        // Its other settings are not even read then.
+        let ignored = server_p2p(&["--p2p-secret-key=nope", "--p2p-port=nope"]);
+        assert!(ignored.config().unwrap().is_none());
+        // An env file's `P2P_PORT=` among them.
+        assert!(server_p2p(&["--p2p-port="]).config().unwrap().is_none());
+    }
+
+    #[test]
+    fn p2p_needs_a_valid_key() {
+        let key = format!("--p2p-secret-key={}", "01".repeat(32));
+        let config = server_p2p(&["--p2p", &key, "--p2p-port=4433"])
+            .config()
+            .unwrap()
+            .expect("enabled");
+        assert_eq!(
+            config.secret_key.public(),
+            SecretKey::from_bytes(&[1; 32]).public()
+        );
+        assert_eq!(config.port, Some(4433));
+        assert!(config.relay);
+        // No port, or an empty one, leaves it to iroh.
+        for args in [vec!["--p2p", &key], vec!["--p2p", &key, "--p2p-port="]] {
+            assert_eq!(server_p2p(&args).config().unwrap().unwrap().port, None);
+        }
+
+        for (args, needle) in [
+            (vec!["--p2p"], "--p2p needs --p2p-secret-key"),
+            (
+                vec!["--p2p", "--p2p-secret-key=short"],
+                "not a valid secret key",
+            ),
+            (vec!["--p2p", &key, "--p2p-port=70000"], "is not a port"),
+        ] {
+            let error = match server_p2p(&args).config() {
+                Ok(_) => panic!("{args:?} was accepted"),
+                Err(e) => format!("{e:#}"),
+            };
+            assert!(error.contains(needle), "{args:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn keygen_prints_a_key_and_the_id_it_belongs_to() {
+        assert!(matches!(
+            Cli::try_parse_from(["s3player", "p2p-keygen"])
+                .unwrap()
+                .command,
+            Commands::P2pKeygen
+        ));
+        let out = p2p_keygen();
+        let (comment, key) = out.trim_end().split_once('\n').unwrap();
+        let key = parse_secret_key(key.strip_prefix("P2P_SECRET_KEY=").unwrap()).unwrap();
+        assert!(comment.starts_with('#'));
+        assert!(comment.ends_with(&key.public().to_string()));
+        assert_ne!(out, p2p_keygen());
     }
 
     #[test]

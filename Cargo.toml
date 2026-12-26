@@ -1,9 +1,16 @@
 [package]
 name = "s3player"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 
+[workspace]
+members = ["crates/s3player-p2p"]
+# Both, so a bare `cargo clippy` / `cargo test` at the root covers the P2P
+# crate too.
+default-members = [".", "crates/s3player-p2p"]
+
 [dependencies]
+s3player-p2p = { path = "crates/s3player-p2p" }
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] }
