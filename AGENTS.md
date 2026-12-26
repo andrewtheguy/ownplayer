@@ -50,6 +50,17 @@ cargo run -- index                    # one-shot S3 → Postgres indexer (no ser
 cd frontend && bun run dev            # frontend on :5173 (proxies /api and /login → :8000)
 ```
 
+### Dev stack
+
+To try a client against a real server by hand (the web UI, or the Apple app in `../s3player-app`), use the dev stack instead of setting up S3 and Postgres yourself. It needs podman or docker, and ffmpeg.
+
+```
+./scripts/dev-stack.sh                # this working tree's server on 127.0.0.1:8010
+./scripts/dev-stack.sh --p2p          # and over iroh; prints the endpoint ID
+```
+
+It builds the binary, starts Silo S3 and a throwaway Postgres (the ones `scripts/e2e.sh` uses, from `scripts/lib/stack.sh`), seeds a few short playable episodes, indexes them, and serves until Ctrl-C or SIGTERM, which stops everything. It prints the site password (`dev-stack`) and, with `--p2p`, the endpoint ID, which stays the same across runs (`tmp/dev-stack/p2p.key`). The data is new on every run. Run it in the background and stop it when done. For the web UI, `DEV_STACK_PORT=8000` puts it where `bun run dev` proxies to.
+
 ## Conventions
 
 - Error handling: `anyhow` for application errors (main, indexer, S3 helpers), `thiserror` for the typed API error (`AppError` in `src/error.rs`), which always renders `{"detail": "..."}`; internal/upstream errors return a generic detail to clients and log the chain.

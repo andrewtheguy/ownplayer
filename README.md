@@ -126,6 +126,13 @@ Postgres container, and tears both down afterwards. Set
 `S3PLAYER_E2E_DATABASE_URL` to use an existing Postgres instead (its user
 must be able to create databases).
 
+To try the web UI or the Apple app against a real server without setting one
+up, `./scripts/dev-stack.sh` serves this working tree on `127.0.0.1:8010`
+against the same Silo and Postgres, with a few playable episodes indexed
+(`--p2p` also serves over iroh and prints the endpoint ID). It needs ffmpeg as
+well, prints the site password, and stops everything on Ctrl-C. For the web
+UI, run it with `DEV_STACK_PORT=8000`, where `bun run dev` expects the backend.
+
 ## Releases
 
 Releases are cut manually: bump `version` in `Cargo.toml`, run `cargo check`
