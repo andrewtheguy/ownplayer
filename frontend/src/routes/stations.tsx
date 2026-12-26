@@ -124,7 +124,7 @@ export function StationsPage() {
           episode.duration_ms,
           true,
         )
-        noteProgressSaved()
+        noteProgressSaved(token)
       }
       setDismissTarget(null)
     } catch (err) {

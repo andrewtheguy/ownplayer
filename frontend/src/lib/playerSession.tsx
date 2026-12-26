@@ -82,11 +82,12 @@ export interface PlayerSessionContextValue {
   /** Epoch milliseconds of the last progress write the server accepted. */
   lastProgressSavedAt: number | null
   /**
-   * Record that the server accepted a progress write just now, which also
-   * clears `transientError`. `postProgress` does it itself; this is for a
-   * write made without it.
+   * Record that the server accepted a progress write just now. `token` is
+   * the session token the write carried: if the tab still holds it, this
+   * also clears `transientError`. `postProgress` does it itself; this is for
+   * a write made without it.
    */
-  noteProgressSaved: () => void
+  noteProgressSaved: (token: string) => void
   claim: () => Promise<SessionWriteResult>
   validate: () => Promise<SessionWriteResult>
   postProgress: (
@@ -148,9 +149,15 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // 409 is the only authoritative "session gone" signal; everything else is transient.
+  // `token` is the one the failed request carried. Two requests can be out at
+  // once (the heartbeat, a progress write, a check from the status page), and
+  // the later answer may arrive after a takeover: it is about a token this tab
+  // no longer holds, so it changes nothing here.
   const handleSessionError = useCallback(
-    (e: unknown): 'displaced' | 'transient' | 'error' => {
-      if (e instanceof ApiError && e.status === 409) {
+    (e: unknown, token: string): 'displaced' | 'transient' => {
+      const gone = e instanceof ApiError && e.status === 409
+      if (tokenRef.current !== token) return gone ? 'displaced' : 'transient'
+      if (gone) {
         tokenRef.current = null
         clearStoredToken()
         setStatus('displaced')
@@ -158,24 +165,21 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
         setTransientError(null)
         return 'displaced'
       }
-      const message = e instanceof Error ? e.message : String(e)
-      if (tokenRef.current != null) {
-        setTransientError(message)
-        return 'transient'
-      }
-      setStatus('error')
-      setError(message)
-      return 'error'
+      setTransientError(e instanceof Error ? e.message : String(e))
+      return 'transient'
     },
     [],
   )
 
-  const noteProgressSaved = useCallback(() => {
+  const noteProgressSaved = useCallback((token: string) => {
+    // The time is the tab's, whichever session the write was made under.
     const now = Date.now()
     writeLastProgressSavedAt(now)
     setLastProgressSavedAt(now)
-    // A write got through, so an earlier failure is no longer the latest news.
-    setTransientError(null)
+    // A write got through, so an earlier failure is no longer the latest
+    // news. Not when it was made under a token since replaced: the error is
+    // then the new session's.
+    if (tokenRef.current === token) setTransientError(null)
   }, [])
 
   const validate = useCallback(async (): Promise<SessionWriteResult> => {
@@ -183,10 +187,10 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     if (!token) return 'inactive'
     try {
       await playerApi.validate(token)
-      setTransientError(null)
+      if (tokenRef.current === token) setTransientError(null)
       return 'ok'
     } catch (e) {
-      return handleSessionError(e)
+      return handleSessionError(e, token)
     }
   }, [handleSessionError])
 
@@ -207,10 +211,10 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
           durationMs,
           completed,
         )
-        noteProgressSaved()
+        noteProgressSaved(token)
         return 'ok'
       } catch (e) {
-        return handleSessionError(e)
+        return handleSessionError(e, token)
       }
     },
     [handleSessionError, noteProgressSaved],
