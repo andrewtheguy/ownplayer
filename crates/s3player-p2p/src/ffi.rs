@@ -13,10 +13,11 @@ use std::ptr;
 use std::time::Duration;
 
 use anyhow::Context;
+use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
 use crate::client::{ClientConfig, Session, State};
-use crate::parse_endpoint_id;
+use crate::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
 
 /// A running session: the value behind the pointer the app holds.
 pub struct Handle {
@@ -69,8 +70,16 @@ pub unsafe extern "C" fn s3player_p2p_is_endpoint_id(server_id: *const c_char) -
         .is_ok()
 }
 
-/// Start a session towards the server `server_id`: bind the loopback bridge
-/// and the iroh endpoint. The server is not contacted yet; see
+/// A new secret key for [`s3player_p2p_start`], as 64 hex characters. The app
+/// makes one when it signs in and keeps it until it signs out.
+#[unsafe(no_mangle)]
+pub extern "C" fn s3player_p2p_generate_secret_key() -> *mut c_char {
+    into_c(secret_key_to_string(&SecretKey::generate()))
+}
+
+/// Start a session towards the server `server_id`, as the endpoint of
+/// `secret_key` (from [`s3player_p2p_generate_secret_key`]): bind the loopback
+/// bridge and the iroh endpoint. The server is not contacted yet; see
 /// [`s3player_p2p_wait_connected`]. `mdns` also looks the server up on the
 /// local network (ignored on iOS).
 ///
@@ -78,16 +87,18 @@ pub unsafe extern "C" fn s3player_p2p_is_endpoint_id(server_id: *const c_char) -
 /// null.
 ///
 /// # Safety
-/// `server_id` is null or a valid NUL-terminated string, and `error` is null
-/// or points to writable storage for one pointer.
+/// `server_id` and `secret_key` are each null or a valid NUL-terminated
+/// string, and `error` is null or points to writable storage for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3player_p2p_start(
     server_id: *const c_char,
+    secret_key: *const c_char,
     mdns: bool,
     error: *mut *mut c_char,
 ) -> *mut Handle {
     let started = (|| {
         let server = parse_endpoint_id(unsafe { from_c(server_id) }?)?;
+        let secret_key = parse_secret_key(unsafe { from_c(secret_key) }?)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -95,6 +106,7 @@ pub unsafe extern "C" fn s3player_p2p_start(
             .context("failed to start the runtime")?;
         let session = runtime.block_on(Session::start(ClientConfig {
             server: server.into(),
+            secret_key,
             mdns,
             relay: true,
         }))?;

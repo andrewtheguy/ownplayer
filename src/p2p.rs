@@ -59,7 +59,8 @@ impl axum::serve::Listener for P2pListener {
 /// closed at shutdown.
 pub async fn bind(config: P2pConfig) -> anyhow::Result<(Endpoint, P2pListener)> {
     let endpoint = bind_endpoint(EndpointConfig {
-        role: Role::Server(config.secret_key),
+        role: Role::Server,
+        secret_key: config.secret_key,
         mdns: Mdns::Advertise,
         relay: config.relay,
         bind_port: config.port,
@@ -99,8 +100,8 @@ async fn serve_client(incoming: Incoming, tx: mpsc::Sender<(P2pStream, EndpointI
             return;
         }
     };
-    // A client's ID is made up for each of its sessions: it tells log lines
-    // apart and nothing more.
+    // A client's ID is the one the app made when it signed in: it tells log
+    // lines apart and nothing more.
     let client = conn.remote_id();
     debug!("p2p: client {} connected", client.fmt_short());
     loop {
@@ -128,18 +129,21 @@ async fn serve_client(incoming: Incoming, tx: mpsc::Sender<(P2pStream, EndpointI
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
+    use axum::serve::Listener;
     use reqwest::StatusCode;
     use s3player_p2p::client::{ClientConfig, Session, State};
     use s3player_p2p::iroh::EndpointAddr;
     use serde_json::{Value, json};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
 
     use super::*;
     use crate::server::router;
     use crate::test_support::{PASSWORD, test_state};
 
-    /// A P2P server on loopback, without relays: the address a client
-    /// reaches it at.
-    async fn start_server() -> (Endpoint, EndpointAddr) {
+    /// A P2P endpoint on loopback, without relays, its listener, and the
+    /// address a client reaches it at.
+    async fn bind_server() -> (Endpoint, P2pListener, EndpointAddr) {
         let (endpoint, listener) = bind(P2pConfig {
             secret_key: SecretKey::generate(),
             port: None,
@@ -147,7 +151,6 @@ mod tests {
         })
         .await
         .unwrap();
-        tokio::spawn(axum::serve(listener, router(test_state())).into_future());
         let port = endpoint
             .bound_sockets()
             .into_iter()
@@ -156,12 +159,24 @@ mod tests {
             .port();
         let addr =
             EndpointAddr::new(endpoint.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
+        (endpoint, listener, addr)
+    }
+
+    /// The same, serving the router.
+    async fn start_server() -> (Endpoint, EndpointAddr) {
+        let (endpoint, listener, addr) = bind_server().await;
+        tokio::spawn(axum::serve(listener, router(test_state())).into_future());
         (endpoint, addr)
     }
 
     async fn start_client(server: EndpointAddr) -> Session {
+        start_client_as(server, SecretKey::generate()).await
+    }
+
+    async fn start_client_as(server: EndpointAddr, secret_key: SecretKey) -> Session {
         Session::start(ClientConfig {
             server,
+            secret_key,
             mdns: false,
             relay: false,
         })
@@ -233,6 +248,29 @@ mod tests {
         );
 
         session.stop().await;
+        server.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_client_is_the_same_endpoint_in_every_session_of_its_key() {
+        let (server, mut listener, addr) = bind_server().await;
+        let key = SecretKey::generate();
+        // As the app does it: the key of one sign-in, and a session started
+        // again with it.
+        for _ in 0..2 {
+            let session = start_client_as(addr.clone(), key.clone()).await;
+            let mut local = TcpStream::connect((Ipv4Addr::LOCALHOST, session.port()))
+                .await
+                .unwrap();
+            // The server sees a stream when its first bytes are written.
+            local.write_all(b"GET").await.unwrap();
+            let (_stream, client) =
+                tokio::time::timeout(Duration::from_secs(20), listener.accept())
+                    .await
+                    .unwrap();
+            assert_eq!(client, key.public());
+            session.stop().await;
+        }
         server.close().await;
     }
 

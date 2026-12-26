@@ -33,11 +33,17 @@ void s3player_p2p_init_logging(void);
 // Whether server_id is a well-formed endpoint ID (64 hex characters).
 bool s3player_p2p_is_endpoint_id(const char *server_id);
 
-// Start a session towards the server server_id: binds the loopback bridge and
-// the iroh endpoint, without contacting the server yet. mdns also looks the
-// server up on the local network (ignored on iOS). Returns NULL on failure,
-// with a message in *error when error is not NULL.
-S3PlayerP2PSession *s3player_p2p_start(const char *server_id, bool mdns, char **error);
+// A new secret key for s3player_p2p_start (64 hex characters). Make one at
+// sign-in and keep it until sign-out.
+char *s3player_p2p_generate_secret_key(void);
+
+// Start a session towards the server server_id, as the endpoint of secret_key:
+// binds the loopback bridge and the iroh endpoint, without contacting the
+// server yet. mdns also looks the server up on the local network (ignored on
+// iOS). Returns NULL on failure, with a message in *error when error is not
+// NULL.
+S3PlayerP2PSession *s3player_p2p_start(const char *server_id, const char *secret_key, bool mdns,
+                                       char **error);
 
 // The loopback port to send requests to: http://127.0.0.1:<port>. They are
 // the same requests, with the same Authorization header, as over a URL.

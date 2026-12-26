@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use iroh::endpoint::Connection;
-use iroh::{Endpoint, EndpointAddr};
+use iroh::{Endpoint, EndpointAddr, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
@@ -33,6 +33,10 @@ pub struct ClientConfig {
     /// The server's endpoint ID, with addresses only in tests: a real client
     /// finds the server through n0's address lookup, and mDNS on a Mac.
     pub server: EndpointAddr,
+    /// This client's identity. The app makes one when it signs in and uses
+    /// it for every session of that sign-in, so there is nothing to set up
+    /// and nothing made again at each start. It authenticates nothing.
+    pub secret_key: SecretKey,
     /// Look the server up on the local network too. Ignored on iOS.
     pub mdns: bool,
     /// See [`EndpointConfig::relay`].
@@ -78,6 +82,7 @@ impl Session {
         let port = listener.local_addr()?.port();
         let endpoint = bind_endpoint(EndpointConfig {
             role: Role::Client,
+            secret_key: config.secret_key,
             mdns: if config.mdns { Mdns::Lookup } else { Mdns::Off },
             relay: config.relay,
             bind_port: None,

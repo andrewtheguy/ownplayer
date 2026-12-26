@@ -66,24 +66,22 @@ pub enum Mdns {
     Advertise,
 }
 
-/// What an endpoint is for, which decides its identity and whether it can
-/// be found.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one is made per endpoint, and consumed at once"
-)]
+/// What an endpoint is for, which decides whether it can be found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Accepts [`ALPN`] connections under a lasting key, whose public half is
-    /// the address clients dial, and publishes how to reach it.
-    Server(SecretKey),
-    /// Dials out under a key made for the occasion, and publishes nothing:
-    /// nobody connects to a client, and the server does not tell clients
-    /// apart by key.
+    /// Accepts [`ALPN`] connections and publishes how to reach it. Its key
+    /// is a lasting one: the public half is the address clients dial.
+    Server,
+    /// Dials out and publishes nothing: nobody connects to a client. Its key
+    /// is whatever the app made for its sign-in, and the server does not
+    /// tell clients apart by it.
     Client,
 }
 
 pub struct EndpointConfig {
     pub role: Role,
+    /// The endpoint's identity: its public half is the endpoint ID.
+    pub secret_key: SecretKey,
     pub mdns: Mdns,
     /// n0's relays and address lookup. Off only in tests, which connect by
     /// address.
@@ -93,17 +91,18 @@ pub struct EndpointConfig {
 }
 
 pub async fn bind_endpoint(config: EndpointConfig) -> anyhow::Result<Endpoint> {
-    let mut builder = match (&config.role, config.relay) {
+    let mut builder = match (config.role, config.relay) {
         (_, false) => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
-        (Role::Server(_), true) => Endpoint::builder(presets::N0),
+        (Role::Server, true) => Endpoint::builder(presets::N0),
         // `N0` without its publisher.
         (Role::Client, true) => Endpoint::builder(presets::Minimal)
             .address_lookup(PkarrResolver::n0_dns())
             .address_lookup(DnsAddressLookup::n0_dns())
             .relay_mode(default_relay_mode()),
-    };
-    if let Role::Server(secret_key) = config.role {
-        builder = builder.secret_key(secret_key).alpns(vec![ALPN.to_vec()]);
+    }
+    .secret_key(config.secret_key);
+    if config.role == Role::Server {
+        builder = builder.alpns(vec![ALPN.to_vec()]);
     }
     if let Some(port) = config.bind_port {
         // Each replaces iroh's own bind for its family only, so both are
@@ -154,6 +153,7 @@ mod tests {
         };
         let endpoint = bind_endpoint(EndpointConfig {
             role: Role::Client,
+            secret_key: SecretKey::generate(),
             mdns: Mdns::Off,
             relay: false,
             bind_port: Some(port),
