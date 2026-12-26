@@ -82,8 +82,9 @@ export interface PlayerSessionContextValue {
   /** Epoch milliseconds of the last progress write the server accepted. */
   lastProgressSavedAt: number | null
   /**
-   * Record that the server accepted a progress write just now. `postProgress`
-   * does it itself; this is for a write made without it.
+   * Record that the server accepted a progress write just now, which also
+   * clears `transientError`. `postProgress` does it itself; this is for a
+   * write made without it.
    */
   noteProgressSaved: () => void
   claim: () => Promise<SessionWriteResult>
@@ -173,6 +174,8 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
     const now = Date.now()
     writeLastProgressSavedAt(now)
     setLastProgressSavedAt(now)
+    // A write got through, so an earlier failure is no longer the latest news.
+    setTransientError(null)
   }, [])
 
   const validate = useCallback(async (): Promise<SessionWriteResult> => {
@@ -205,7 +208,6 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
           completed,
         )
         noteProgressSaved()
-        setTransientError(null)
         return 'ok'
       } catch (e) {
         return handleSessionError(e)
