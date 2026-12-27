@@ -3,7 +3,7 @@
 # A real server to point a client at: the `s3player` binary built from this
 # working tree, against a Silo S3 server and a throwaway Postgres, with a few
 # short playable episodes indexed. For trying the web UI or the Apple app
-# (../s3player-app) by hand, where the e2e suite's own servers are gone as
+# (../s3player-apple) by hand, where the e2e suite's own servers are gone as
 # soon as it ends.
 #
 #   ./scripts/dev-stack.sh           # HTTP on 127.0.0.1:8010

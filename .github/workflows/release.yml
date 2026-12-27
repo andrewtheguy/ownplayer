@@ -205,7 +205,7 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-macos-${{ matrix.arch }}
 
-  # The P2P client core the Apple app links (../s3player-app pins this asset
+  # The P2P client core the Apple app links (../s3player-apple pins this asset
   # by URL and checksum): crates/s3player-p2p for iOS, the iOS Simulator and
   # macOS, as one xcframework.
   build-apple:
