@@ -12,7 +12,7 @@ default-members = [".", "crates/s3player-p2p"]
 # The release's version: of the server and of the desktop app, which are
 # released together (.github/workflows/release.yml reads it here).
 [workspace.package]
-version = "0.0.10"
+version = "0.1.0"
 
 [dependencies]
 s3player-p2p = { path = "crates/s3player-p2p" }

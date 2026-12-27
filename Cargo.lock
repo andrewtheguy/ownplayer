@@ -7624,7 +7624,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3player"
-version = "0.0.10"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-config",
@@ -7658,7 +7658,7 @@ dependencies = [
 
 [[package]]
 name = "s3player-desktop"
-version = "0.0.10"
+version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
