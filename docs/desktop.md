@@ -47,7 +47,19 @@ against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
 
 Launch arguments sign in without the form: `-auth.mode url -auth.host <url>
 -auth.token <token>`, or `-auth.mode p2p -auth.p2p.serverID <id> -auth.token
-<token>`.
+<token>`. The token is the answer of `POST /api/v1/auth/login` with the site
+password.
+
+**They are for testing only, and isolate nothing.** They replace the stored
+sign-in's values for one run, on top of whatever the data directory holds, and
+none of that is tied to a server: the last episode, its downloaded file, the
+queued progress and the stored player session. Pointed at another server than
+the stored sign-in's, the app takes one server's audio for the other's (files
+are named by episode ID) and sends it the other's queued progress. What the run
+changes is stored as usual, and signing out removes the stored sign-in too. To
+keep a run apart, give it an empty data directory with `S3PLAYER_DATA_DIR`, as
+the scenarios do. To change servers in normal use, sign out and in again:
+signing out clears all of it.
 
 The sign-in token and the P2P key are sealed in the settings file with a key
 kept in the system's keychain ("s3player Safe Storage": the macOS Keychain, the

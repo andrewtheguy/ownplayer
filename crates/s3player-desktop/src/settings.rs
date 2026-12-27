@@ -125,6 +125,11 @@ impl SettingsStore for JsonFileSettings {
 /// -auth.token …`. They are read before what is stored and are never stored
 /// themselves; setting or removing a key in the app ends its override, so
 /// that signing out, or in again, works as usual.
+///
+/// For testing only, and no isolation: the rest of the data directory (the
+/// last episode and its file, the queued progress, the player session) stays
+/// in use, whichever server the arguments name. A run against another server
+/// needs a data directory of its own, [`crate::paths::DATA_DIR_ENV`].
 pub struct LaunchSettings {
     stored: Rc<dyn SettingsStore>,
     overrides: RefCell<HashMap<String, String>>,
