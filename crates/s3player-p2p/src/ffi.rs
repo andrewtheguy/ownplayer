@@ -1,5 +1,7 @@
-//! The C interface the Apple app links: `apple/s3player_p2p.h` declares these
-//! functions by hand, so the two change together.
+//! The C interface the apps use. The Apple app links it, through
+//! `apple/s3player_p2p.h`; the Windows app loads it as a DLL, through
+//! `src/S3Player.Core/Interop/S3PlayerP2PNative.cs` in `../s3player-windows`.
+//! Both declare these functions by hand, so the three change together.
 //!
 //! A session owns its tokio runtime. Every call blocks the calling thread
 //! until it is done, so the app makes them off the main thread, and never two

@@ -3,12 +3,14 @@ name = "s3player-p2p"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "iroh transport shared by the s3player server and the Apple app's client core"
+description = "iroh transport shared by the s3player server and the client core of the Apple and Windows apps"
 
 [lib]
 name = "s3player_p2p"
 # staticlib: linked into the Apple app (build-apple.sh). rlib: the server and
-# the tests use the same code.
+# the tests use the same code. The Windows app's DLL is a cdylib, which
+# build-windows.ps1 asks for on the command line, so that no other build makes
+# one.
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]

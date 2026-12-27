@@ -245,8 +245,36 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-apple
 
+  # The P2P client core the Windows app loads (../s3player-windows pins this
+  # asset by URL and checksum): crates/s3player-p2p as a DLL.
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the DLL
+        shell: pwsh
+        run: ./build-windows.ps1 -Profile release
+
+      - name: Package the DLL
+        # At the root of the zip, where the app's native.targets looks for it.
+        shell: pwsh
+        run: Compress-Archive -Path dist/windows/s3player_p2p.dll -DestinationPath dist/windows/s3player-p2p-windows.dll.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3player-p2p-windows
+          path: dist/windows/s3player-p2p-windows.dll.zip
+
   release:
-    needs: [prepare, build-linux, build-macos, build-apple]
+    needs: [prepare, build-linux, build-macos, build-apple, build-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
