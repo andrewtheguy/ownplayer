@@ -128,6 +128,7 @@ async fn serve_client(incoming: Incoming, tx: mpsc::Sender<(P2pStream, EndpointI
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
+    use std::time::Instant;
 
     use axum::serve::Listener;
     use reqwest::StatusCode;
@@ -267,6 +268,7 @@ mod tests {
             }
         );
 
+        let dialed_at = Instant::now();
         session.wait_connected(Duration::from_secs(20)).await;
         let snapshot = session.snapshot();
         assert_eq!(snapshot.state, State::Connected);
@@ -286,10 +288,22 @@ mod tests {
         assert!(connected_for >= Duration::from_millis(50), "{later:?}");
         assert!(connected_for > snapshot.connected_for.unwrap(), "{later:?}");
 
-        // A connection the server closed has no paths, before any request
-        // has found that out, and the time it was up is the previous
-        // connection's.
+        // A connection the server closed is over when it closes, with no
+        // request and no snapshot to find that out: `state` only reads what
+        // is recorded, and a snapshot would end the connection itself.
         server.close().await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while session.state() == State::Connected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the closed connection to end by itself");
+        let ended_within = dialed_at.elapsed();
+
+        // The time it was up is the previous connection's, and it ended
+        // with the connection, not with the asking.
+        tokio::time::sleep(Duration::from_millis(200)).await;
         let closed = session.snapshot();
         assert_eq!(closed.state, State::Connecting);
         assert_eq!(closed.paths, Vec::new());
@@ -298,10 +312,10 @@ mod tests {
             .previous_connected_for
             .expect("the closed one's time");
         assert!(previous >= connected_for, "{closed:?}");
-
-        // That time ended with the connection, not with the asking.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(session.snapshot(), closed);
+        assert!(
+            previous <= ended_within,
+            "{closed:?} after {ended_within:?}"
+        );
         session.stop().await;
     }
 
