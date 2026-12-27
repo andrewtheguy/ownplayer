@@ -171,20 +171,25 @@ pub unsafe extern "C" fn s3player_p2p_state(handle: *const Handle) -> i32 {
     state_code(unsafe { &*handle }.session.state())
 }
 
-/// Where the connection stands and how it reaches the server right now, for
-/// a status view, as JSON:
+/// Where the connection stands, how long it has been up and how it reaches
+/// the server right now, for a status view, as JSON:
 ///
 /// ```json
 /// { "state": "connected",
+///   "connected_ms": 83000,
+///   "previous_connected_ms": null,
 ///   "paths": [
 ///     { "kind": "direct", "display": "Direct 192.0.2.7:52186 (rtt 12ms)", "selected": true },
 ///     { "kind": "relay", "display": "Relay https://… (rtt 42ms)", "selected": false } ] }
 /// ```
 ///
-/// `state` is `connecting`, `connected` or `unreachable`. `paths` has every
-/// open path of the connection, empty unless connected; `kind` is `direct`,
-/// `relay` or `other`, and `selected` marks the one traffic goes over. It is
-/// a snapshot: nothing connects or waits for it.
+/// `state` is `connecting`, `connected` or `unreachable`. `connected_ms` is
+/// how long the connection has been up, null unless connected, and
+/// `previous_connected_ms` how long the last connection that ended was up,
+/// null when none has ended in this session. `paths` has every open path of
+/// the connection, empty unless connected; `kind` is `direct`, `relay` or
+/// `other`, and `selected` marks the one traffic goes over. It is a snapshot:
+/// nothing connects or waits for it.
 ///
 /// # Safety
 /// As [`s3player_p2p_port`].
@@ -205,7 +210,14 @@ fn snapshot_json(snapshot: &Snapshot) -> String {
             })
         })
         .collect();
-    serde_json::json!({ "state": state_name(snapshot.state), "paths": paths }).to_string()
+    let milliseconds = |time: Option<Duration>| time.map(|time| time.as_millis() as u64);
+    serde_json::json!({
+        "state": state_name(snapshot.state),
+        "connected_ms": milliseconds(snapshot.connected_for),
+        "previous_connected_ms": milliseconds(snapshot.previous_connected_for),
+        "paths": paths,
+    })
+    .to_string()
 }
 
 /// Tell the session the device's network changed.
@@ -258,11 +270,15 @@ mod tests {
                 display: "Relay https://relay.example/ (rtt 42ms)".to_owned(),
                 selected: true,
             }],
+            connected_for: Some(Duration::from_millis(83_400)),
+            previous_connected_for: None,
         };
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&snapshot_json(&snapshot)).unwrap(),
             serde_json::json!({
                 "state": "connected",
+                "connected_ms": 83_400,
+                "previous_connected_ms": null,
                 "paths": [{
                     "kind": "relay",
                     "display": "Relay https://relay.example/ (rtt 42ms)",

@@ -55,15 +55,19 @@ int32_t s3player_p2p_wait_connected(const S3PlayerP2PSession *session, uint32_t 
 // Where the connection stands, without waiting.
 int32_t s3player_p2p_state(const S3PlayerP2PSession *session);
 
-// Where the connection stands and how it reaches the server right now, as
-// JSON, for a status view:
+// Where the connection stands, how long it has been up and how it reaches the
+// server right now, as JSON, for a status view:
 //   { "state": "connecting" | "connected" | "unreachable",
+//     "connected_ms": 83000,
+//     "previous_connected_ms": null,
 //     "paths": [ { "kind": "direct" | "relay" | "other",
 //                  "display": "Direct 192.0.2.7:52186 (rtt 12ms)",
 //                  "selected": true } ] }
-// paths has every open path of the connection, empty unless connected;
-// selected marks the one traffic goes over. A snapshot: it neither connects
-// nor waits.
+// connected_ms is how long the connection has been up, null unless connected;
+// previous_connected_ms is how long the last connection that ended was up,
+// null when none has ended in this session. paths has every open path of the
+// connection, empty unless connected; selected marks the one traffic goes
+// over. A snapshot: it neither connects nor waits.
 char *s3player_p2p_connection(const S3PlayerP2PSession *session);
 
 // Tell the session the device's network changed.
