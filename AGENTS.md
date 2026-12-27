@@ -40,16 +40,6 @@ bun run typecheck  # tsc -b
 
 To auto-fix lint/format/import issues: `bun run lint:fix`.
 
-### P2P core for Windows
-
-When a change touches `crates/s3player-p2p`, also build and test it for Windows, on the `windows-ci-build` VM (this machine cannot):
-
-```
-pwsh ci/windows/remote.ps1            # ci/windows/ci.ps1 over there: clippy, tests, build-windows.ps1
-```
-
-The DLL it leaves there (`dist\windows\s3player_p2p.dll`) is the one `../s3player-windows` builds against with `ci.ps1 -LocalDll`.
-
 ## Dev servers
 
 Don't run by default, but if you do need to run, use these commands from the repo root:
