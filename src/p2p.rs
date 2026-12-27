@@ -128,6 +128,7 @@ async fn serve_client(incoming: Incoming, tx: mpsc::Sender<(P2pStream, EndpointI
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
+    use std::time::Instant;
 
     use axum::serve::Listener;
     use reqwest::StatusCode;
@@ -253,7 +254,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_snapshot_has_the_paths_of_a_live_connection_only() {
+    async fn a_snapshot_has_the_paths_and_the_time_of_a_live_connection_only() {
         let (server, addr) = start_server().await;
         let session = start_client(addr).await;
         // Asking does not connect.
@@ -261,13 +262,17 @@ mod tests {
             session.snapshot(),
             Snapshot {
                 state: State::Connecting,
-                paths: Vec::new()
+                paths: Vec::new(),
+                connected_for: None,
+                previous_connected_for: None,
             }
         );
 
+        let dialed_at = Instant::now();
         session.wait_connected(Duration::from_secs(20)).await;
         let snapshot = session.snapshot();
         assert_eq!(snapshot.state, State::Connected);
+        assert_eq!(snapshot.previous_connected_for, None);
         // Without relays there is the one direct path, to loopback.
         let [path] = snapshot.paths.as_slice() else {
             panic!("expected one path, got {:?}", snapshot.paths);
@@ -276,15 +281,40 @@ mod tests {
         assert!(path.selected);
         assert!(path.display.starts_with("Direct 127.0.0.1:"), "{path:?}");
 
-        // A connection the server closed has no paths, before any request
-        // has found that out.
+        // The connection's time runs while it is up.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let later = session.snapshot();
+        let connected_for = later.connected_for.expect("a connection's time");
+        assert!(connected_for >= Duration::from_millis(50), "{later:?}");
+        assert!(connected_for > snapshot.connected_for.unwrap(), "{later:?}");
+
+        // A connection the server closed is over when it closes, with no
+        // request and no snapshot to find that out: `state` only reads what
+        // is recorded, and a snapshot would end the connection itself.
         server.close().await;
-        assert_eq!(
-            session.snapshot(),
-            Snapshot {
-                state: State::Connecting,
-                paths: Vec::new()
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while session.state() == State::Connected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
+        })
+        .await
+        .expect("the closed connection to end by itself");
+        let ended_within = dialed_at.elapsed();
+
+        // The time it was up is the previous connection's, and it ended
+        // with the connection, not with the asking.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let closed = session.snapshot();
+        assert_eq!(closed.state, State::Connecting);
+        assert_eq!(closed.paths, Vec::new());
+        assert_eq!(closed.connected_for, None);
+        let previous = closed
+            .previous_connected_for
+            .expect("the closed one's time");
+        assert!(previous >= connected_for, "{closed:?}");
+        assert!(
+            previous <= ended_within,
+            "{closed:?} after {ended_within:?}"
         );
         session.stop().await;
     }
@@ -325,7 +355,10 @@ mod tests {
         // The server goes away: requests fail as a transport error.
         server.close().await;
         assert!(get().await.is_err());
-        assert_ne!(session.state(), State::Connected);
+        let gone = session.snapshot();
+        assert_ne!(gone.state, State::Connected);
+        assert_eq!(gone.connected_for, None);
+        assert!(gone.previous_connected_for.is_some(), "{gone:?}");
         session.stop().await;
     }
 

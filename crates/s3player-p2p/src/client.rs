@@ -60,6 +60,13 @@ pub struct Snapshot {
     pub state: State,
     /// The connection's paths; empty unless `state` is `Connected`.
     pub paths: Vec<ConnPath>,
+    /// How long the connection has been up; `None` unless `state` is
+    /// `Connected`.
+    pub connected_for: Option<Duration>,
+    /// How long the last connection that ended was up, from the dial that
+    /// made it to the moment it closed; `None` when none has ended in this
+    /// session.
+    pub previous_connected_for: Option<Duration>,
 }
 
 pub struct Session {
@@ -79,8 +86,21 @@ struct Inner {
 /// long as a dial takes.
 struct Status {
     state: State,
-    /// The connection of `State::Connected`.
-    conn: Option<Connection>,
+    /// The connection of `State::Connected`, and when it was made.
+    conn: Option<(Connection, Instant)>,
+    /// How long the last connection that ended was up.
+    previous: Option<Duration>,
+}
+
+impl Status {
+    /// The connection is over: the time it was up becomes the previous
+    /// connection's.
+    fn end(&mut self) {
+        if let Some((_, since)) = self.conn.take() {
+            self.previous = Some(since.elapsed());
+            self.state = State::Connecting;
+        }
+    }
 }
 
 /// The connection to the server, behind the lock that makes dialing it
@@ -112,6 +132,7 @@ impl Session {
             status: Mutex::new(Status {
                 state: State::Connecting,
                 conn: None,
+                previous: None,
             }),
         });
         let accept_task = tokio::spawn(accept_loop(listener, inner.clone()));
@@ -131,24 +152,22 @@ impl Session {
         self.inner.state()
     }
 
-    /// The state and the connection's paths as they are now. It neither
-    /// connects nor waits for a connection being made.
+    /// The state, the connection's paths and the time it has been up, as
+    /// they are now. It neither connects nor waits for a connection being
+    /// made.
     pub fn snapshot(&self) -> Snapshot {
-        let status = self.inner.status.lock().expect("status lock");
-        match &status.conn {
-            // A connection that died is only replaced by the next request.
-            Some(conn) if conn.close_reason().is_some() => Snapshot {
-                state: State::Connecting,
-                paths: Vec::new(),
-            },
-            Some(conn) => Snapshot {
-                state: status.state,
-                paths: connection_paths(conn),
-            },
-            None => Snapshot {
-                state: status.state,
-                paths: Vec::new(),
-            },
+        let mut status = self.inner.status.lock().expect("status lock");
+        // A connection that died is only replaced by the next request, and
+        // the task that watches for its end may not have run yet.
+        if matches!(&status.conn, Some((conn, _)) if conn.close_reason().is_some()) {
+            status.end();
+        }
+        let conn = status.conn.as_ref();
+        Snapshot {
+            state: status.state,
+            paths: conn.map_or_else(Vec::new, |(conn, _)| connection_paths(conn)),
+            connected_for: conn.map(|(_, since)| since.elapsed()),
+            previous_connected_for: status.previous,
         }
     }
 
@@ -178,21 +197,25 @@ impl Inner {
         self.status.lock().expect("status lock").state
     }
 
-    /// `conn` is the connection of `State::Connected`, and `None` otherwise.
-    fn set_status(&self, state: State, conn: Option<Connection>) {
-        *self.status.lock().expect("status lock") = Status { state, conn };
+    /// `conn` is over, which ends the status's connection if that is still
+    /// the one. Whoever sees it first says so: the task that watches for it,
+    /// or a request that found it closed.
+    fn ended(&self, conn: &Connection) {
+        let mut status = self.status.lock().expect("status lock");
+        if matches!(&status.conn, Some((current, _)) if current.stable_id() == conn.stable_id()) {
+            status.end();
+        }
     }
 
     /// The live connection to the server, dialing if there is none. `fresh`
     /// dials even right after a failure.
-    async fn connection(&self, fresh: bool) -> Option<Connection> {
+    async fn connection(self: &Arc<Self>, fresh: bool) -> Option<Connection> {
         let mut link = self.link.lock().await;
+        if let Some(conn) = link.conn.take_if(|conn| conn.close_reason().is_some()) {
+            self.ended(&conn);
+        }
         if let Some(conn) = &link.conn {
-            if conn.close_reason().is_none() {
-                return Some(conn.clone());
-            }
-            link.conn = None;
-            self.set_status(State::Connecting, None);
+            return Some(conn.clone());
         }
         if !fresh && link.failed_at.is_some_and(|at| at.elapsed() < REDIAL_PAUSE) {
             return None;
@@ -203,7 +226,22 @@ impl Inner {
                 log::info!("p2p: connected to the server");
                 link.conn = Some(conn.clone());
                 link.failed_at = None;
-                self.set_status(State::Connected, Some(conn.clone()));
+                {
+                    let mut status = self.status.lock().expect("status lock");
+                    status.state = State::Connected;
+                    status.conn = Some((conn.clone(), Instant::now()));
+                }
+                // The time a connection was up ends when it closes, which
+                // may be long before a request or a status call finds out.
+                tokio::spawn({
+                    let inner = self.clone();
+                    let conn = conn.clone();
+                    async move {
+                        let reason = conn.closed().await;
+                        log::info!("p2p: the connection to the server ended: {reason}");
+                        inner.ended(&conn);
+                    }
+                });
                 return Some(conn);
             }
             Ok(Err(e)) => format!("{e:#}"),
@@ -211,7 +249,8 @@ impl Inner {
         };
         log::warn!("p2p: could not connect to the server: {failure}");
         link.failed_at = Some(Instant::now());
-        self.set_status(State::Unreachable, None);
+        // No connection to end: one that closed was ended above.
+        self.status.lock().expect("status lock").state = State::Unreachable;
         // An endpoint that came up before the network did can keep a stale
         // view of it; this makes the next dial look again.
         self.endpoint.network_change().await;
@@ -227,7 +266,7 @@ impl Inner {
             .is_some_and(|current| current.stable_id() == conn.stable_id())
         {
             link.conn = None;
-            self.set_status(State::Connecting, None);
+            self.ended(conn);
         }
     }
 }
