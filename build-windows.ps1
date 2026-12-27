@@ -14,6 +14,11 @@
   The crate type is given here and not in the crate's Cargo.toml, so that no
   other build of the crate makes a dynamic library it has no use for.
 
+  The DLL carries the C runtime (crt-static, set for Windows in
+  .cargo\config.toml), so the app needs no Visual C++ redistributable beside
+  it. A RUSTFLAGS in the environment replaces that setting: the build ends
+  with a check, and fails on a DLL that still asks for the runtime.
+
 .PARAMETER Profile
   'release' (default) or 'debug'.
 
@@ -58,6 +63,14 @@ if ($LASTEXITCODE -ne 0) { throw "cargo rustc failed ($LASTEXITCODE)" }
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $ScriptDir 'target' }
 $dllPath = Join-Path $targetDir "$Target\$outSubdir\s3player_p2p.dll"
 if (-not (Test-Path $dllPath)) { throw "expected DLL not found: $dllPath" }
+
+# The names of the DLLs it loads are in it as plain text.
+$imports = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dllPath))
+$runtime = [regex]::Matches($imports, '(?i)\b(vcruntime\d+(_\d+)?|msvcp\d+|ucrtbase|api-ms-win-crt-[a-z0-9-]+)\.dll\b') |
+    ForEach-Object { $_.Value.ToLowerInvariant() } | Sort-Object -Unique
+if ($runtime) {
+    throw "s3player_p2p.dll needs the C runtime beside it ($($runtime -join ', ')): it was not built with crt-static. Is RUSTFLAGS set?"
+}
 
 $dist = Join-Path $ScriptDir 'dist\windows'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
