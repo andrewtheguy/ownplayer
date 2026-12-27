@@ -1,0 +1,318 @@
+//! The app: its window on the main thread, and everything else (sign-in,
+//! playback, the browse pages' state) on one thread of its own.
+
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::rc::Rc;
+use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
+
+use anyhow::Context;
+use slint::ComponentHandle;
+use tokio::sync::mpsc;
+use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
+
+use crate::VERSION;
+use crate::auth::{Auth, AuthTimings, keys};
+use crate::changes::Changes;
+use crate::downloader::AudioDownloader;
+use crate::instance::{
+    ActivationServer, LockError, acquire_instance_lock, activate_running_instance,
+};
+use crate::logging;
+use crate::media_controls::SystemMediaControls;
+use crate::model::library::REFRESH_INTERVAL;
+use crate::model::view::ViewState;
+use crate::model::{Command, Model};
+use crate::now_playing::{NowPlayingSink, NowPlayingUpdate};
+use crate::p2p::P2pCore;
+use crate::paths::AppPaths;
+use crate::playback::Playback;
+use crate::player::{DevicePlayer, OutputTarget};
+use crate::secrets::{KeychainProtector, init_keychain};
+use crate::settings::{JsonFileSettings, LaunchSettings, SettingsStore};
+use crate::stores::{PendingProgressStore, SnapshotStore};
+use crate::ui::{AppWindow, Presenter};
+
+/// The variable that names a file to play into instead of the sound device
+/// ([`OutputTarget::File`]): for a test on a machine without one.
+pub const AUDIO_OUT_ENV: &str = "S3PLAYER_AUDIO_OUT";
+
+/// How often the position is saved to the server while playing.
+const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(5);
+/// How long an API request may take.
+const API_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the window's closing waits for the sessions to end.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a second launch tries to reach the first.
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long between looks for the window's native handle, and how many.
+const MEDIA_CONTROLS_WAIT: Duration = Duration::from_millis(100);
+const MEDIA_CONTROLS_TRIES: u32 = 50;
+
+thread_local! {
+    /// What the app's thread writes to, on the window's thread.
+    static WINDOW_SIDE: RefCell<Option<WindowSide>> = const { RefCell::new(None) };
+}
+
+struct WindowSide {
+    presenter: Presenter,
+    media: MediaSide,
+}
+
+/// The system's media controls, which wait for the window: see
+/// `attach_media_controls`.
+enum MediaSide {
+    /// Not there yet: what the player said meanwhile, to show once they are.
+    Waiting(Vec<NowPlayingUpdate>),
+    Ready(SystemMediaControls),
+    /// The system has none for the app, which plays the same without.
+    Unavailable,
+}
+
+impl MediaSide {
+    fn apply(&mut self, update: NowPlayingUpdate) {
+        match self {
+            Self::Waiting(missed) => missed.push(update),
+            Self::Ready(controls) => controls.apply(update),
+            Self::Unavailable => {}
+        }
+    }
+}
+
+/// Run on the window's thread with what it keeps there.
+fn on_window_thread(work: impl FnOnce(&mut WindowSide) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        WINDOW_SIDE.with_borrow_mut(|side| {
+            if let Some(side) = side {
+                work(side);
+            }
+        });
+    });
+}
+
+/// Run the app until its window is closed. `arguments` are the launch
+/// arguments after the program's name.
+pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
+    let paths = AppPaths::from_environment()?;
+    logging::init(&paths.logs());
+    let lock = match acquire_instance_lock(&paths) {
+        Ok(lock) => lock,
+        Err(LockError::AlreadyRunning) => {
+            // The app is running: bring its window forward and leave.
+            if !activate_running_instance(&paths, ACTIVATION_TIMEOUT) {
+                log::warn!("s3player is running but did not answer");
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(error).context("cannot tell whether s3player is running"),
+    };
+    log::info!(
+        "s3player {VERSION} starting, data in {}",
+        paths.root().display()
+    );
+    if let Err(error) = init_keychain() {
+        // Without it the sign-in is not kept from one run to the next.
+        log::error!("{error:#}");
+    }
+
+    let window = AppWindow::new().context("cannot open the window")?;
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let ui_commands = commands.clone();
+    let presenter = Presenter::new(&window, move |command| {
+        let _ = ui_commands.send(command);
+    });
+    window.show().context("cannot show the window")?;
+    #[cfg(feature = "test-driver")]
+    if let Err(error) = crate::test_driver::start(&window) {
+        log::error!("{error:#}");
+    }
+    WINDOW_SIDE.set(Some(WindowSide {
+        presenter,
+        media: MediaSide::Waiting(Vec::new()),
+    }));
+    attach_media_controls(window.as_weak(), commands.clone(), MEDIA_CONTROLS_TRIES);
+
+    let weak = window.as_weak();
+    let _activation = ActivationServer::start(&paths, &lock, move || {
+        log::info!("A second launch asks for the window");
+        let _ = weak.upgrade_in_event_loop(|window| {
+            window.window().set_minimized(false);
+            let _ = window.show();
+        });
+    })
+    .inspect_err(|error| log::warn!("A second launch will not find this one: {error}"));
+
+    let stop = CancellationToken::new();
+    let (stopped, has_stopped) = std_mpsc::channel();
+    let core_stop = stop.clone();
+    let core = std::thread::Builder::new()
+        .name("core".to_owned())
+        .spawn(move || {
+            if let Err(error) = run_core(&paths, &arguments, receiver, &core_stop) {
+                log::error!("The app's thread ended: {error:#}");
+            }
+            let _ = stopped.send(());
+        })
+        .context("cannot start the app's thread")?;
+
+    let result = slint::run_event_loop().context("the window's event loop failed");
+    stop.cancel();
+    // The sessions get a moment to end; the process does not wait for a
+    // network that is gone.
+    if has_stopped.recv_timeout(SHUTDOWN_TIMEOUT).is_ok() {
+        let _ = core.join();
+    }
+    WINDOW_SIDE.set(None);
+    log::info!("s3player stopped");
+    log::logger().flush();
+    drop(lock);
+    result
+}
+
+/// Bring up the system's media controls once the window has its native
+/// handle. Windows ties them to it, and the window has none before the event
+/// loop runs, so this waits for it there, a few times over.
+fn attach_media_controls(
+    window: slint::Weak<AppWindow>,
+    commands: mpsc::UnboundedSender<Command>,
+    tries_left: u32,
+) {
+    slint::Timer::single_shot(MEDIA_CONTROLS_WAIT, move || {
+        let Some(app) = window.upgrade() else {
+            return;
+        };
+        let handle = native_window(&app);
+        let media = if cfg!(windows) && handle.is_none() {
+            if tries_left > 0 {
+                return attach_media_controls(window, commands, tries_left - 1);
+            }
+            log::warn!("The window has no native handle: no media keys");
+            None
+        } else {
+            SystemMediaControls::new(handle, move |command| {
+                let _ = commands.send(Command::Remote(command));
+            })
+            .inspect_err(|error| log::warn!("{error:#}"))
+            .ok()
+        };
+        WINDOW_SIDE.with_borrow_mut(|side| {
+            let Some(side) = side else {
+                return;
+            };
+            let waiting = std::mem::replace(&mut side.media, MediaSide::Unavailable);
+            if let Some(mut controls) = media {
+                if let MediaSide::Waiting(missed) = waiting {
+                    missed.into_iter().for_each(|update| controls.apply(update));
+                }
+                side.media = MediaSide::Ready(controls);
+            }
+        });
+    });
+}
+
+/// The window's native handle, where the system's media controls need it.
+fn native_window(window: &AppWindow) -> Option<*mut c_void> {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = window.window().window_handle();
+        match handle.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut c_void),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// The app's own thread: everything but the window.
+fn run_core(
+    paths: &AppPaths,
+    arguments: &[String],
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    stop: &CancellationToken,
+) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the runtime")?;
+    // The bridge of a P2P session is a loopback address: a system proxy must
+    // never be asked for it, and a host given by URL is reached the same way.
+    let api_http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(API_TIMEOUT)
+        .build()
+        .context("cannot make the HTTP client")?;
+    // An episode takes as long as it takes.
+    let download_http = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .context("cannot make the HTTP client")?;
+    let output = match std::env::var_os(AUDIO_OUT_ENV).filter(|path| !path.is_empty()) {
+        Some(path) => OutputTarget::File(path.into()),
+        None => OutputTarget::Device,
+    };
+
+    LocalSet::new().block_on(&runtime, async move {
+        let changes = Changes::new();
+        let settings: Rc<dyn SettingsStore> = Rc::new(LaunchSettings::new(
+            Rc::new(JsonFileSettings::new(
+                paths.settings(),
+                Some(Box::new(KeychainProtector::new())),
+                keys::SECRETS,
+            )),
+            arguments,
+        ));
+        let auth = Auth::new(
+            settings.clone(),
+            api_http,
+            Rc::new(P2pCore::new()),
+            AuthTimings::default(),
+            changes.clone(),
+        );
+        let player = DevicePlayer::new(
+            output,
+            Rc::new(NowPlayingSink(|update: NowPlayingUpdate| {
+                on_window_thread(move |side| side.media.apply(update));
+            })),
+            changes.clone(),
+        );
+        let playback = Playback::new(
+            auth.clone(),
+            player.clone(),
+            AudioDownloader::new(download_http, paths.audio_cache()),
+            SnapshotStore::new(paths.playback_snapshot()),
+            PendingProgressStore::new(paths.pending_progress()),
+            settings,
+            PROGRESS_SAVE_INTERVAL,
+            changes.clone(),
+        );
+        let model = Model::new(auth, playback, player, changes.clone(), REFRESH_INTERVAL);
+
+        let mut changed = changes.subscribe();
+        let mut shown: Option<ViewState> = None;
+        loop {
+            model.sync();
+            let view = model.view();
+            if shown.as_ref() != Some(&view) {
+                shown = Some(view.clone());
+                on_window_thread(move |side| side.presenter.show(view));
+            }
+            tokio::select! {
+                () = stop.cancelled() => break,
+                command = commands.recv() => match command {
+                    Some(command) => model.handle(command),
+                    None => break,
+                },
+                _ = changed.changed() => {}
+            }
+        }
+        model.shutdown().await;
+    });
+    Ok(())
+}

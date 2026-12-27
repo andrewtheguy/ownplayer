@@ -1,0 +1,654 @@
+// The browse pages and the header above them.
+
+import { Palette, ScrollView, Spinner } from "std-widgets.slint";
+import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, State, SummaryState } from "state.slint";
+import { AppButton, Bar, Colors, Icons, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+
+export component Header inherits Rectangle {
+    height: 48px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        AppButton {
+            icon: Icons.chevron-left;
+            has-icon: true;
+            plain: true;
+            label: "Back";
+            accessible-id: "NavBack";
+            enabled: State.header.can-go-back;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.back, 0, "", 0);
+            }
+        }
+
+        AppButton {
+            icon: Icons.home;
+            has-icon: true;
+            plain: true;
+            label: "Home";
+            accessible-id: "NavHome";
+            enabled: State.header.can-go-back;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.home, 0, "", 0);
+            }
+        }
+
+        Text {
+            text: State.header.title;
+            font-size: 17px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "PageTitle";
+        }
+
+        AppButton {
+            icon: Icons.refresh;
+            has-icon: true;
+            plain: true;
+            label: "Refresh";
+            accessible-id: "NavRefresh";
+            enabled: !State.header.refreshing;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.refresh, 0, "", 0);
+            }
+        }
+
+        AppButton {
+            icon: Icons.info;
+            has-icon: true;
+            plain: true;
+            label: "Status";
+            accessible-id: "MenuStatus";
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.open-status, 0, "", 0);
+            }
+        }
+
+        AppButton {
+            icon: Icons.sign-out;
+            has-icon: true;
+            plain: true;
+            label: "Sign Out";
+            accessible-id: "MenuSignOut";
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.ask-sign-out, 0, "", 0);
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Colors.separator;
+    }
+}
+
+// What stands in for a list that is not there: loading, failed, or empty.
+export component SectionBody inherits VerticalLayout {
+    in property <SectionState> section;
+    in property <string> retry-id;
+    in property <string> message-id;
+    in property <Action> retry;
+    spacing: 8px;
+    if root.section.phase == LoadPhase.loading: HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Spinner {
+            indeterminate: true;
+            width: 20px;
+            height: 20px;
+        }
+
+        Muted {
+            text: root.section.message;
+            vertical-alignment: center;
+        }
+    }
+    if root.section.phase == LoadPhase.failed: Text {
+        text: root.section.message;
+        color: Colors.error;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: root.message-id;
+    }
+    if root.section.phase == LoadPhase.failed: HorizontalLayout {
+        alignment: start;
+        AppButton {
+            text: "Retry";
+            accessible-id: root.retry-id;
+            clicked => {
+                Bridge.act(root.retry, 0, "", 0);
+            }
+        }
+    }
+    if root.section.phase == LoadPhase.empty && root.section.message != "": Muted {
+        text: root.section.message;
+        font-size: 13px;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: root.message-id;
+    }
+}
+
+component ListRow inherits Tappable {
+    in property <RowState> entry;
+    in property <int> index;
+    label: entry.label;
+    accessible-id: entry.id;
+    selected: root.index == Fields.selected-row;
+    min-height: 44px;
+    clicked => {
+        Bridge.act(Action.open-row, root.index, "", 0);
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.entry.title;
+                    font-size: 14px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                if root.entry.aside != "": Muted {
+                    text: root.entry.aside;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.entry.fraction >= 0: Bar {
+                value: root.entry.fraction;
+                width: 180px;
+            }
+            if root.entry.caption != "": Muted {
+                text: root.entry.caption;
+                overflow: elide;
+            }
+        }
+
+        if root.entry.badge != "": VerticalLayout {
+            alignment: center;
+            Pill {
+                text: root.entry.badge;
+            }
+        }
+        if root.entry.star > 0: AppButton {
+            icon: root.entry.star == 2 ? Icons.star-filled : Icons.star;
+            has-icon: true;
+            plain: true;
+            label: root.entry.star == 2 ? "Unfavorite show" : "Favorite show";
+            accessible-id: root.entry.star-id;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.toggle-favorite, root.index, "", 0);
+            }
+        }
+        Image {
+            source: Icons.chevron-right;
+            colorize: Colors.muted;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}
+
+// The rows of the page, each under its heading where it has one.
+component Rows inherits VerticalLayout {
+    spacing: 6px;
+    for row[index] in State.rows: VerticalLayout {
+        spacing: 6px;
+        if row.heading != "": SectionTitle {
+            text: row.heading;
+        }
+        ListRow {
+            entry: row;
+            index: index;
+        }
+    }
+}
+
+component Card inherits Tappable {
+    in property <CardState> card;
+    in property <int> index;
+    in property <Action> open;
+    width: 240px;
+    height: 130px;
+    label: card.label;
+    accessible-id: card.id;
+    clicked => {
+        Bridge.act(root.open, root.index, "", 0);
+    }
+    VerticalLayout {
+        padding: 12px;
+        padding-right: root.card.remove-id != "" ? 34px : 12px;
+        spacing: 3px;
+        if root.card.overline != "": Muted {
+            text: root.card.overline;
+            font-size: 11px;
+            overflow: elide;
+        }
+        Text {
+            text: root.card.title;
+            font-size: 14px;
+            font-weight: 600;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 38px;
+            vertical-stretch: 0;
+        }
+
+        Muted {
+            text: root.card.caption;
+            overflow: elide;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if root.card.now-playing: HorizontalLayout {
+            alignment: start;
+            Pill {
+                text: "Now Playing";
+                tint: Palette.accent-background;
+            }
+        }
+        if root.card.fraction >= 0: Bar {
+            value: root.card.fraction;
+        }
+        if root.card.footer != "": Muted {
+            text: root.card.footer;
+            overflow: elide;
+        }
+    }
+
+    if root.card.remove-id != "": AppButton {
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: 24px;
+        height: 24px;
+        min-height: 24px;
+        border-radius: 12px;
+        icon: Icons.close;
+        has-icon: true;
+        icon-size: 12px;
+        label: root.card.remove-label;
+        accessible-id: root.card.remove-id;
+        clicked => {
+            Bridge.act(Action.remove-in-progress, root.index, "", 0);
+        }
+    }
+}
+
+component Rail inherits ScrollView {
+    in property <[CardState]> cards;
+    in property <Action> open;
+    height: 148px;
+    vertical-scrollbar-policy: always-off;
+    content-width: Math.max(self.visible-width, row.preferred-width);
+    content-height: 130px;
+    row := HorizontalLayout {
+        x: 0;
+        y: 0;
+        height: 130px;
+        spacing: 10px;
+        alignment: start;
+        for card[index] in root.cards: Card {
+            card: card;
+            index: index;
+            open: root.open;
+        }
+    }
+}
+
+component HomePage inherits VerticalLayout {
+    spacing: 10px;
+    if State.has-favorites: SectionTitle {
+        text: "Favorites";
+    }
+    if State.has-favorites: Rail {
+        cards: State.favorites;
+        open: Action.open-favorite;
+    }
+    SectionTitle {
+        text: "Continue listening";
+    }
+
+    if State.in-progress-section.phase == LoadPhase.ready: Rail {
+        cards: State.in-progress;
+        open: Action.open-in-progress;
+    }
+    if State.in-progress-section.phase != LoadPhase.ready: SectionBody {
+        section: State.in-progress-section;
+        retry: Action.retry-rails;
+        retry-id: "InProgressRetry";
+        message-id: "InProgressEmpty";
+    }
+    SectionTitle {
+        text: "Recently Completed";
+    }
+
+    if State.completed-section.phase == LoadPhase.ready: Rail {
+        cards: State.completed;
+        open: Action.open-completed;
+    }
+    if State.completed-section.phase != LoadPhase.ready: SectionBody {
+        section: State.completed-section;
+        retry: Action.retry-rails;
+        retry-id: "CompletedRetry";
+        message-id: "CompletedEmpty";
+    }
+    SectionTitle {
+        text: "Stations";
+    }
+
+    if State.list.phase != LoadPhase.ready: SectionBody {
+        section: State.list;
+        retry: Action.retry-stations;
+        retry-id: "StationsRetry";
+        message-id: "StationsEmpty";
+    }
+    Rows { }
+
+    Muted {
+        text: State.version;
+        horizontal-alignment: center;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "HomeVersion";
+    }
+}
+
+// One chapter summary, folded until it is asked for.
+export component SummaryFold inherits VerticalLayout {
+    in property <SummaryState> summary;
+    property <bool> open: false;
+    spacing: 4px;
+    Tappable {
+        label: root.summary.title;
+        accessible-id: root.summary.id;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        height: 36px;
+        clicked => {
+            root.open = !root.open;
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                text: root.summary.title;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            Image {
+                source: root.open ? Icons.chevron-up : Icons.chevron-down;
+                colorize: Colors.muted;
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+    }
+
+    if root.open: HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 6px;
+        TextInput {
+            text: root.summary.content;
+            read-only: true;
+            wrap: word-wrap;
+            single-line: false;
+            color: Palette.foreground;
+            accessible-label: root.summary.title;
+        }
+    }
+}
+
+export component Summaries inherits VerticalLayout {
+    in property <[SummaryState]> summaries;
+    in property <string> count;
+    spacing: 6px;
+    HorizontalLayout {
+        SectionTitle {
+            text: "Chapter summaries";
+            horizontal-stretch: 1;
+        }
+
+        Muted {
+            text: root.count;
+            vertical-alignment: center;
+        }
+    }
+
+    for summary in root.summaries: SummaryFold {
+        summary: summary;
+    }
+}
+
+component EpisodePage inherits VerticalLayout {
+    spacing: 12px;
+    Rectangle {
+        border-radius: 8px;
+        background: Colors.card;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Text {
+                text: State.episode.show-name;
+                font-size: 18px;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "EpisodeShow";
+            }
+
+            Text {
+                text: State.episode.date;
+                font-size: 14px;
+                font-weight: 600;
+                color: Colors.muted;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "EpisodeDate";
+            }
+
+            Muted {
+                text: State.episode.caption;
+            }
+
+            if State.episode.now-playing: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Pill {
+                    text: "Now Playing";
+                    tint: Palette.accent-background;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Now Playing";
+                    accessible-id: "EpisodeNowPlaying";
+                }
+
+                if State.episode.format != "": Pill {
+                    text: State.episode.format;
+                }
+            }
+            if !State.episode.now-playing: AppButton {
+                text: State.episode.play-text;
+                icon: Icons.play;
+                has-icon: true;
+                primary: true;
+                min-height: 36px;
+                accessible-id: "EpisodePlay";
+                clicked => {
+                    Bridge.act(Action.play-episode, 0, "", 0);
+                }
+            }
+            if !State.episode.now-playing && State.episode.saved-position != "": Muted {
+                text: State.episode.saved-position;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "EpisodeSavedPosition";
+            }
+            if State.episode.completed: HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: "✓ Completed";
+                    tint: Colors.success;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Completed";
+                    accessible-id: "EpisodeCompleted";
+                }
+            }
+            if !State.episode.completed: AppButton {
+                text: "Mark as completed";
+                icon: Icons.check;
+                has-icon: true;
+                enabled: State.episode.can-mark;
+                accessible-id: "EpisodeMarkCompleted";
+                clicked => {
+                    Bridge.act(Action.mark-episode-completed, 0, "", 0);
+                }
+            }
+            if State.episode.mark-error != "": Text {
+                text: State.episode.mark-error;
+                color: Colors.error;
+                font-size: 12px;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "EpisodeMarkCompletedError";
+            }
+        }
+    }
+
+    SectionTitle {
+        text: State.episode.details.phase == LoadPhase.loading || State.episode.details.phase == LoadPhase.failed ? "Details" : "Chapters";
+    }
+
+    if State.episode.details.phase != LoadPhase.ready: SectionBody {
+        section: State.episode.details;
+        retry: Action.retry-page;
+        retry-id: "EpisodeRetry";
+        message-id: "EpisodeNoChapters";
+    }
+    if State.episode.details.phase == LoadPhase.ready: Rectangle {
+        border-radius: 8px;
+        background: Colors.card;
+        VerticalLayout {
+            padding: 6px;
+            for chapter in State.episode-chapters: HorizontalLayout {
+                padding: 8px;
+                spacing: 10px;
+                Text {
+                    text: chapter.title;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: chapter.id;
+                }
+
+                Muted {
+                    text: chapter.time;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: SectionTitle {
+        text: "Chapter summaries";
+    }
+    if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: SectionBody {
+        section: State.episode.summaries;
+        retry: Action.retry-summaries;
+        retry-id: "SummariesRetry";
+    }
+    if State.episode.summaries.phase == LoadPhase.ready: Summaries {
+        summaries: State.episode-summaries;
+        count: State.episode.summary-count;
+    }
+}
+
+// The page on top of the stack, in a column that scrolls.
+export component PageHost inherits ScrollView {
+    horizontal-scrollbar-policy: always-off;
+    content-width: self.visible-width;
+    content-height: column.preferred-height + 28px;
+    column := VerticalLayout {
+        x: Math.max(14px, (root.visible-width - self.width) / 2);
+        y: 14px;
+        width: Math.min(792px, root.visible-width - 28px);
+        height: self.preferred-height;
+        spacing: 6px;
+        if State.page == Page.home: HomePage { }
+        if State.page == Page.episode: EpisodePage { }
+        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.loading: HorizontalLayout {
+            alignment: center;
+            padding-top: 40px;
+            Spinner {
+                indeterminate: true;
+                width: 32px;
+                height: 32px;
+            }
+        }
+        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.failed: VerticalLayout {
+            padding-top: 40px;
+            spacing: 10px;
+            Muted {
+                text: State.list.message;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "PageError";
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                AppButton {
+                    text: "Retry";
+                    accessible-id: "PageRetry";
+                    clicked => {
+                        Bridge.act(Action.retry-page, 0, "", 0);
+                    }
+                }
+            }
+        }
+        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.empty: VerticalLayout {
+            padding-top: 40px;
+            Muted {
+                text: State.list.message;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "PageEmpty";
+            }
+        }
+        if State.page != Page.home && State.page != Page.episode: Rows { }
+    }
+}

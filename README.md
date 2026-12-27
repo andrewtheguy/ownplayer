@@ -61,10 +61,19 @@ playing episode in browser storage that only secure contexts get.
 The Docker image defaults `SERVER_HOST=0.0.0.0` so the container is reachable;
 its command is `s3player server`, overridable at run time (e.g. `s3player index`).
 
+## Apps
+
+Besides the web UI the server embeds, there are two native players:
+
+- The **desktop app** for macOS and Windows, in this repository
+  (`crates/s3player-desktop`, Rust with a [Slint](https://slint.dev) window).
+  Each release has its `.dmg` (signed and notarized) and its `.msi`. See
+  [docs/desktop.md](docs/desktop.md).
+- The [iOS app](https://github.com/andrewtheguy/s3player-apple).
+
 ## P2P (experimental)
 
-The [iOS app](https://github.com/andrewtheguy/s3player-apple) can reach the
-server without a public URL. With `--p2p`, the server also listens on
+The apps can reach the server without a public URL. With `--p2p`, the server also listens on
 [iroh](https://www.iroh.computer): the app dials the server's endpoint ID, and
 the two connect directly where the networks allow it and through a public relay
 otherwise. Nothing has to be opened, forwarded or given a hostname. The web UI
@@ -89,8 +98,9 @@ still what protects the server.
 
 The server needs outbound internet access, to register with n0's public relays
 and address lookup. It also announces itself over mDNS, for a client on the
-same network to find it with no relay; iOS does not allow an app mDNS without
-a special entitlement, so the iOS app always uses the address lookup.
+same network to find it with no relay, as the desktop app does; iOS does not
+allow an app mDNS without a special entitlement, so the iOS app always uses
+the address lookup.
 In a container, mDNS only works with host networking.
 
 ## Development
@@ -126,7 +136,7 @@ Postgres container, and tears both down afterwards. Set
 `S3PLAYER_E2E_DATABASE_URL` to use an existing Postgres instead (its user
 must be able to create databases).
 
-To try the web UI or the Apple app against a real server without setting one
+To try the web UI or an app against a real server without setting one
 up, `./scripts/dev-stack.sh` serves this working tree on `127.0.0.1:8010`
 against the same Silo and Postgres, with a few playable episodes indexed
 (`--p2p` also serves over iroh and prints the endpoint ID). It needs ffmpeg as
@@ -135,15 +145,22 @@ UI, run it with `DEV_STACK_PORT=8000`, where `bun run dev` expects the backend.
 
 ## Releases
 
-Releases are cut manually: bump `version` in `Cargo.toml`, run `cargo check`
+Releases are cut manually: bump `version` under `[workspace.package]` in
+`Cargo.toml` (the server's and the desktop app's), run `cargo check`
 so `Cargo.lock` picks it up, commit both, merge to `main`,
 then run the **Release** workflow (`.github/workflows/release.yml`) from the
 Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
 the frontend once, builds Linux (x86_64, arm64) and macOS (arm64) binaries,
-publishes them as a GitHub release together with the iOS app's P2P core
+publishes them as a GitHub release together with the desktop app
+(`s3player-desktop-macos-arm64.dmg`, signed and notarized, and
+`s3player-desktop-windows-amd64.msi`; see [docs/desktop.md](docs/desktop.md))
+and the iOS app's P2P core
 (`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
 multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
 marks the release as a prerelease and skips the `latest` image tag.
+
+The run starts by checking the macOS signing certificate and notarization key
+with Apple, so a bad one stops it before anything is built.
 
 The macOS and Apple-core builds run on the organization's self-hosted `macvm` runners by
 default. Pick `mac_runner` = `macos-latest` when starting the run to use

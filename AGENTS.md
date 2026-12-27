@@ -6,7 +6,8 @@ Strict no backward compatibility or legacy code path because it is a private and
 
 - Backend: Rust (axum + sqlx + aws-sdk-s3) at the repo root (`src/`), one binary `s3player` with `server` and `index` subcommands. Release builds embed the frontend (`build.rs` → `src/assets.rs`).
 - Frontend: Vite + React + TypeScript in `frontend/`. Package manager: `bun`.
-- P2P core: `crates/s3player-p2p`, a workspace member built with the root package by default. The server uses it to serve over iroh (`src/p2p.rs`); the iOS app in `../s3player-apple` uses it through the C interface in `src/ffi.rs`, linked as a static library and declared by hand in `apple/s3player_p2p.h`. Change the two together, and the app's call sites with them. `./build-apple.sh` builds its xcframework on a Mac.
+- P2P core: `crates/s3player-p2p`, a workspace member built with the root package by default. The server uses it to serve over iroh (`src/p2p.rs`); the desktop app links it directly; the iOS app in `../s3player-apple` uses it through the C interface in `src/ffi.rs`, linked as a static library and declared by hand in `apple/s3player_p2p.h`. Change the two together, and the app's call sites with them. `./build-apple.sh` builds its xcframework on a Mac.
+- Desktop app: `crates/s3player-desktop`, the player for macOS and Windows (and Linux, for development): Rust with a Slint window (`ui/*.slint`). A workspace member but not a default one, so the commands below neither build it nor need its system libraries (`libasound2-dev`, `libfontconfig1-dev`, `libxkbcommon-dev` on Linux). See `docs/desktop.md`.
 - Architectural doc is in `docs/architecture.md`.
 
 ## Validation commands
@@ -31,6 +32,23 @@ docker):
 ./scripts/e2e.sh
 ```
 
+### Desktop app (run from repo root)
+
+Only when a change touches `crates/s3player-desktop`, or the P2P core's client side (`crates/s3player-p2p/src/client.rs`):
+
+```
+cargo clippy -p s3player-desktop --all-targets --features test-driver -- -D warnings
+cargo test -p s3player-desktop
+```
+
+When it touches what the user sees or hears (the window, playback, sign-in, the player session), also run the scenarios: the real window against the dev stack, by URL and over P2P (needs python3, and Xvfb on Linux without a display):
+
+```
+./scripts/desktop/e2e.sh
+```
+
+`docs/desktop.md` says how to run them on a Mac or Windows VM.
+
 ### Frontend (run from `frontend/`)
 
 ```
@@ -48,11 +66,12 @@ Don't run by default, but if you do need to run, use these commands from the rep
 cargo run -- server                   # backend on :8000 (dev builds don't embed the UI)
 cargo run -- index                    # one-shot S3 → Postgres indexer (no server)
 cd frontend && bun run dev            # frontend on :5173 (proxies /api and /login → :8000)
+cargo run -p s3player-desktop         # the desktop app
 ```
 
 ### Dev stack
 
-To try a client against a real server by hand (the web UI, or the iOS app in `../s3player-apple`), use the dev stack instead of setting up S3 and Postgres yourself. It needs podman or docker, and ffmpeg.
+To try a client against a real server by hand (the web UI, the desktop app, or the iOS app in `../s3player-apple`), use the dev stack instead of setting up S3 and Postgres yourself. It needs podman or docker, and ffmpeg.
 
 ```
 ./scripts/dev-stack.sh                # this working tree's server on 127.0.0.1:8010
@@ -66,5 +85,7 @@ It builds the binary, starts Silo S3 and a throwaway Postgres (the ones `scripts
 - Error handling: `anyhow` for application errors (main, indexer, S3 helpers), `thiserror` for the typed API error (`AppError` in `src/error.rs`), which always renders `{"detail": "..."}`; internal/upstream errors return a generic detail to clients and log the chain.
 - Use the async Rust APIs by default.
 - P2P is a second transport for the same router, not a second API: nothing is mounted, gated, or answered differently over iroh. The app's bridge (`crates/s3player-p2p/src/client.rs`) only copies bytes.
-- API versioning: the server serves one API version, `API_PREFIX` in `src/server.rs` (`/api/v1`); every other `/api/*` path answers 400. Bump it only for a change that breaks existing clients (the old version stops working at once, so update `API_BASE` in `frontend/src/lib/api.ts` and the iOS app in `../s3player-apple` with it). A change clients can ignore, such as a new endpoint or response field, stays on the current version. See `docs/architecture.md`.
+- API versioning: the server serves one API version, `API_PREFIX` in `src/server.rs` (`/api/v1`); every other `/api/*` path answers 400. Bump it only for a change that breaks existing clients (the old version stops working at once, so update `API_BASE` in `frontend/src/lib/api.ts`, `API_BASE` in `crates/s3player-desktop/src/api.rs` and the iOS app in `../s3player-apple` with it). A change clients can ignore, such as a new endpoint or response field, stays on the current version. See `docs/architecture.md`.
 - Use `tmp/` for temporary files (gitignored).
+- Desktop app: the window decides nothing. `ui/*.slint` shows a `ViewState` and sends `Command`s; what to show and what a control does is in `src/model/`, where it is tested without a window. Every control gets an `accessible-id` (the tests find it by that), an accessible label, and a way to reach it from the keyboard; shortcuts are the `KeyBinding`s in `ui/app.slint`, listed in `docs/desktop.md`.
+- The version of a release, of the server and of the desktop app, is `[workspace.package]` in the root `Cargo.toml`.

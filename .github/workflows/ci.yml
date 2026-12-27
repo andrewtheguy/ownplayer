@@ -68,6 +68,33 @@ jobs:
           S3PLAYER_E2E_DATABASE_URL: postgres://postgres:e2e@127.0.0.1:5432/postgres
         run: ./scripts/e2e.sh
 
+  # The desktop app (crates/s3player-desktop) is not a default member of the
+  # workspace: the jobs above neither build it nor need its system libraries.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold libasound2-dev libfontconfig1-dev libxkbcommon-dev
+
+      - name: Lint (clippy)
+        run: cargo clippy --locked -p s3player-desktop --all-targets --features test-driver -- -D warnings
+
+      # Includes the window's own test, which needs no display.
+      - name: Test
+        run: cargo test --locked -p s3player-desktop
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

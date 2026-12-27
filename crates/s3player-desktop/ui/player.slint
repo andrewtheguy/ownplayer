@@ -1,0 +1,596 @@
+// The mini bar under the browse pages, and the full player it opens.
+
+import { Palette, ProgressIndicator, ScrollView, Slider, Spinner } from "std-widgets.slint";
+import { Action, Badge, Bridge, ChapterState, Controls, Fields, MiniAction, PlayIcon, State } from "state.slint";
+import { AppButton, Banner, Bar, Colors, Icons, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+import { Summaries } from "browse.slint";
+
+export component MiniBar inherits Rectangle {
+    height: 68px;
+    background: Palette.alternate-background;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Colors.separator;
+    }
+
+    if State.mini.fraction >= 0: Bar {
+        y: 1px;
+        height: 2px;
+        value: State.mini.fraction;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        if State.mini.has-episode: Tappable {
+            label: "Open now playing";
+            accessible-id: "MiniOpen";
+            background: self.has-hover ? Colors.card : transparent;
+            horizontal-stretch: 1;
+            clicked => {
+                Bridge.act(Action.expand, 0, "", 0);
+            }
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: center;
+                spacing: 1px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Text {
+                        text: State.mini.completed ? "Completed" : "Now Playing";
+                        font-size: 11px;
+                        color: State.mini.completed ? Colors.success : Colors.muted;
+                    }
+
+                    Image {
+                        source: Icons.chevron-up;
+                        colorize: Colors.muted;
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+
+                Text {
+                    text: State.mini.show-name;
+                    font-weight: 600;
+                    overflow: elide;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: "MiniShowName";
+                }
+
+                Muted {
+                    text: State.mini.progress;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: "MiniProgress";
+                }
+            }
+        }
+        if !State.mini.has-episode: VerticalLayout {
+            padding-left: 8px;
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Muted {
+                text: "Session";
+                font-size: 11px;
+            }
+
+            Text {
+                text: "No episode loaded";
+                font-weight: 600;
+            }
+
+            Muted {
+                text: State.mini.hint;
+                overflow: elide;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "MiniHint";
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Pill {
+                text: State.mini.badge-text;
+                tint: State.mini.badge == Badge.active ? Colors.success : State.mini.badge == Badge.inactive ? Colors.muted : Colors.warning;
+                accessible-role: AccessibleRole.text;
+                accessible-label: State.mini.badge-text;
+                accessible-id: "MiniSessionBadge";
+            }
+        }
+
+        if State.mini.action == MiniAction.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+                indeterminate: true;
+                width: 28px;
+                height: 28px;
+            }
+        }
+        if State.mini.action == MiniAction.completed: AppButton {
+            icon: Icons.check-circle;
+            has-icon: true;
+            plain: true;
+            label: "Episode completed, open the player to replay";
+            accessible-id: "MiniCompleted";
+            y: (parent.height - self.height) / 2;
+            height: 36px;
+            clicked => {
+                Bridge.act(Action.expand, 0, "", 0);
+            }
+        }
+        if State.mini.action == MiniAction.play-pause: AppButton {
+            icon: State.mini.playing ? Icons.pause : Icons.play;
+            has-icon: true;
+            label: State.mini.playing ? "Pause" : "Play";
+            accessible-id: "MiniPlayPause";
+            enabled: State.mini.can-play;
+            y: (parent.height - self.height) / 2;
+            height: 36px;
+            width: 44px;
+            clicked => {
+                Bridge.act(Action.mini-play-pause, 0, "", 0);
+            }
+        }
+        if State.mini.action == MiniAction.take-over: AppButton {
+            text: "Take Over";
+            primary: true;
+            accessible-id: "MiniTakeOver";
+            y: (parent.height - self.height) / 2;
+            height: 36px;
+            clicked => {
+                Bridge.act(Action.claim-session, 0, "", 0);
+            }
+        }
+    }
+}
+
+component ChapterRow inherits Tappable {
+    in property <ChapterState> chapter;
+    in property <int> index;
+    label: chapter.label;
+    accessible-id: chapter.id;
+    background: self.has-hover ? Colors.card-hover : transparent;
+    min-height: 36px;
+    clicked => {
+        Bridge.act(Action.seek-chapter, root.index, "", 0);
+    }
+    if root.chapter.current: Rectangle {
+        x: 0;
+        width: parent.width * Math.clamp(root.chapter.fraction, 0, 1);
+        border-radius: 8px;
+        background: Palette.accent-background.transparentize(75%);
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+        Text {
+            text: root.chapter.title;
+            font-weight: root.chapter.current ? 600 : 400;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        Muted {
+            text: root.chapter.time;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Scrubber inherits VerticalLayout {
+    spacing: 6px;
+    if State.player.has-chapters: HorizontalLayout {
+        alignment: end;
+        AppButton {
+            text: State.player.mode-link;
+            plain: true;
+            accessible-id: "PlayerSeekMode";
+            clicked => {
+                Bridge.act(Action.toggle-seek-mode, 0, "", 0);
+            }
+        }
+    }
+    if State.player.chapter-mode: HorizontalLayout {
+        spacing: 6px;
+        AppButton {
+            icon: Icons.previous;
+            has-icon: true;
+            plain: true;
+            label: "Previous chapter";
+            accessible-id: "PlayerPreviousChapter";
+            enabled: State.player.can-previous;
+            clicked => {
+                Bridge.act(Action.previous-chapter, 0, "", 0);
+            }
+        }
+
+        Slider {
+            horizontal-stretch: 1;
+            accessible-label: "Position in chapter";
+            accessible-id: "PlayerChapterSlider";
+            enabled: State.player.can-seek;
+            opacity: State.player.dimmed && !Fields.scrubbing-chapter ? 0.5 : 1;
+            minimum: State.player.chapter-minimum;
+            maximum: State.player.chapter-maximum;
+            step: 5;
+            value <=> Fields.chapter-value;
+            changed(value) => {
+                if (!Fields.scrubbing-chapter) {
+                    Fields.scrubbing-chapter = true;
+                    Bridge.act(Action.scrub-start, 0, "", value);
+                }
+            }
+            released(value) => {
+                Fields.scrubbing-chapter = false;
+                Bridge.act(Action.scrub-commit, 0, "", value);
+            }
+        }
+
+        AppButton {
+            icon: Icons.next;
+            has-icon: true;
+            plain: true;
+            label: "Next chapter";
+            accessible-id: "PlayerNextChapter";
+            enabled: State.player.can-next;
+            clicked => {
+                Bridge.act(Action.next-chapter, 0, "", 0);
+            }
+        }
+    }
+    if State.player.chapter-mode: Muted {
+        text: State.player.chapter-title;
+        horizontal-alignment: center;
+        overflow: elide;
+        accessible-role: AccessibleRole.text;
+        accessible-label: State.player.chapter-label;
+        accessible-id: "PlayerChapterTitle";
+    }
+    if State.player.chapter-mode: HorizontalLayout {
+        Muted {
+            text: Fields.clock(Fields.chapter-value);
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "PlayerChapterElapsed";
+        }
+
+        Muted {
+            text: State.player.chapter-end;
+            horizontal-alignment: right;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "PlayerChapterEnd";
+        }
+    }
+    if !State.player.chapter-mode: Slider {
+        accessible-label: "Position in episode";
+        accessible-id: "PlayerTimelineSlider";
+        enabled: State.player.can-seek;
+        minimum: 0;
+        maximum: 1;
+        step: 0.01;
+        value <=> Fields.timeline-value;
+        changed(value) => {
+            Fields.scrubbing-timeline = true;
+        }
+        released(value) => {
+            Fields.scrubbing-timeline = false;
+            Bridge.act(Action.seek-progress, 0, "", value);
+        }
+    }
+    if !State.player.chapter-mode: HorizontalLayout {
+        Muted {
+            text: State.player.elapsed;
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "PlayerElapsed";
+        }
+
+        Muted {
+            text: State.player.duration;
+            horizontal-alignment: right;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "PlayerDuration";
+        }
+    }
+}
+
+component PlayerControls inherits Rectangle {
+    height: State.player.controls == Controls.busy ? 76px : 48px;
+    if State.player.controls == Controls.busy: Rectangle {
+        border-radius: 8px;
+        background: Colors.card;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: State.player.download-text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: "PlayerDownloadStatus";
+                }
+
+                AppButton {
+                    text: "Cancel";
+                    accessible-id: "PlayerCancelDownload";
+                    clicked => {
+                        Bridge.act(Action.cancel-download, 0, "", 0);
+                    }
+                }
+            }
+
+            ProgressIndicator {
+                indeterminate: State.player.download-fraction < 0;
+                progress: State.player.download-fraction;
+            }
+        }
+    }
+    if State.player.controls == Controls.take-over: AppButton {
+        text: "Take Over Playback";
+        primary: true;
+        accessible-id: "PlayerTakeOver";
+        clicked => {
+            Bridge.act(Action.take-over, 0, "", 0);
+        }
+    }
+    if State.player.controls == Controls.start: AppButton {
+        text: "Start Playback";
+        icon: Icons.play;
+        has-icon: true;
+        primary: true;
+        accessible-id: "PlayerStart";
+        clicked => {
+            Bridge.act(Action.start-playback, 0, "", 0);
+        }
+    }
+    if State.player.controls == Controls.connecting: AppButton {
+        text: "Connecting…";
+        enabled: false;
+        accessible-id: "PlayerConnecting";
+    }
+    if State.player.controls == Controls.resume: AppButton {
+        text: "Resume";
+        icon: Icons.play;
+        has-icon: true;
+        primary: true;
+        accessible-id: "PlayerResume";
+        clicked => {
+            Bridge.act(Action.resume, 0, "", 0);
+        }
+    }
+    if State.player.controls == Controls.transport: HorizontalLayout {
+        spacing: 10px;
+        AppButton {
+            text: "−15 s";
+            icon: Icons.back;
+            has-icon: true;
+            label: "Back 15 seconds";
+            accessible-id: "PlayerBack15";
+            enabled: State.player.can-skip;
+            horizontal-stretch: 1;
+            clicked => {
+                Bridge.act(Action.skip-back, 0, "", 0);
+            }
+        }
+
+        AppButton {
+            icon: State.player.play-icon == PlayIcon.pause ? Icons.pause : State.player.play-icon == PlayIcon.checking ? Icons.clock : Icons.play;
+            has-icon: true;
+            icon-size: 22px;
+            primary: true;
+            label: State.player.play-label;
+            accessible-id: "PlayerPlayPause";
+            enabled: State.player.can-toggle;
+            horizontal-stretch: 1;
+            clicked => {
+                Bridge.act(Action.toggle-playback, 0, "", 0);
+            }
+        }
+
+        AppButton {
+            text: "+30 s";
+            icon: Icons.forward;
+            has-icon: true;
+            label: "Forward 30 seconds";
+            accessible-id: "PlayerForward30";
+            enabled: State.player.can-skip;
+            horizontal-stretch: 1;
+            clicked => {
+                Bridge.act(Action.skip-forward, 0, "", 0);
+            }
+        }
+    }
+}
+
+export component NowPlaying inherits Rectangle {
+    background: Palette.background;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 48px;
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                text: State.player.title;
+                font-size: 17px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "PlayerTitle";
+            }
+
+            AppButton {
+                text: "Done";
+                primary: true;
+                label: "Collapse player";
+                accessible-id: "PlayerDone";
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                clicked => {
+                    Bridge.act(Action.collapse, 0, "", 0);
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Colors.separator;
+        }
+
+        body := ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: column.preferred-height + 32px;
+            column := VerticalLayout {
+                x: Math.max(16px, (body.visible-width - self.width) / 2);
+                y: 16px;
+                width: Math.min(768px, body.visible-width - 32px);
+                height: self.preferred-height;
+                spacing: 12px;
+                if State.player.has-episode: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: State.player.show-name;
+                        font-size: 22px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        accessible-role: AccessibleRole.text;
+                        accessible-id: "PlayerShowName";
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Muted {
+                            text: State.player.episode-line;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            accessible-role: AccessibleRole.text;
+                            accessible-id: "PlayerEpisode";
+                        }
+
+                        if State.player.format != "": Pill {
+                            text: State.player.format;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: State.player.format;
+                            accessible-id: "PlayerAudioFormat";
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        AppButton {
+                            text: "Show Episode Details";
+                            plain: true;
+                            accessible-id: "PlayerEpisodeDetails";
+                            clicked => {
+                                Bridge.act(Action.show-episode-details, 0, "", 0);
+                            }
+                        }
+                    }
+                }
+                PlayerControls { }
+
+                if State.player.unplayable: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "Cannot play this episode";
+                        font-weight: 600;
+                        color: Colors.error;
+                        accessible-role: AccessibleRole.text;
+                        accessible-id: "PlayerUnplayable";
+                    }
+
+                    Banner {
+                        level: Level.error;
+                        text: "The audio file could not be opened or does not report a finite duration, so progress and completion can't be tracked. Playback is disabled.";
+                    }
+                }
+                if State.player.replay: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Episode already completed";
+                        font-weight: 600;
+                        color: Colors.warning;
+                        accessible-role: AccessibleRole.text;
+                        accessible-id: "PlayerCompleted";
+                    }
+
+                    Banner {
+                        level: Level.warning;
+                        text: "You've finished this episode. Replay from the beginning to listen again — this resets the saved position and moves it back to Continue listening.";
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        AppButton {
+                            text: "Replay from beginning";
+                            icon: Icons.refresh;
+                            has-icon: true;
+                            primary: true;
+                            enabled: State.player.can-replay;
+                            accessible-id: "PlayerReplay";
+                            clicked => {
+                                Bridge.act(Action.replay, 0, "", 0);
+                            }
+                        }
+                    }
+                }
+                if State.player.live: Scrubber { }
+                if State.player.live && State.player.has-chapters: Rectangle {
+                    border-radius: 8px;
+                    background: Colors.card;
+                    VerticalLayout {
+                        padding: 4px;
+                        for chapter[index] in State.player-chapters: ChapterRow {
+                            chapter: chapter;
+                            index: index;
+                        }
+                    }
+                }
+                if State.player.live && State.player-summaries.length > 0: Summaries {
+                    summaries: State.player-summaries;
+                    count: State.player.summary-count;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: State.player.status;
+                        color: State.player.status-error ? Colors.error : State.player.status-warning ? Colors.warning : Colors.muted;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: AccessibleRole.text;
+                        accessible-id: "PlayerStatus";
+                    }
+
+                    if State.player.show-mark: AppButton {
+                        text: "Mark as completed";
+                        icon: Icons.check;
+                        has-icon: true;
+                        enabled: State.player.can-mark;
+                        accessible-id: "PlayerMarkCompleted";
+                        clicked => {
+                            Bridge.act(Action.mark-completed, 0, "", 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

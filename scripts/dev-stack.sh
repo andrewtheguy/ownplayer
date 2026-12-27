@@ -76,14 +76,17 @@ s3() {
 
 # episode STATION DATE FILE SHOW START END HZ SECONDS [CHAPTERS]: a tone of
 # its own pitch, so episodes can be told apart by ear, and the sidecar the
-# indexer reads. The audio is kept between runs.
+# indexer reads. An `.m4a` is AAC and an `.ogg` is Opus, the two the library
+# holds. The audio is kept between runs.
 episode() {
     local station="$1" date="$2" file="$3" show="$4" start="$5" end="$6" hz="$7" seconds="$8"
     local chapters="${9:-}"
     local audio="${runtime}/audio/${station}-${date}-${file}"
     local key="shows/${station}/${date:0:4}/${date:5:2}/${date:8:2}/${file}"
+    local codec=(-c:a aac -b:a 64k)
+    [[ "$file" == *.ogg ]] && codec=(-c:a libopus -b:a 16k)
     [[ -f "$audio" ]] || ffmpeg -loglevel error -y -f lavfi \
-        -i "sine=frequency=${hz}:duration=${seconds}" -c:a aac -b:a 64k "$audio"
+        -i "sine=frequency=${hz}:duration=${seconds}" "${codec[@]}" "$audio"
     printf '{"show":{"name":"%s","date":"%s","start":"%s","end":"%s"}%s}' \
         "$show" "$date" "$start" "$end" "${chapters:+,\"chapters\":${chapters}}" \
         >"${runtime}/metadata.json"
@@ -99,6 +102,9 @@ episode rthk-radio1 2026-12-21 morning.m4a Morning 06:00 07:00 523 180
 episode rthk-radio1 2026-12-22 morning.m4a Morning 06:00 07:00 587 180
 episode rthk-radio1 2026-12-22 evening.m4a Evening 18:00 19:00 659 120
 episode rthk-radio2 2026-12-23 talk.m4a Talk 09:00 10:00 330 120
+# What the real library is like: a Chinese name, and Opus.
+chapters='[{"index":0,"title":"開場","start_ms_in_show":0,"end_ms_in_show":60000},{"index":1,"title":"粵曲選段","start_ms_in_show":60000,"end_ms_in_show":120000},{"index":2,"title":"結語","start_ms_in_show":120000,"end_ms_in_show":180000}]'
+episode rthk-radio5 2026-12-23 opera.ogg 戲曲天地 20:00 21:00 392 180 "$chapters"
 
 export S3_ENDPOINT="http://127.0.0.1:${S3_PORT}" S3_BUCKET="$BUCKET" S3_REGION="$SILO_REGION"
 export S3_ACCESS_KEY_ID="$ACCESS_KEY" S3_SECRET_ACCESS_KEY="$SECRET_KEY"

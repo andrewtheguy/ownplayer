@@ -1,0 +1,286 @@
+// The dialog over everything else: a question or a notice, or Status.
+
+import { AboutSlint, Palette, ScrollView } from "std-widgets.slint";
+import { Action, Bridge, DialogKind, PathState, State } from "state.slint";
+import { AppButton, Colors, Icons, Muted, Pill, SectionTitle } from "widgets.slint";
+
+component StatusRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> id;
+    spacing: 12px;
+    Text {
+        text: root.label;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value;
+        color: Colors.muted;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.value;
+        accessible-id: root.id;
+    }
+}
+
+component StatusHeading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> refresh-label;
+    in property <string> refresh-id;
+    callback refresh();
+    spacing: 8px;
+    SectionTitle {
+        text: root.text;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    if root.refresh-id != "": AppButton {
+        icon: Icons.refresh;
+        has-icon: true;
+        plain: true;
+        icon-size: 14px;
+        min-height: 26px;
+        label: root.refresh-label;
+        accessible-id: root.refresh-id;
+        clicked => {
+            root.refresh();
+        }
+    }
+}
+
+component StatusBody inherits VerticalLayout {
+    spacing: 8px;
+    StatusHeading {
+        text: "Version";
+        refresh-label: "Ask the server again";
+        refresh-id: "StatusRefreshServer";
+        refresh => {
+            Bridge.act(Action.status-refresh-server, 0, "", 0);
+        }
+    }
+
+    StatusRow {
+        label: "App";
+        value: State.status.app-version;
+        id: "StatusAppVersion";
+    }
+
+    StatusRow {
+        label: "Server";
+        value: State.status.server-version;
+        id: "StatusServerVersion";
+    }
+
+    if State.status.server-error != "": Muted {
+        text: State.status.server-error;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "StatusServerError";
+    }
+    StatusHeading {
+        text: "Progress";
+        refresh-label: "Read the last sync again";
+        refresh-id: "StatusRefreshProgress";
+        refresh => {
+            Bridge.act(Action.status-refresh-progress, 0, "", 0);
+        }
+    }
+
+    StatusRow {
+        label: "Last synced";
+        value: State.status.last-synced;
+        id: "StatusLastSynced";
+    }
+
+    if State.status.pending != "": StatusRow {
+        label: "Waiting to sync";
+        value: State.status.pending;
+        id: "StatusPending";
+    }
+    Muted {
+        text: "When the server last accepted a playback position from this app.";
+        wrap: word-wrap;
+    }
+
+    StatusHeading {
+        text: State.status.p2p ? "Connection (P2P)" : "Connection";
+        refresh-label: "Read the paths again";
+        refresh-id: State.status.p2p ? "StatusRefreshConnection" : "";
+        refresh => {
+            Bridge.act(Action.status-refresh-connection, 0, "", 0);
+        }
+    }
+
+    Text {
+        text: State.status.connection-label;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        connection := TextInput {
+            text: State.status.connection-value;
+            read-only: true;
+            single-line: false;
+            wrap: char-wrap;
+            color: Colors.muted;
+            horizontal-stretch: 1;
+            accessible-label: State.status.connection-value;
+            accessible-id: "StatusConnectionValue";
+        }
+
+        AppButton {
+            icon: Icons.copy;
+            has-icon: true;
+            plain: true;
+            label: "Copy";
+            accessible-id: "StatusCopy";
+            clicked => {
+                connection.select-all();
+                connection.copy();
+                connection.clear-selection();
+            }
+        }
+    }
+
+    if State.status.p2p: StatusRow {
+        label: "State";
+        value: State.status.p2p-state;
+        id: "StatusP2PState";
+    }
+    if State.status.p2p && State.status.connected-for != "": StatusRow {
+        label: "Connected for";
+        value: State.status.connected-for;
+        id: "StatusP2PConnectedFor";
+    }
+    if State.status.p2p && State.status.previous-connection != "": StatusRow {
+        label: "Previous connection";
+        value: State.status.previous-connection;
+        id: "StatusP2PPreviousConnection";
+    }
+    if State.status.p2p && State.status.no-path: Muted {
+        text: "No path. The app connects when it next sends a request.";
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "StatusNoPath";
+    }
+    for path in State.status-paths: HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: path.kind == 0 ? Colors.success : path.kind == 1 ? Colors.warning : Colors.muted;
+        }
+
+        Text {
+            text: path.display;
+            wrap: char-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-id: path.id;
+        }
+
+        if path.active: VerticalLayout {
+            alignment: center;
+            Pill {
+                text: "active";
+                tint: Colors.success;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "active";
+                accessible-id: path.active-id;
+            }
+        }
+    }
+    if State.status.p2p && State.status.taken-at != "": Muted {
+        text: "Taken at " + State.status.taken-at + ". Direct is peer-to-peer; Relay is an iroh relay.";
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        AboutSlint {
+            width: 150px;
+            height: 84px;
+        }
+    }
+}
+
+export component DialogLayer inherits Rectangle {
+    background: #00000080;
+    // Nothing behind an open dialog is clicked.
+    TouchArea { }
+
+    card := Rectangle {
+        width: Math.min(State.dialog.kind == DialogKind.status ? 560px : 440px, root.width - 48px);
+        height: Math.min(content.preferred-height, root.height - 48px);
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: Palette.background;
+        accessible-role: groupbox;
+        accessible-label: State.dialog.title;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: State.dialog.title;
+                font-size: 18px;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "DialogTitle";
+            }
+
+            if State.dialog.kind == DialogKind.message: Text {
+                text: State.dialog.message;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "DialogMessage";
+            }
+            if State.dialog.kind == DialogKind.status: ScrollView {
+                horizontal-scrollbar-policy: always-off;
+                preferred-height: body.preferred-height;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+                body := StatusBody {
+                    x: 0;
+                    y: 0;
+                    width: parent.content-width;
+                    height: self.preferred-height;
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if State.dialog.primary != "": AppButton {
+                    text: State.dialog.primary;
+                    primary: true;
+                    accessible-id: "PrimaryButton";
+                    clicked => {
+                        Bridge.act(Action.dialog-primary, 0, "", 0);
+                    }
+                }
+                if State.dialog.secondary != "": AppButton {
+                    text: State.dialog.secondary;
+                    accessible-id: "SecondaryButton";
+                    clicked => {
+                        Bridge.act(Action.dialog-secondary, 0, "", 0);
+                    }
+                }
+                AppButton {
+                    text: State.dialog.close;
+                    accessible-id: "CloseButton";
+                    clicked => {
+                        Bridge.act(Action.dialog-close, 0, "", 0);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,13 +1,18 @@
 [package]
 name = "s3player"
-version = "0.0.10"
+version.workspace = true
 edition = "2024"
 
 [workspace]
-members = ["crates/s3player-p2p"]
+members = ["crates/s3player-p2p", "crates/s3player-desktop"]
 # Both, so a bare `cargo clippy` / `cargo test` at the root covers the P2P
 # crate too.
 default-members = [".", "crates/s3player-p2p"]
+
+# The release's version: of the server and of the desktop app, which are
+# released together (.github/workflows/release.yml reads it here).
+[workspace.package]
+version = "0.0.10"
 
 [dependencies]
 s3player-p2p = { path = "crates/s3player-p2p" }

@@ -1,0 +1,330 @@
+// What the screens show, and what they ask for. The app's own thread makes
+// the values and takes the requests (src/model.rs); nothing is decided here.
+
+export enum Screen { login, waiting, failure, main }
+
+export enum Page { home, shows, months, episodes, recent, episode }
+
+export enum LoadPhase { loading, failed, empty, ready }
+
+// Everything a control can ask for. `index`, `text` and `value` of
+// `Bridge.act` carry what the request is about, where it needs it.
+export enum Action {
+    // Sign-in. `text` is the field's content.
+    mode-url,
+    mode-p2p,
+    host-edited,
+    server-id-edited,
+    password-edited,
+    login,
+    gate-retry,
+    gate-secondary,
+    // Browsing. `index` is the row or the card.
+    back,
+    home,
+    refresh,
+    open-row,
+    toggle-favorite,
+    open-favorite,
+    open-in-progress,
+    open-completed,
+    remove-in-progress,
+    retry-stations,
+    retry-rails,
+    retry-page,
+    retry-summaries,
+    // The episode page.
+    play-episode,
+    mark-episode-completed,
+    // The mini bar and the player.
+    expand,
+    collapse,
+    claim-session,
+    mini-play-pause,
+    take-over,
+    start-playback,
+    resume,
+    cancel-download,
+    toggle-playback,
+    skip-back,
+    skip-forward,
+    replay,
+    mark-completed,
+    show-episode-details,
+    toggle-seek-mode,
+    previous-chapter,
+    next-chapter,
+    // `value` is the slider's.
+    scrub-start,
+    scrub-commit,
+    seek-progress,
+    seek-chapter,
+    // Dialogs.
+    open-status,
+    ask-sign-out,
+    dialog-primary,
+    dialog-secondary,
+    dialog-close,
+    status-refresh,
+    status-refresh-server,
+    status-refresh-progress,
+    status-refresh-connection,
+}
+
+export global Bridge {
+    callback act(action: Action, index: int, text: string, value: float);
+}
+
+export struct LoginState {
+    p2p: bool,
+    subtitle: string,
+    error: string,
+    busy: bool,
+    submit-text: string,
+    version: string,
+}
+
+// The waiting and the failure screens. A waiting screen has no title.
+export struct GateState {
+    title: string,
+    message: string,
+    secondary: string,
+    secondary-id: string,
+}
+
+export struct HeaderState {
+    title: string,
+    can-go-back: bool,
+    refreshing: bool,
+}
+
+// A part of a page that is loaded on its own.
+export struct SectionState {
+    phase: LoadPhase,
+    // The error, or what to say when there is nothing.
+    message: string,
+}
+
+// A row of a list page: a station, a show, a month, an episode.
+export struct RowState {
+    id: string,
+    label: string,
+    // A heading above the row: the year, on the months page.
+    heading: string,
+    title: string,
+    // Beside the title, smaller.
+    aside: string,
+    caption: string,
+    badge: string,
+    // How far it was listened to; below zero when that is not shown.
+    fraction: float,
+    // 0: no star, 1: not a favourite, 2: a favourite.
+    star: int,
+    star-id: string,
+}
+
+// A card of one of the home page's rails.
+export struct CardState {
+    id: string,
+    label: string,
+    overline: string,
+    title: string,
+    caption: string,
+    footer: string,
+    now-playing: bool,
+    fraction: float,
+    // The id of its dismiss button; empty when it has none.
+    remove-id: string,
+    remove-label: string,
+}
+
+export struct EpisodeState {
+    show-name: string,
+    date: string,
+    caption: string,
+    now-playing: bool,
+    format: string,
+    play-text: string,
+    saved-position: string,
+    completed: bool,
+    can-mark: bool,
+    mark-error: string,
+    details: SectionState,
+    summaries: SectionState,
+    summary-count: string,
+}
+
+export struct ChapterState {
+    id: string,
+    label: string,
+    title: string,
+    time: string,
+    current: bool,
+    fraction: float,
+}
+
+export struct SummaryState {
+    id: string,
+    title: string,
+    content: string,
+}
+
+export enum Badge { inactive, activating, active, displaced, offline }
+
+export enum MiniAction { busy, completed, play-pause, take-over }
+
+export struct MiniState {
+    has-episode: bool,
+    completed: bool,
+    show-name: string,
+    progress: string,
+    hint: string,
+    fraction: float,
+    badge: Badge,
+    badge-text: string,
+    action: MiniAction,
+    playing: bool,
+    can-play: bool,
+}
+
+export enum Controls { busy, take-over, start, connecting, resume, transport }
+
+export enum PlayIcon { play, pause, checking }
+
+export struct PlayerState {
+    expanded: bool,
+    title: string,
+    has-episode: bool,
+    show-name: string,
+    episode-line: string,
+    format: string,
+    controls: Controls,
+    download-text: string,
+    // Below zero while the download has not started.
+    download-fraction: float,
+    can-skip: bool,
+    play-icon: PlayIcon,
+    play-label: string,
+    can-toggle: bool,
+    unplayable: bool,
+    replay: bool,
+    can-replay: bool,
+    // The scrubber, the chapters and the summaries are shown.
+    live: bool,
+    has-chapters: bool,
+    chapter-mode: bool,
+    mode-link: string,
+    chapter-title: string,
+    chapter-label: string,
+    can-previous: bool,
+    can-next: bool,
+    can-seek: bool,
+    // The playhead is in another chapter than the one shown.
+    dimmed: bool,
+    chapter-minimum: float,
+    chapter-maximum: float,
+    chapter-end: string,
+    elapsed: string,
+    duration: string,
+    summary-count: string,
+    status: string,
+    status-error: bool,
+    status-warning: bool,
+    show-mark: bool,
+    can-mark: bool,
+}
+
+export enum DialogKind { none, message, status }
+
+export struct DialogState {
+    kind: DialogKind,
+    title: string,
+    message: string,
+    // Empty: no such button.
+    primary: string,
+    secondary: string,
+    close: string,
+}
+
+export struct StatusState {
+    app-version: string,
+    server-version: string,
+    server-error: string,
+    last-synced: string,
+    // Empty when nothing waits.
+    pending: string,
+    p2p: bool,
+    connection-label: string,
+    connection-value: string,
+    p2p-state: string,
+    connected-for: string,
+    previous-connection: string,
+    // The connection is there and has no path.
+    no-path: bool,
+    taken-at: string,
+}
+
+export struct PathState {
+    id: string,
+    active-id: string,
+    // 0: direct, 1: relay, 2: another kind.
+    kind: int,
+    display: string,
+    active: bool,
+}
+
+export global State {
+    in property <Screen> screen;
+    in property <LoginState> login;
+    in property <GateState> gate;
+    in property <HeaderState> header;
+    in property <Page> page;
+    // The page's list; on the home page, the stations.
+    in property <SectionState> list;
+    in property <[RowState]> rows;
+    in property <string> version;
+    in property <bool> has-favorites;
+    in property <[CardState]> favorites;
+    in property <SectionState> in-progress-section;
+    in property <[CardState]> in-progress;
+    in property <SectionState> completed-section;
+    in property <[CardState]> completed;
+    in property <EpisodeState> episode;
+    in property <[ChapterState]> episode-chapters;
+    in property <[SummaryState]> episode-summaries;
+    in property <MiniState> mini;
+    in property <PlayerState> player;
+    in property <[ChapterState]> player-chapters;
+    in property <[SummaryState]> player-summaries;
+    in property <DialogState> dialog;
+    in property <StatusState> status;
+    in property <[PathState]> status-paths;
+}
+
+// What the user edits or drags. The app's thread writes these only when it
+// has seen every edit made here, and never while a slider is held.
+export global Fields {
+    in-out property <string> host;
+    in-out property <string> server-id;
+    in-out property <string> password;
+    // Seconds from the start of the episode.
+    in-out property <float> chapter-value;
+    // From 0 to 1.
+    in-out property <float> timeline-value;
+    in-out property <bool> scrubbing-chapter;
+    in-out property <bool> scrubbing-timeline;
+    // The row the keyboard is on; -1 for none.
+    in-out property <int> selected-row: -1;
+
+    public pure function clock(seconds: float) -> string {
+        Fields.clock-of(Math.floor(Math.max(0, seconds)))
+    }
+
+    pure function two(n: int) -> string {
+        n < 10 ? "0" + n : "" + n
+    }
+
+    pure function clock-of(total: int) -> string {
+        total >= 3600 ? Math.floor(total / 3600) + ":" + two(Math.mod(Math.floor(total / 60), 60)) + ":" + two(Math.mod(total, 60)) : Math.floor(total / 60) + ":" + two(Math.mod(total, 60))
+    }
+}

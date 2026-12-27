@@ -1,0 +1,178 @@
+# The desktop app
+
+`crates/s3player-desktop` is the player for macOS and Windows: one Rust app
+with a [Slint](https://slint.dev) window. It also runs on Linux, which is
+where it is developed and tested; Linux is not a release artifact. The iOS app
+is a separate SwiftUI app in `../s3player-apple`.
+
+It is a client of the JSON API like the web UI: it signs in by the server's URL
+or over P2P (`crates/s3player-p2p`, linked directly, with mDNS), downloads an
+episode whole before playing it, and holds the player session the way the other
+clients do.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/api.rs`, `catalog.rs` | The API client (`API_BASE`) and its types |
+| `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
+| `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached episode, the chapter scrubber |
+| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| `src/media_controls.rs`, `now_playing.rs` | Media keys and the system's Now Playing |
+| `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`) |
+| `src/ui.rs`, `ui/*.slint` | The window: it shows a `ViewState` and sends `Command`s, and decides nothing |
+| `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own |
+| `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
+
+Everything but the window lives on one thread in `Rc`s (no locks). The window
+thread sends `Command`s over a channel; the app thread answers with a whole
+`ViewState`, of which the window applies what changed.
+
+## Running it
+
+```
+cargo run -p s3player-desktop
+```
+
+against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
+`libasound2-dev`, `libfontconfig1-dev` and `libxkbcommon-dev` to build.
+
+| Environment | |
+|---|---|
+| `S3PLAYER_DATA_DIR` | Where settings, the cached episode and logs go, instead of the user's data directory |
+| `S3PLAYER_KEYCHAIN=mock` | Ask no keychain: secrets are sealed with a well-known key. Testing only |
+| `S3PLAYER_AUDIO_OUT` | Play into this file (f32le, 48 kHz, stereo) instead of the sound device |
+| `S3PLAYER_TEST_PORT` | With the `test-driver` feature: answer the scenario scripts on this port |
+| `RUST_LOG` | The log filter; the log is `logs/s3player.log` in the data directory |
+
+Launch arguments sign in without the form: `-auth.mode url -auth.host <url>
+-auth.token <token>`, or `-auth.mode p2p -auth.p2p.serverID <id> -auth.token
+<token>`.
+
+The sign-in token and the P2P key are sealed in the settings file with a key
+kept in the system's keychain ("s3player Safe Storage": the macOS Keychain, the
+Windows Credential Manager, the Secret Service on Linux).
+
+## Keyboard
+
+Every control has an `accessible-id`, an accessible label and a way to reach it
+from the keyboard: Tab and Return, and for most a shortcut. Control is Command
+on a Mac. Keep it so when adding a control: the tests find controls by id, and
+the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
+
+| Keys | |
+|---|---|
+| Ctrl+P | Play or pause |
+| Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s |
+| Ctrl+], Ctrl+[ | Next, previous chapter |
+| Ctrl+L | Chapter scrubber or full timeline |
+| Ctrl+E, Escape | Open the player; Escape closes it, or a dialog |
+| Ctrl+T | Take over or start playback on this device |
+| Ctrl+K | Mark as completed |
+| Ctrl+B, Alt+Left | Back |
+| Ctrl+0 | Home |
+| Ctrl+R, F5 | Refresh |
+| Ctrl+Down, Ctrl+Up | Select a row |
+| Ctrl+Return | Open the selected row, play the episode, or a dialog's first button |
+| Ctrl+D | Favorite or unfavorite the selected show |
+| Ctrl+I | Status |
+| Ctrl+Shift+X | Sign out |
+| Ctrl+1, Ctrl+2 | Sign in by URL, over P2P |
+
+## Tests
+
+```
+cargo clippy -p s3player-desktop --all-targets --features test-driver -- -D warnings
+cargo test -p s3player-desktop
+./scripts/desktop/e2e.sh
+```
+
+- **Unit tests** run the logic against a fake server and a fake player, and
+  the decoder and the real player against test media, playing into a file.
+  `src/model/tests.rs` drives the screens' state as the window does.
+- **The window's test** (`src/ui/tests.rs`) runs the real window without a
+  display (`i-slint-backend-testing`, pinned to the Slint version): what a
+  `ViewState` shows, and what controls and shortcuts send.
+- **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
+  against a real server and listen to what it plays: sign in, browse, play,
+  scrub, lose the player session to another device and take it back, restart
+  and resume, sign out; then Continue listening, favorites and completion.
+  A build with the `test-driver` feature answers them on a loopback port
+  (`src/test_driver.rs`); a release has no such door.
+
+`scripts/desktop/e2e.sh` builds the app, starts the dev stack, and runs the
+scenarios by URL and over P2P; on Linux without a display it starts Xvfb. Only
+one dev stack runs at a time, and only one run of the scenarios against it:
+the server has one player session, which each run claims. On a
+machine without the dev stack (a Mac or Windows VM), start the stack elsewhere
+and run the scenarios there with its port forwarded:
+
+```
+./scripts/dev-stack.sh --p2p                       # prints the endpoint ID
+ssh -f -N -R 8010:127.0.0.1:8010 <the machine>
+# on that machine, from a desktop session:
+python3 scripts/desktop/scenario.py all --app target/debug/s3player-desktop \
+    --api http://localhost:8010 --mode p2p --server-id <endpoint ID>
+```
+
+They delete every saved position and favorite on the server they are given: a
+dev stack only.
+
+## Packages
+
+The release workflow publishes `s3player-desktop-macos-arm64.dmg` and
+`s3player-desktop-windows-amd64.msi` with the server, under the same version
+(`[workspace.package]` in the root `Cargo.toml`). Both are made with
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
+(`[package.metadata.packager]` in the crate's `Cargo.toml`).
+
+The `.msi` is unsigned: SmartScreen says "unknown publisher" before it runs.
+
+```
+cargo packager --release -p s3player-desktop --formats wix
+```
+
+### Signing and notarizing the macOS app
+
+The `.dmg` is signed with an Apple Developer ID, notarized by Apple and
+stapled, both the image and the app inside it, so a downloaded copy opens
+without a Gatekeeper warning. `build-macos-dmg.sh` does all of it (see its
+`--help`), and the release workflow runs the same script. The app is signed
+with the hardened runtime and no entitlements.
+
+Locally, from a desktop session (over ssh the login keychain is locked), with
+the Developer ID Application certificate in the keychain and the App Store
+Connect API key stored once as a notarytool profile:
+
+```
+xcrun notarytool store-credentials <profile> --key AuthKey_XXXX.p8 --key-id <KEY_ID> --issuer <ISSUER_UUID>
+./build-macos-dmg.sh --notary-profile <profile>
+```
+
+`--skip-notarize` signs only and `--unsigned` does neither; Gatekeeper blocks a
+downloaded copy of either. The result is
+`dist/macos/s3player-desktop-macos-arm64.dmg`.
+
+The release workflow reads five organization secrets, shared with
+`s3player-apple`. Its first job imports the certificate and has Apple check the
+API key, so a missing or wrong one stops the run before anything is built:
+
+| Secret | Value |
+|---|---|
+| `DEVELOPER_ID_CERT_P12` | base64 of the Developer ID Application identity, exported as a `.p12` with its private key |
+| `DEVELOPER_ID_CERT_PASSWORD` | the password given to that export |
+| `ASC_API_KEY_P8` | base64 of `AuthKey_XXXX.p8` |
+| `ASC_API_KEY_ID` | the key's ID, the `XXXX` of the file name |
+| `ASC_API_ISSUER_ID` | the issuer UUID shown above the keys in App Store Connect |
+
+They are a signing identity and an API key: the workflow stays
+`workflow_dispatch`-only, and the certificate goes into a keychain that lasts
+for the job (`ci/gha/import-signing-key.sh`), only after everything has been
+compiled.
+
+To check an image:
+
+```
+spctl -a -t open --context context:primary-signature -vv s3player-desktop-macos-arm64.dmg
+xcrun stapler validate s3player-desktop-macos-arm64.dmg
+```

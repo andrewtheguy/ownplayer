@@ -185,7 +185,9 @@ impl Session {
         self.inner.endpoint.network_change().await;
     }
 
-    pub async fn stop(self) {
+    /// Stop the bridge and close the endpoint. By reference, so that a holder
+    /// that shares the session can stop it while another call on it waits.
+    pub async fn stop(&self) {
         self.accept_task.abort();
         // Closed, not just dropped: the server hears about it, and iroh's
         // background tasks end in order.

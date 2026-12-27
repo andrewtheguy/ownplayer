@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""End-to-end scenarios for the desktop app: the real window, a real server.
+
+    scenario.py smoke|library|all --app PATH --api URL
+        [--mode url|p2p] [--host URL] [--server-id ID] [--password PW]
+        [--out DIR] [--port N] [--show NAME] [--day DATE]
+
+  --app        the app, built with `--features test-driver`
+  --api        the server's URL as this machine reaches it: the steps check
+               what the server holds, act as another device, and begin by
+               deleting every saved position and favorite there. For a dev
+               stack (scripts/dev-stack.sh) only.
+  --mode       how the app signs in: by the server's URL (--host, default
+               --api) or over P2P (--server-id)
+  --out        where the run's data, sound and screenshots go
+
+The app plays into a file (S3PLAYER_AUDIO_OUT) that the steps listen to, keeps
+its data under --out (S3PLAYER_DATA_DIR) and asks no keychain
+(S3PLAYER_KEYCHAIN=mock), so a run touches nothing of the user's. It needs a
+display: on Linux scripts/desktop/e2e.sh brings one up. Python 3.9, no
+packages.
+
+  smoke    sign in through the form, walk down to an episode, play it and
+           hear it, scrub, pause, lose the player session to another device
+           and take it back, the status dialog, a second launch, start again
+           and resume, sign out
+  library  sign in by launch arguments, Continue listening and taking an
+           episode out of it, favorites and a favorite's recent episodes,
+           marking an episode as completed
+"""
+
+import argparse
+import array
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from driver import App, DriverError  # noqa: E402
+
+API_BASE = "/api/v1"
+# What the app plays into its file: player.rs FILE_RATE, FILE_CHANNELS.
+RATE = 48_000
+CHANNELS = 2
+
+
+class Failed(Exception):
+    pass
+
+
+class Run:
+    def __init__(self, options):
+        self.o = options
+        self.out = os.path.abspath(options.out)
+        self.data = os.path.join(self.out, "data")
+        self.audio = os.path.join(self.out, "audio.f32")
+        self.app = App(options.port)
+        self.process = None
+        self.token = None
+        self.log = None
+
+    # ---- Reporting ----
+
+    def say(self, text):
+        print(text, flush=True)
+
+    def check(self, condition, what):
+        if not condition:
+            raise Failed(what)
+        self.say(f"ok: {what}")
+
+    def wait_until(self, test, what, seconds=20):
+        deadline = time.time() + seconds
+        while True:
+            value = test()
+            if value:
+                return value
+            if time.time() > deadline:
+                raise Failed(f"timed out after {seconds} s waiting for {what}")
+            time.sleep(0.25)
+
+    def shot(self, name):
+        try:
+            self.app.screenshot(os.path.join(self.out, f"{name}.png"))
+        except (DriverError, OSError) as error:
+            self.say(f"(no screenshot {name}: {error})")
+
+    # ---- The server, as another device ----
+
+    def api(self, method, path, body=None, session=None, token=True):
+        headers = {"Content-Type": "application/json"}
+        if token and self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if session:
+            headers["X-Player-Session"] = session
+        data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
+        request = urllib.request.Request(
+            f"{self.o.api.rstrip('/')}{API_BASE}/{path}", data, headers, method=method)
+        # A proxy from the environment has no business on the way to a dev stack.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=30) as response:
+                text = response.read().decode()
+        except urllib.error.HTTPError as error:
+            raise Failed(f"{method} {path}: {error.code} {error.read().decode()[:200]}") from None
+        return json.loads(text) if text else {}
+
+    def connect_api(self):
+        self.token = self.api("POST", "auth/login", {"password": self.o.password}, token=False)["token"]
+
+    def all_episodes(self):
+        episodes = []
+        for station in self.api("GET", "shows/stations")["stations"]:
+            for show in self.api("GET", f"shows/stations/{station['id']}/shows")["shows"]:
+                for month in self.api("GET", f"shows/{show['id']}/months")["months"]:
+                    episodes += self.api(
+                        "GET", f"shows/{show['id']}/months/{month['year']}/{month['month']}/episodes")["episodes"]
+        return episodes
+
+    def clear_server(self):
+        """Delete every saved position and favorite: a dev stack only."""
+        session = self.api("POST", "player/session/claim")["session_token"]
+        # Not the in-progress list: it leaves out an episode in its last 30 s.
+        for episode in self.all_episodes():
+            self.api("DELETE", f"player/episodes/{episode['id']}/progress", session=session)
+        for favorite in self.api("GET", "shows/favorites")["favorites"]:
+            self.api("DELETE", f"shows/{favorite['id']}/favorite")
+
+    # ---- The app ----
+
+    def reset_data(self):
+        shutil.rmtree(self.data, ignore_errors=True)
+
+    def start_app(self, arguments=()):
+        os.makedirs(self.out, exist_ok=True)
+        environment = dict(os.environ)
+        environment.update({
+            "S3PLAYER_DATA_DIR": self.data,
+            "S3PLAYER_AUDIO_OUT": self.audio,
+            "S3PLAYER_KEYCHAIN": "mock",
+            "S3PLAYER_TEST_PORT": str(self.o.port),
+        })
+        open(self.audio, "wb").close()
+        self.log = open(os.path.join(self.out, "app.log"), "ab")
+        self.process = subprocess.Popen(
+            [self.o.app, *arguments], env=environment, stdout=self.log, stderr=subprocess.STDOUT)
+        self.app.close()
+        self.app.wait_reachable(60)
+
+    def stop_app(self):
+        self.app.close()
+        if self.process is not None:
+            self.process.terminate()
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(10)
+            self.process = None
+        if self.log is not None:
+            self.log.close()
+            self.log = None
+
+    def sign_in_arguments(self):
+        arguments = ["-auth.token", self.token]
+        if self.o.mode == "p2p":
+            return ["-auth.mode", "p2p", "-auth.p2p.serverID", self.o.server_id, *arguments]
+        return ["-auth.mode", "url", "-auth.host", self.o.host, *arguments]
+
+    def sign_in_through_the_form(self):
+        app = self.app
+        app.find("LoginSubmit", 30)
+        if self.o.mode == "p2p":
+            app.invoke("LoginModeP2P")
+            app.set_value("LoginServerId", self.o.server_id)
+        else:
+            app.invoke("LoginModeUrl")
+            app.set_value("LoginHost", self.o.host)
+        app.set_value("LoginPassword", self.o.password)
+        self.shot("login")
+        # With the pointer, as most of what follows: the mouse meets what lies
+        # over a control, which its accessibility action does not.
+        app.click("LoginSubmit")
+
+    # ---- Reading the screen ----
+
+    def rows(self, prefix):
+        return [i for i in self.app.ids() if i.startswith(prefix)]
+
+    def open_row(self, prefix, name=None):
+        """Open the first row of a list, or the one whose label has `name`."""
+        def pick():
+            for row in self.rows(prefix):
+                found = self.app.find_all(row)
+                if found and (not name or name in found[0]["label"]):
+                    return row, found[0]["label"]
+            return None
+        row, label = self.wait_until(pick, f"a row {prefix}* {name or ''}", 30)
+        self.app.click(row)
+        return label
+
+    def wait_page(self, title, row_prefix, shot):
+        self.app.wait_text("PageTitle", f"^{re.escape(title)}$", 30)
+        self.wait_until(lambda: self.rows(row_prefix), f"the rows of {title}", 30)
+        self.shot(shot)
+
+    @staticmethod
+    def seconds(clock):
+        total = 0
+        for part in clock.strip().lstrip("-").split(":"):
+            total = total * 60 + int(part)
+        return total
+
+    def mini_position(self, seconds=20):
+        text = self.app.wait_text("MiniProgress", r"^\d+:\d\d / \d+:\d\d$", seconds)
+        return self.seconds(text.split(" / ")[0]), text
+
+    # ---- Listening ----
+
+    def listen(self, seconds):
+        """(peak, Hz) of what the app plays over the next `seconds`."""
+        time.sleep(seconds + 0.3)
+        wanted = int(seconds * RATE) * CHANNELS * 4
+        size = os.path.getsize(self.audio)
+        size -= size % (CHANNELS * 4)
+        with open(self.audio, "rb") as file:
+            file.seek(max(0, size - wanted))
+            samples = array.array("f")
+            samples.frombytes(file.read(min(size, wanted)))
+        if sys.byteorder != "little":
+            samples.byteswap()
+        left = samples[::CHANNELS]
+        if not left:
+            return 0.0, 0.0
+        peak = max(abs(value) for value in left)
+        crossings = sum(1 for a, b in zip(left, left[1:]) if a < 0 <= b)
+        return peak, crossings * RATE / len(left)
+
+    def hear_sound(self, name, seconds=4):
+        peak, hz = self.listen(seconds)
+        self.check(peak > 0.02 and hz > 100, f"{name} is a tone (peak {peak:.3f}, {hz:.0f} Hz)")
+
+    def hear_silence(self, name, seconds=3):
+        # What the player had already handed on still comes out.
+        time.sleep(1)
+        peak, _ = self.listen(seconds)
+        self.check(peak < 0.005, f"{name} is silent (peak {peak:.4f})")
+
+    # ---- Scenarios ----
+
+    def smoke(self):
+        app = self.app
+        self.reset_data()
+        self.connect_api()
+        self.clear_server()
+        self.start_app()
+        self.sign_in_through_the_form()
+
+        # ---- Browse ----
+        self.wait_page("Stations", "Station_", "home")
+        station = self.open_row("Station_", self.o.station)
+        self.wait_page(station, "Show_", "shows")
+        show = self.open_row("Show_", self.o.show)
+        self.wait_page(show, "Month_", "months")
+        month = self.open_row("Month_")
+        self.wait_page(month, "Episode_", "episodes")
+        day = self.open_row("Episode_", self.o.day)
+        app.wait_text("PageTitle", "^Episode$")
+        app.find("EpisodePlay")
+        self.check(app.text("EpisodeShow") == show and app.text("EpisodeDate") in day,
+                   f"the details are of {show}, {app.text('EpisodeDate')} ({station}, {month})")
+        self.wait_until(lambda: app.exists("EpisodeChapter_0") or app.exists("EpisodeNoChapters"),
+                        "the chapters, or their absence")
+        has_chapters = app.exists("EpisodeChapter_0")
+        self.shot("episode")
+
+        # ---- Play ----
+        app.click("EpisodePlay")
+        # A new sign-in holds no player session: the player offers to claim it.
+        app.click("PlayerStart")
+        app.wait_text("PlayerPlayPause", "^Pause$", 90)
+        self.say(f"playing: {app.text('PlayerShowName')}, {app.text('PlayerEpisode')}, "
+                 f"{app.text('PlayerAudioFormat')}")
+        self.hear_sound("playing")
+        self.shot("playing")
+
+        # ---- Scrub ----
+        if has_chapters:
+            # Start near the beginning.
+            app.invoke("PlayerSeekMode")
+            app.set_value("PlayerTimelineSlider", 0.01)
+            app.invoke("PlayerSeekMode")
+            time.sleep(3)
+            first = app.text("PlayerChapterTitle")
+            at = self.seconds(app.text("PlayerChapterElapsed"))
+            self.check(first.startswith("Chapter 1 of") and 3 <= at <= 12,
+                       f"the chapter scrubber follows playback ({first}, {app.text('PlayerChapterElapsed')})")
+            app.invoke("PlayerNextChapter")
+            second = app.text("PlayerChapterTitle")
+            self.check(second != first, f"Next chapter shows another chapter ({second}) without seeking")
+            minimum, maximum, _ = app.slider("PlayerChapterSlider")
+            target = round((minimum + maximum) / 2)
+            app.set_value("PlayerChapterSlider", target)
+            time.sleep(2)
+            at = self.seconds(app.text("PlayerChapterElapsed"))
+            self.check(target <= at <= target + 6,
+                       f"moving the chapter scrubber seeks into {second} (to {target} s, now {at} s)")
+            self.shot("chapter-view")
+            app.invoke("PlayerChapter_0")
+            time.sleep(2)
+            self.check(app.text("PlayerChapterTitle") == first,
+                       "clicking the first chapter of the list goes back to it")
+            # Shortcuts: next chapter and back, without the pointer.
+            app.key("]", "control")
+            self.check(app.text("PlayerChapterTitle") == second, "Ctrl+] shows the next chapter")
+            app.key("[", "control")
+            self.check(app.text("PlayerChapterTitle") == first, "Ctrl+[ goes back")
+            app.invoke("PlayerSeekMode")
+        app.set_value("PlayerTimelineSlider", 0.5)
+        time.sleep(2)
+        elapsed = self.seconds(app.text("PlayerElapsed"))
+        duration = self.seconds(app.text("PlayerDuration"))
+        self.check(duration > 0 and abs(elapsed - duration / 2) <= 6,
+                   f"the timeline seeks to the middle ({app.text('PlayerElapsed')} of {app.text('PlayerDuration')})")
+        self.shot("timeline")
+        app.click("PlayerForward30")
+        time.sleep(1)
+        self.check(self.seconds(app.text("PlayerElapsed")) >= elapsed + 28,
+                   f"+30 s skips ahead ({app.text('PlayerElapsed')})")
+        app.key("left", "control")
+        time.sleep(1)
+        at = self.seconds(app.text("PlayerElapsed"))
+        self.check(elapsed + 12 <= at <= elapsed + 22, f"Ctrl+Left skips back 15 s ({app.text('PlayerElapsed')})")
+        self.hear_sound("after-seeking", 3)
+
+        # ---- Pause ----
+        app.key("p", "control")
+        app.wait_text("PlayerPlayPause", "^Play$")
+        self.say("ok: Ctrl+P pauses")
+        self.hear_silence("paused")
+        paused_at = self.seconds(app.text("PlayerElapsed"))
+        self.shot("paused")
+
+        # ---- The server has the position ----
+        def saved():
+            for episode in self.api("GET", "player/in-progress")["episodes"]:
+                if abs(episode["position_ms"] / 1000 - paused_at) <= 2:
+                    return episode
+            return None
+        held = self.wait_until(saved, f"the server to hold the paused position ({paused_at} s)", 20)
+        self.say(f"ok: the server holds {held['show_name']} {held['aired_on']} at {held['position_ms'] // 1000} s")
+
+        # ---- Another device takes the session while this one is paused ----
+        self.api("POST", "player/session/claim")
+        # Play asks the server first: nothing is played on a session that is gone.
+        app.invoke("PlayerPlayPause")
+        app.find("PlayerTakeOver", 20)
+        peak, _ = self.listen(2)
+        self.check(peak < 0.005,
+                   f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take Over")
+        app.invoke("PlayerTakeOver")
+        app.wait_text("PlayerPlayPause", "^Pause$", 60)
+
+        # ---- Another device takes the session while this one plays ----
+        self.api("POST", "player/session/claim")
+        # The app learns of it from its next progress write, within 5 s.
+        app.find("PlayerTakeOver", 40)
+        self.check("Another device is playing" in app.text("PlayerStatus"),
+                   "displaced: the player says another device is playing")
+        self.hear_silence("displaced")
+        self.shot("displaced")
+        app.key("t", "control")
+        app.wait_text("PlayerPlayPause", "^Pause$", 60)
+        self.say("ok: Ctrl+T takes over")
+        self.hear_sound("taken-over", 3)
+        app.invoke("PlayerPlayPause")
+        app.wait_text("PlayerPlayPause", "^Play$")
+        paused_at = self.seconds(app.text("PlayerElapsed"))
+
+        # ---- The mini bar and the status dialog ----
+        app.key("escape")
+        _, progress = self.mini_position()
+        self.check(app.text("MiniSessionBadge") == "Active",
+                   f"Escape collapses to the mini bar: {app.text('MiniShowName')}, {progress}, Active")
+        self.shot("mini-bar")
+        app.click("MenuStatus")
+        server_version = app.wait_text("StatusServerVersion", r"^\d+\.", 30)
+        self.say(f"status: app {app.text('StatusAppVersion')}, server {server_version}, "
+                 f"last synced {app.text('StatusLastSynced')}, {app.text('StatusConnectionValue')}")
+        if self.o.mode == "p2p":
+            app.wait_text("StatusP2PState", "^Connected$", 20)
+            self.wait_until(lambda: self.rows("StatusPath_"), "a path of the P2P connection")
+            connected_for = app.wait_text("StatusP2PConnectedFor", r"^(\d+[dhm] )*\d+[dhms]$")
+            self.check(not app.exists("StatusP2PPreviousConnection"),
+                       "the status dialog: no previous connection while there is one")
+            paths = "; ".join(app.text(row) for row in self.rows("StatusPath_"))
+            self.say(f"ok: P2P connected for {connected_for} over: {paths}")
+        self.shot("status")
+        app.click("CloseButton")
+        app.wait_gone("StatusServerVersion")
+
+        # ---- A second launch leaves to the one that runs, and shows its window ----
+        app.call("minimize")
+        # Where no window manager runs (a bare X server) nothing minimizes.
+        time.sleep(1)
+        minimized = app.call("window")["minimized"]
+        second = subprocess.Popen([self.o.app], env={
+            **os.environ, "S3PLAYER_DATA_DIR": self.data, "S3PLAYER_KEYCHAIN": "mock"},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            second.wait(30)
+        except subprocess.TimeoutExpired:
+            second.kill()
+            raise Failed("a second launch did not end by itself") from None
+        self.say("ok: a second launch ends by itself")
+        if minimized:
+            self.wait_until(lambda: not app.call("window")["minimized"], "the running app's window to come back")
+            self.say("ok: and the running app's window is back")
+        else:
+            self.say("(the window did not minimize here: its coming back is not checked)")
+        self.check(self.process.poll() is None and app.text("MiniSessionBadge") == "Active",
+                   "the first instance is as it was")
+        self.shot("second-launch")
+
+        # ---- Start again: the sign-in, the episode and the session are still there ----
+        self.stop_app()
+        self.start_app()
+        app.wait_text("PageTitle", "^Stations$", 90)
+        resume_at, resume_text = self.mini_position(30)
+        self.check(abs(resume_at - paused_at) <= 2,
+                   f"after a restart the mini bar shows where it was left ({resume_text})")
+        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        self.wait_until(lambda: self.rows("InProgress_"), "the episode under Continue listening", 30)
+        self.shot("restarted")
+        app.invoke("MiniPlayPause")
+        # Playing an episode that is not loaded yet opens the player, as starting one does.
+        app.wait_text("PlayerPlayPause", "^Pause$", 60)
+        self.hear_sound("resumed", 3)
+        app.invoke("PlayerDone")
+        now, text = self.mini_position()
+        self.check(resume_at <= now <= resume_at + 15, f"it resumes from there ({text})")
+        app.invoke("MiniPlayPause")
+        app.wait_text("MiniPlayPause", "^Play$")
+
+        # ---- Sign out ----
+        app.invoke("MenuSignOut")
+        app.invoke("PrimaryButton")
+        app.find("LoginSubmit")
+        self.shot("signed-out")
+        self.check(not os.path.exists(os.path.join(self.data, "playback-snapshot.json")),
+                   "signing out removes the playback snapshot")
+        self.stop_app()
+
+    def library(self):
+        app = self.app
+        self.reset_data()
+        self.connect_api()
+        self.clear_server()
+
+        # ---- Another device leaves an episode half played ----
+        station = self.api("GET", "shows/stations")["stations"][0]["id"]
+        show = self.api("GET", f"shows/stations/{station}/shows")["shows"][0]
+        month = self.api("GET", f"shows/{show['id']}/months")["months"][0]
+        episode = self.api(
+            "GET", f"shows/{show['id']}/months/{month['year']}/{month['month']}/episodes")["episodes"][0]
+        elsewhere = self.api("POST", "player/session/claim")["session_token"]
+        self.api("POST", f"player/episodes/{episode['id']}/progress",
+                 {"position_ms": 30000, "duration_ms": 180000, "completed": False}, session=elsewhere)
+        self.say(f"{show['name']} of {episode['aired_on']} (episode {episode['id']}) is 30 s in, from another device")
+
+        self.start_app(self.sign_in_arguments())
+        app.wait_text("PageTitle", "^Stations$", 90)
+
+        # ---- Continue listening ----
+        card = f"InProgress_{episode['id']}"
+        self.check(show["name"] in app.text(card, 30), f"Continue listening shows {show['name']}")
+        self.shot("continue-listening")
+        # Home asks for its rails again every 15 s.
+        time.sleep(20)
+        self.check(app.exists(card), "asking for the rails again leaves the card in place")
+
+        # Without the player session nothing may be changed: the app says so.
+        remove = f"InProgressRemove_{episode['id']}"
+        app.invoke(remove)
+        app.find("CloseButton")
+        self.shot("no-session")
+        app.invoke("CloseButton")
+        app.wait_gone("CloseButton")
+        self.check(app.exists(card), "without the player session the episode stays")
+
+        app.click("MiniTakeOver")
+        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        app.click(remove)
+        app.find("SecondaryButton")
+        self.shot("remove")
+        app.click("SecondaryButton")
+        app.wait_gone(card)
+        app.find("InProgressEmpty")
+        self.check(not self.api("GET", "player/in-progress")["episodes"],
+                   "Delete Progress removes the position from the server")
+
+        # ---- Favorites ----
+        app.invoke(f"Station_{station}")
+        app.wait_text("PageTitle", f"^{re.escape(station)}$")
+        star = f"ShowFavorite_{show['id']}"
+        self.check(app.text(star) == "Favorite show", f"{show['name']} is not a favorite yet")
+        app.click(star)
+        app.wait_text(star, "^Unfavorite show$")
+        self.wait_until(
+            lambda: any(f["id"] == show["id"] for f in self.api("GET", "shows/favorites")["favorites"]),
+            "the server to hold the favorite")
+        self.shot("favorite")
+        app.invoke("NavHome")
+        favorite = f"Favorite_{show['id']}"
+        app.find(favorite, 30)
+        self.say(f"ok: {show['name']} is under Favorites")
+        self.shot("home-favorite")
+
+        app.invoke(favorite)
+        app.wait_text("PageTitle", f"^{re.escape(show['name'])}$")
+        app.find(f"Episode_{episode['id']}", 30)
+        self.shot("recent-episodes")
+
+        # ---- Mark as completed ----
+        app.invoke(f"Episode_{episode['id']}")
+        app.wait_text("PageTitle", "^Episode$")
+        app.click("EpisodeMarkCompleted")
+        app.find("EpisodeCompleted", 30)
+        self.shot("completed")
+        self.wait_until(
+            lambda: any(e["id"] == episode["id"] for e in self.api("GET", "player/recent-completed")["episodes"]),
+            "the server to hold the completion")
+        app.key("0", "control")
+        self.check(show["name"] in app.text(f"Completed_{episode['id']}", 30),
+                   f"Ctrl+0 goes home, and Recently Completed shows {show['name']}")
+        self.shot("home-completed")
+
+        # ---- Unfavorite ----
+        app.invoke(f"Station_{station}")
+        app.invoke(star)
+        app.wait_text(star, "^Favorite show$")
+        app.invoke("NavHome")
+        app.wait_text("PageTitle", "^Stations$")
+        app.wait_gone(favorite)
+        self.say("ok: unfavoriting takes the show off Home")
+
+        self.stop_app()
+        self.clear_server()
+
+
+def main():
+    # Show names are Chinese, and a Windows console's own encoding has none.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("scenario", choices=["smoke", "library", "all"])
+    parser.add_argument("--app", required=True)
+    parser.add_argument("--api", required=True)
+    parser.add_argument("--mode", choices=["url", "p2p"], default="url")
+    parser.add_argument("--host")
+    parser.add_argument("--server-id")
+    parser.add_argument("--password", default="dev-stack")
+    parser.add_argument("--out", default="tmp/desktop-e2e")
+    parser.add_argument("--port", type=int, default=9315)
+    parser.add_argument("--station", help="the station to open in smoke (part of its name); the first otherwise")
+    parser.add_argument("--show", help="the show to open in smoke; the first otherwise")
+    parser.add_argument("--day", help="the episode to open in smoke, by date; the first otherwise")
+    options = parser.parse_args()
+    options.host = options.host or options.api
+    if options.mode == "p2p" and not options.server_id:
+        parser.error("--mode p2p needs --server-id")
+    options.app = os.path.abspath(options.app)
+
+    run = Run(options)
+    os.makedirs(run.out, exist_ok=True)
+    names = ["smoke", "library"] if options.scenario == "all" else [options.scenario]
+    for name in names:
+        print(f"==== {name} ({options.mode}) ====", flush=True)
+        try:
+            getattr(run, name)()
+        except (Failed, DriverError) as error:
+            print(f"FAILED: {error}", flush=True)
+            run.shot(f"failed-{name}")
+            run.stop_app()
+            return 1
+        finally:
+            run.stop_app()
+        print(f"==== {name} ({options.mode}) passed ====", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
