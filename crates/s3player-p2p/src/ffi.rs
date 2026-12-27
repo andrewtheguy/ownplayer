@@ -21,6 +21,11 @@ use tokio::runtime::Runtime;
 use crate::client::{ClientConfig, Session, Snapshot, State};
 use crate::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
 
+/// How long a quiet session's connection carries nothing before it is let
+/// go: long enough for the requests an app makes together to share one
+/// connection, and short of the next ping that would keep it alive.
+const QUIET_IDLE: Duration = Duration::from_secs(2);
+
 /// A running session: the value behind the pointer the app holds.
 pub struct Handle {
     runtime: Runtime,
@@ -47,6 +52,7 @@ fn state_name(state: State) -> &'static str {
         State::Connecting => "connecting",
         State::Connected => "connected",
         State::Unreachable => "unreachable",
+        State::Idle => "idle",
     }
 }
 
@@ -55,6 +61,7 @@ fn state_code(state: State) -> i32 {
         State::Connecting => 0,
         State::Connected => 1,
         State::Unreachable => 2,
+        State::Idle => 3,
     }
 }
 
@@ -119,6 +126,7 @@ pub unsafe extern "C" fn s3player_p2p_start(
             secret_key,
             mdns,
             relay: true,
+            quiet_idle: QUIET_IDLE,
         }))?;
         Ok::<_, anyhow::Error>(Handle { runtime, session })
     })();
@@ -143,7 +151,9 @@ pub unsafe extern "C" fn s3player_p2p_port(handle: *const Handle) -> u16 {
 }
 
 /// Connect to the server now and wait up to `timeout_ms` for the outcome:
-/// 0 still connecting, 1 connected, 2 unreachable.
+/// 0 still connecting, 1 connected, 2 unreachable. A session that has not
+/// been asked to connect since it went idle is 3, which only
+/// [`s3player_p2p_state`] returns.
 ///
 /// # Safety
 /// As [`s3player_p2p_port`].
@@ -183,7 +193,9 @@ pub unsafe extern "C" fn s3player_p2p_state(handle: *const Handle) -> i32 {
 ///     { "kind": "relay", "display": "Relay https://… (rtt 42ms)", "selected": false } ] }
 /// ```
 ///
-/// `state` is `connecting`, `connected` or `unreachable`. `connected_ms` is
+/// `state` is `connecting`, `connected`, `unreachable` or `idle` (a quiet
+/// session let its connection go, and the next request connects; see
+/// [`s3player_p2p_set_quiet`]). `connected_ms` is
 /// how long the connection has been up, null unless connected, and
 /// `previous_connected_ms` how long the last connection that ended was up,
 /// null when none has ended in this session. `paths` has every open path of
@@ -218,6 +230,21 @@ fn snapshot_json(snapshot: &Snapshot) -> String {
         "paths": paths,
     })
     .to_string()
+}
+
+/// Make the session quiet, or end that. A quiet session lets its connection
+/// and its endpoint go once nothing has crossed the bridge for 2 seconds,
+/// instead of keeping them alive with a packet every few seconds, and makes
+/// them again for the next request, which waits for that. For an app that
+/// asks for little for a while and would rather let the radio sleep: playing
+/// in the background. Ending the quiet connects nothing by itself;
+/// [`s3player_p2p_wait_connected`] does. A session starts not quiet.
+///
+/// # Safety
+/// As [`s3player_p2p_port`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3player_p2p_set_quiet(handle: *const Handle, quiet: bool) {
+    unsafe { &*handle }.session.set_quiet(quiet);
 }
 
 /// Tell the session the device's network changed.
@@ -260,6 +287,19 @@ pub unsafe extern "C" fn s3player_p2p_free_string(text: *mut c_char) {
 mod tests {
     use super::*;
     use crate::paths::{ConnPath, ConnPathKind};
+
+    #[test]
+    fn the_states_keep_the_codes_and_the_names_the_apps_read() {
+        let states = [
+            (State::Connecting, 0, "connecting"),
+            (State::Connected, 1, "connected"),
+            (State::Unreachable, 2, "unreachable"),
+            (State::Idle, 3, "idle"),
+        ];
+        for (state, code, name) in states {
+            assert_eq!((state_code(state), state_name(state)), (code, name));
+        }
+    }
 
     #[test]
     fn a_snapshot_is_written_as_the_json_the_app_reads() {

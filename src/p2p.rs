@@ -136,12 +136,15 @@ mod tests {
     use s3player_p2p::iroh::EndpointAddr;
     use s3player_p2p::paths::ConnPathKind;
     use serde_json::{Value, json};
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
     use super::*;
     use crate::server::router;
     use crate::test_support::{PASSWORD, test_state};
+
+    /// Short, so that the tests of a quiet session wait for it.
+    const QUIET_IDLE: Duration = Duration::from_millis(500);
 
     /// A P2P endpoint on loopback, without relays, its listener, and the
     /// address a client reaches it at.
@@ -181,9 +184,21 @@ mod tests {
             secret_key,
             mdns: false,
             relay: false,
+            quiet_idle: QUIET_IDLE,
         })
         .await
         .unwrap()
+    }
+
+    /// Wait for `session` to be in `state`.
+    async fn reaches(session: &Session, state: State) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while session.state() != state {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("still {:?}, not {state:?}", session.state()));
     }
 
     async fn status_and_json(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
@@ -360,6 +375,80 @@ mod tests {
         assert_eq!(gone.connected_for, None);
         assert!(gone.previous_connected_for.is_some(), "{gone:?}");
         session.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_quiet_session_lets_go_when_idle_and_dials_again_for_the_next_request() {
+        let (server, addr) = start_server().await;
+        let session = start_client(addr).await;
+        let show = format!("http://127.0.0.1:{}/api/v1/shows/0", session.port());
+        // One client throughout: the local connection it keeps open for
+        // reuse is closed under it each time the session lets go.
+        let http = reqwest::Client::new();
+        let get = || async { http.get(&show).send().await.unwrap().status() };
+        assert_eq!(get().await, StatusCode::UNAUTHORIZED);
+
+        // Not quiet, a connection nothing uses is kept.
+        tokio::time::sleep(QUIET_IDLE * 3).await;
+        assert_eq!(session.state(), State::Connected);
+
+        // Quiet, it goes, and the time it was up is the previous one's.
+        session.set_quiet(true);
+        reaches(&session, State::Idle).await;
+        let idle = session.snapshot();
+        assert_eq!(idle.paths, Vec::new());
+        assert_eq!(idle.connected_for, None);
+        assert!(idle.previous_connected_for.is_some(), "{idle:?}");
+
+        // The next request is answered, at the same address, over a new
+        // connection, which goes in its turn.
+        assert_eq!(get().await, StatusCode::UNAUTHORIZED);
+        assert_eq!(session.state(), State::Connected);
+        reaches(&session, State::Idle).await;
+
+        // The quiet over, a request connects and the connection stays.
+        session.set_quiet(false);
+        assert_eq!(session.state(), State::Idle);
+        assert_eq!(get().await, StatusCode::UNAUTHORIZED);
+        tokio::time::sleep(QUIET_IDLE * 3).await;
+        assert_eq!(session.state(), State::Connected);
+
+        session.stop().await;
+        server.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_quiet_session_keeps_the_connection_a_request_is_using() {
+        let (server, mut listener, addr) = bind_server().await;
+        // A server that takes longer than the idle time to begin its answer,
+        // and longer again to finish it, with nothing crossing meanwhile for
+        // less than the idle time.
+        let body = b"slowly!!";
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await;
+            let mut request = [0u8; 1024];
+            assert!(stream.read(&mut request).await.unwrap() > 0);
+            tokio::time::sleep(QUIET_IDLE * 3).await;
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).await.unwrap();
+            for byte in body.chunks(1) {
+                tokio::time::sleep(QUIET_IDLE / 4).await;
+                stream.write_all(byte).await.unwrap();
+            }
+            stream.shutdown().await.unwrap();
+        });
+
+        let session = start_client(addr).await;
+        session.set_quiet(true);
+        let response = reqwest::get(format!("http://127.0.0.1:{}/", session.port()))
+            .await
+            .unwrap();
+        assert_eq!(response.bytes().await.unwrap().as_ref(), body);
+
+        // Answered in full, it is idle like any other.
+        reaches(&session, State::Idle).await;
+        session.stop().await;
+        server.close().await;
     }
 
     #[tokio::test]

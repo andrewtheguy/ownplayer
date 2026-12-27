@@ -10,15 +10,28 @@
 //! gone. While the server cannot be reached, local connections are closed
 //! without an answer, which the app's HTTP stack reports as a transport
 //! error, the same as an unreachable host.
+//!
+//! A connection that is up sends a packet every few seconds for as long as it
+//! is, and so does an endpoint without one, which keeps a phone's radio
+//! awake. So an app that expects to ask for little for a while says so
+//! ([`Session::set_quiet`]): once the bridge has then carried nothing for
+//! [`ClientConfig::quiet_idle`], the connection and the endpoint are let go,
+//! and the next request makes both again. The listener stays, so the address
+//! the app sends to does not change.
 
+use std::io;
 use std::net::Ipv4Addr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use iroh::endpoint::Connection;
+use iroh::endpoint::{Connection, VarInt};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::paths::{ConnPath, connection_paths};
@@ -42,6 +55,10 @@ pub struct ClientConfig {
     pub mdns: bool,
     /// See [`EndpointConfig::relay`].
     pub relay: bool,
+    /// While the session is quiet ([`Session::set_quiet`]): how long the
+    /// bridge carries nothing before the connection and the endpoint are let
+    /// go.
+    pub quiet_idle: Duration,
 }
 
 /// Where the connection to the server stands.
@@ -52,6 +69,8 @@ pub enum State {
     Connected,
     /// The last attempt to reach the server failed.
     Unreachable,
+    /// A quiet session let its connection go; the next request connects.
+    Idle,
 }
 
 /// Where the connection stands and how it reaches the server, at one moment.
@@ -73,13 +92,32 @@ pub struct Session {
     inner: Arc<Inner>,
     port: u16,
     accept_task: JoinHandle<()>,
+    quiet_task: JoinHandle<()>,
 }
 
 struct Inner {
-    endpoint: Endpoint,
-    server: EndpointAddr,
+    config: ClientConfig,
+    /// `None` once a quiet session let it go, until the next dial. Set and
+    /// taken only under `link`'s lock, and kept outside it so that reading
+    /// it does not wait for a dial.
+    endpoint: Mutex<Option<Endpoint>>,
     link: tokio::sync::Mutex<Link>,
     status: Mutex<Status>,
+    /// See [`Session::set_quiet`].
+    quiet: watch::Sender<bool>,
+    activity: Mutex<Activity>,
+    /// Told when an endpoint is bound again after one was let go.
+    bound: Notify,
+}
+
+/// What the bridge is carrying, which is what keeps a quiet session's
+/// connection.
+struct Activity {
+    /// When a byte last crossed the bridge, or the connection was made.
+    last: Instant,
+    /// Local connections that have sent something the server has not begun
+    /// to answer.
+    awaiting: usize,
 }
 
 /// What a status call reads. Kept outside `link`, whose lock is held for as
@@ -117,29 +155,33 @@ impl Session {
             .await
             .context("failed to bind the loopback listener")?;
         let port = listener.local_addr()?.port();
-        let endpoint = bind_endpoint(EndpointConfig {
-            role: Role::Client,
-            secret_key: config.secret_key,
-            mdns: if config.mdns { Mdns::Lookup } else { Mdns::Off },
-            relay: config.relay,
-            bind_port: None,
-        })
-        .await?;
+        // Bound now, although the first dial would do it, so that a device
+        // that cannot bind one fails the start and not every request.
+        let endpoint = bind_endpoint(config.endpoint()).await?;
+        let (quiet, quiet_changes) = watch::channel(false);
         let inner = Arc::new(Inner {
-            endpoint,
-            server: config.server,
+            config,
+            endpoint: Mutex::new(Some(endpoint)),
             link: Default::default(),
             status: Mutex::new(Status {
                 state: State::Connecting,
                 conn: None,
                 previous: None,
             }),
+            quiet,
+            activity: Mutex::new(Activity {
+                last: Instant::now(),
+                awaiting: 0,
+            }),
+            bound: Notify::new(),
         });
         let accept_task = tokio::spawn(accept_loop(listener, inner.clone()));
+        let quiet_task = tokio::spawn(quiet_loop(inner.clone(), quiet_changes));
         Ok(Self {
             inner,
             port,
             accept_task,
+            quiet_task,
         })
     }
 
@@ -180,15 +222,53 @@ impl Session {
 
     /// Tell iroh the device's network changed (a new interface, back from
     /// sleep), so it looks at its paths again instead of waiting to notice.
+    /// An endpoint that was let go has nothing to look at: the next one
+    /// starts from the network as it is then.
     pub async fn network_changed(&self) {
-        self.inner.endpoint.network_change().await;
+        if let Some(endpoint) = self.inner.endpoint() {
+            endpoint.network_change().await;
+        }
+    }
+
+    /// Whether the session is quiet: the app expects to ask for little for a
+    /// while (playing in the background, say), so a connection nothing is
+    /// using is let go after [`ClientConfig::quiet_idle`], and the endpoint
+    /// with it, instead of being kept alive. Requests work as before, each
+    /// one after such a pause waiting for a dial. Not quiet, which a session
+    /// starts as, the connection is kept for as long as it lasts.
+    ///
+    /// Ending the quiet connects nothing by itself: see
+    /// [`Session::wait_connected`].
+    pub fn set_quiet(&self, quiet: bool) {
+        if quiet {
+            // The idle time runs from now, not from a request made long
+            // before the quiet began.
+            self.inner.touch();
+        }
+        self.inner.quiet.send_replace(quiet);
     }
 
     pub async fn stop(self) {
         self.accept_task.abort();
+        self.quiet_task.abort();
         // Closed, not just dropped: the server hears about it, and iroh's
         // background tasks end in order.
-        self.inner.endpoint.close().await;
+        let endpoint = self.inner.endpoint.lock().expect("endpoint lock").take();
+        if let Some(endpoint) = endpoint {
+            endpoint.close().await;
+        }
+    }
+}
+
+impl ClientConfig {
+    fn endpoint(&self) -> EndpointConfig {
+        EndpointConfig {
+            role: Role::Client,
+            secret_key: self.secret_key.clone(),
+            mdns: if self.mdns { Mdns::Lookup } else { Mdns::Off },
+            relay: self.relay,
+            bind_port: None,
+        }
     }
 }
 
@@ -207,6 +287,56 @@ impl Inner {
         }
     }
 
+    fn endpoint(&self) -> Option<Endpoint> {
+        self.endpoint.lock().expect("endpoint lock").clone()
+    }
+
+    /// Something used the bridge just now.
+    fn touch(&self) {
+        self.activity.lock().expect("activity lock").last = Instant::now();
+    }
+
+    /// How long until a quiet session may let go, as things are now; `None`
+    /// when it may.
+    fn busy_for(&self) -> Option<Duration> {
+        let activity = self.activity.lock().expect("activity lock");
+        if activity.awaiting > 0 {
+            // No telling when the answer comes: asked again after this long.
+            return Some(self.config.quiet_idle);
+        }
+        let left = self
+            .config
+            .quiet_idle
+            .saturating_sub(activity.last.elapsed());
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// Close the connection and the endpoint of a quiet session that is
+    /// carrying nothing.
+    async fn let_go(&self) {
+        let mut link = self.link.lock().await;
+        // Asked again under the lock, which a dial may have held until now:
+        // the request it was made for is about to be sent.
+        if !*self.quiet.borrow() || self.busy_for().is_some() {
+            return;
+        }
+        let Some(endpoint) = self.endpoint.lock().expect("endpoint lock").take() else {
+            return;
+        };
+        if let Some(conn) = link.conn.take() {
+            conn.close(VarInt::from_u32(0), b"idle");
+        }
+        {
+            let mut status = self.status.lock().expect("status lock");
+            status.end();
+            status.state = State::Idle;
+        }
+        log::info!("p2p: quiet and idle, so the connection is let go");
+        // Under the lock: a request that comes now waits for the old
+        // endpoint to be gone before it binds a new one.
+        endpoint.close().await;
+    }
+
     /// The live connection to the server, dialing if there is none. `fresh`
     /// dials even right after a failure.
     async fn connection(self: &Arc<Self>, fresh: bool) -> Option<Connection> {
@@ -220,12 +350,41 @@ impl Inner {
         if !fresh && link.failed_at.is_some_and(|at| at.elapsed() < REDIAL_PAUSE) {
             return None;
         }
-        let dial = self.endpoint.connect(self.server.clone(), ALPN);
+        let failed = |link: &mut Link, failure: String| {
+            log::warn!("p2p: could not connect to the server: {failure}");
+            link.failed_at = Some(Instant::now());
+            // No connection to end: one that closed was ended above.
+            self.status.lock().expect("status lock").state = State::Unreachable;
+        };
+        let endpoint = match self.endpoint() {
+            Some(endpoint) => endpoint,
+            // A quiet session let the last one go.
+            None => match bind_endpoint(self.config.endpoint()).await {
+                Ok(endpoint) => {
+                    *self.endpoint.lock().expect("endpoint lock") = Some(endpoint.clone());
+                    self.bound.notify_one();
+                    endpoint
+                }
+                Err(e) => {
+                    failed(&mut link, format!("{e:#}"));
+                    return None;
+                }
+            },
+        };
+        {
+            let mut status = self.status.lock().expect("status lock");
+            if status.state == State::Idle {
+                status.state = State::Connecting;
+            }
+        }
+        let dial = endpoint.connect(self.config.server.clone(), ALPN);
         let failure = match tokio::time::timeout(CONNECT_TIMEOUT, dial).await {
             Ok(Ok(conn)) => {
                 log::info!("p2p: connected to the server");
                 link.conn = Some(conn.clone());
                 link.failed_at = None;
+                // A quiet session keeps it for the request it was made for.
+                self.touch();
                 {
                     let mut status = self.status.lock().expect("status lock");
                     status.state = State::Connected;
@@ -247,13 +406,10 @@ impl Inner {
             Ok(Err(e)) => format!("{e:#}"),
             Err(_) => "timed out".to_owned(),
         };
-        log::warn!("p2p: could not connect to the server: {failure}");
-        link.failed_at = Some(Instant::now());
-        // No connection to end: one that closed was ended above.
-        self.status.lock().expect("status lock").state = State::Unreachable;
+        failed(&mut link, failure);
         // An endpoint that came up before the network did can keep a stale
         // view of it; this makes the next dial look again.
-        self.endpoint.network_change().await;
+        endpoint.network_change().await;
         None
     }
 
@@ -286,8 +442,108 @@ async fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
     }
 }
 
+/// Lets a quiet session go of what it holds once nothing uses it.
+async fn quiet_loop(inner: Arc<Inner>, mut quiet: watch::Receiver<bool>) {
+    // The sender is in `inner`, held here: these never fail.
+    loop {
+        if quiet.wait_for(|quiet| *quiet).await.is_err() {
+            return;
+        }
+        if inner.endpoint().is_none() {
+            // All is let go already: nothing to do until a request dials.
+            tokio::select! {
+                () = inner.bound.notified() => {}
+                _ = quiet.changed() => {}
+            }
+            continue;
+        }
+        match inner.busy_for() {
+            None => inner.let_go().await,
+            Some(wait) => {
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    _ = quiet.changed() => {}
+                }
+            }
+        }
+    }
+}
+
+/// A local connection whose traffic is the bridge's activity: what crosses
+/// it keeps a quiet session's connection.
+struct Watched {
+    tcp: TcpStream,
+    inner: Arc<Inner>,
+    /// Sent something the server has not begun to answer.
+    awaiting: bool,
+}
+
+impl Watched {
+    /// Bytes crossed: towards the server (`up`), or from it.
+    fn crossed(&mut self, up: bool) {
+        let mut activity = self.inner.activity.lock().expect("activity lock");
+        activity.last = Instant::now();
+        if up && !self.awaiting {
+            activity.awaiting += 1;
+        } else if !up && self.awaiting {
+            activity.awaiting -= 1;
+        }
+        self.awaiting = up;
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if self.awaiting {
+            self.inner.activity.lock().expect("activity lock").awaiting -= 1;
+        }
+    }
+}
+
+impl AsyncRead for Watched {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let poll = Pin::new(&mut self.tcp).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.crossed(true);
+        }
+        poll
+    }
+}
+
+impl AsyncWrite for Watched {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let poll = Pin::new(&mut self.tcp).poll_write(cx, buf);
+        if matches!(poll, Poll::Ready(Ok(written)) if written > 0) {
+            self.crossed(false);
+        }
+        poll
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_shutdown(cx)
+    }
+}
+
 /// One local TCP connection, copied to and from a stream of its own.
-async fn serve_local(inner: Arc<Inner>, mut tcp: TcpStream) {
+async fn serve_local(inner: Arc<Inner>, tcp: TcpStream) {
+    let mut local = Watched {
+        tcp,
+        inner: inner.clone(),
+        awaiting: false,
+    };
     // A connection that died since its last use only shows when a stream is
     // opened on it, so that gets one more try on a new connection.
     for _ in 0..2 {
@@ -302,7 +558,7 @@ async fn serve_local(inner: Arc<Inner>, mut tcp: TcpStream) {
         // Either side ending its half ends that direction only; an error on
         // either ends both, and the local connection with them. The server
         // first sees the stream when the request's first bytes are written.
-        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+        let _ = tokio::io::copy_bidirectional(&mut local, &mut stream).await;
         return;
     }
 }

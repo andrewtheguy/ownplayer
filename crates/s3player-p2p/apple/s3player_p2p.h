@@ -25,6 +25,9 @@ enum {
     S3PLAYER_P2P_CONNECTING = 0,
     S3PLAYER_P2P_CONNECTED = 1,
     S3PLAYER_P2P_UNREACHABLE = 2,
+    // A quiet session let its connection go, and the next request connects.
+    // Only s3player_p2p_state returns it.
+    S3PLAYER_P2P_IDLE = 3,
 };
 
 // Log to stderr. Safe to call more than once.
@@ -57,7 +60,7 @@ int32_t s3player_p2p_state(const S3PlayerP2PSession *session);
 
 // Where the connection stands, how long it has been up and how it reaches the
 // server right now, as JSON, for a status view:
-//   { "state": "connecting" | "connected" | "unreachable",
+//   { "state": "connecting" | "connected" | "unreachable" | "idle",
 //     "connected_ms": 83000,
 //     "previous_connected_ms": null,
 //     "paths": [ { "kind": "direct" | "relay" | "other",
@@ -69,6 +72,15 @@ int32_t s3player_p2p_state(const S3PlayerP2PSession *session);
 // connection, empty unless connected; selected marks the one traffic goes
 // over. A snapshot: it neither connects nor waits.
 char *s3player_p2p_connection(const S3PlayerP2PSession *session);
+
+// Make the session quiet, or end that. A quiet session lets its connection and
+// its endpoint go once nothing has crossed the bridge for 2 seconds, instead
+// of keeping them alive with a packet every few seconds, and makes them again
+// for the next request, which waits for that. For an app that asks for little
+// for a while and would rather let the radio sleep: playing in the background.
+// Ending the quiet connects nothing by itself; s3player_p2p_wait_connected
+// does. A session starts not quiet.
+void s3player_p2p_set_quiet(const S3PlayerP2PSession *session, bool quiet);
 
 // Tell the session the device's network changed.
 void s3player_p2p_network_changed(const S3PlayerP2PSession *session);

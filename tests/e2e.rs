@@ -1457,6 +1457,7 @@ async fn p2p_serves_the_api_behind_the_same_password() {
         secret_key: SecretKey::generate(),
         mdns: false,
         relay: false,
+        quiet_idle: Duration::from_secs(5),
     })
     .await
     .unwrap();
