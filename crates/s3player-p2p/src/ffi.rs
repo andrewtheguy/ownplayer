@@ -1,7 +1,6 @@
-//! The C interface the apps use. The Apple app links it, through
-//! `apple/s3player_p2p.h`; the Windows app loads it as a DLL, through
-//! `src/S3Player.Core/Interop/S3PlayerP2PNative.cs` in `../s3player-windows`.
-//! Both declare these functions by hand, so the three change together.
+//! The C interface the iOS app uses. The app links it, through
+//! `apple/s3player_p2p.h`, which declares these functions by hand, so the two
+//! change together.
 //!
 //! A session owns its tokio runtime. Every call blocks the calling thread
 //! until it is done, so the app makes them off the main thread, and never two
@@ -90,8 +89,8 @@ pub extern "C" fn s3player_p2p_generate_secret_key() -> *mut c_char {
 /// Start a session towards the server `server_id`, as the endpoint of
 /// `secret_key` (from [`s3player_p2p_generate_secret_key`]): bind the loopback
 /// bridge and the iroh endpoint. The server is not contacted yet; see
-/// [`s3player_p2p_wait_connected`]. `mdns` also looks the server up on the
-/// local network (ignored on iOS).
+/// [`s3player_p2p_wait_connected`]. The server is found through n0's address
+/// lookup alone: iOS has no mDNS.
 ///
 /// Returns null on failure, with a message in `*error` when `error` is not
 /// null.
@@ -103,7 +102,6 @@ pub extern "C" fn s3player_p2p_generate_secret_key() -> *mut c_char {
 pub unsafe extern "C" fn s3player_p2p_start(
     server_id: *const c_char,
     secret_key: *const c_char,
-    mdns: bool,
     error: *mut *mut c_char,
 ) -> *mut Handle {
     let started = (|| {
@@ -117,7 +115,7 @@ pub unsafe extern "C" fn s3player_p2p_start(
         let session = runtime.block_on(Session::start(ClientConfig {
             server: server.into(),
             secret_key,
-            mdns,
+            mdns: false,
             relay: true,
         }))?;
         Ok::<_, anyhow::Error>(Handle { runtime, session })

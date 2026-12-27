@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Build the P2P client core (crates/s3player-p2p) for the Apple app: a static
-# library for iOS devices, the iOS Simulator and macOS, all Apple Silicon
-# only, bundled with its C header into dist/apple/libs3player-app.xcframework.
+# Build the P2P client core (crates/s3player-p2p) for the iOS app: a static
+# library for iOS devices and the iOS Simulator, both Apple Silicon only,
+# bundled with its C header into dist/apple/libs3player-app.xcframework.
 #
 # The sibling app (../s3player-apple) links it through its own Swift package: by
 # default the copy a release of this repo publishes
@@ -17,11 +17,10 @@
 set -euo pipefail
 
 PROFILE="${1:-release}"
-TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
-# The app's deployment targets (../s3player-apple/project.yml). A library built
+TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
+# The app's deployment target (../s3player-apple/project.yml). A library built
 # for a newer OS than the app's makes the linker warn.
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.4}"
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.4}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 

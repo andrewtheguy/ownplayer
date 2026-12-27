@@ -32,7 +32,8 @@ const REDIAL_PAUSE: Duration = Duration::from_secs(2);
 
 pub struct ClientConfig {
     /// The server's endpoint ID, with addresses only in tests: a real client
-    /// finds the server through n0's address lookup, and mDNS on a Mac.
+    /// finds the server through n0's address lookup, and mDNS when `mdns`
+    /// is set.
     pub server: EndpointAddr,
     /// This client's identity. The app makes one when it signs in and uses
     /// it for every session of that sign-in, so there is nothing to set up

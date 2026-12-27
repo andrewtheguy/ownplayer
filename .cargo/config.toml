@@ -5,9 +5,3 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 [target.aarch64-unknown-linux-gnu]
 linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
-
-# The C runtime goes into what is built for Windows, the P2P core's DLL
-# (build-windows.ps1): the Windows app ships that one file, and would
-# otherwise need the Visual C++ redistributable on every PC it runs on.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
