@@ -438,6 +438,9 @@ impl AudioPlayer for FakePlayer {
         if !self.loaded.get() {
             return;
         }
+        if !self.playing.get() && self.finished.get() {
+            self.seek_to_seconds(0.0);
+        }
         self.playing.set(!self.playing.get());
         self.raise(PlayerEvent::PlayingChanged);
     }
@@ -454,20 +457,23 @@ impl AudioPlayer for FakePlayer {
     }
 
     fn seek_to_progress(&self, progress: f64) {
-        self.elapsed.set(progress * self.duration.get());
+        self.seek_to_seconds(progress * self.duration.get());
     }
 
     fn seek_to_seconds(&self, seconds: f64) {
-        self.elapsed.set(seconds);
+        let target = seconds.clamp(0.0, self.duration.get());
+        self.elapsed.set(target);
+        if target < self.duration.get() && self.finished.replace(false) {
+            self.raise(PlayerEvent::FinishedChanged);
+        }
     }
 
     fn skip(&self, seconds: f64) {
-        self.elapsed
-            .set((self.elapsed.get() + seconds).clamp(0.0, self.duration.get()));
+        self.seek_to_seconds(self.elapsed.get() + seconds);
     }
 
     fn set_resume_position(&self, seconds: f64) {
-        self.elapsed.set(seconds);
+        self.seek_to_seconds(seconds);
     }
 
     fn set_remote_play_command_enabled(&self, enabled: bool) {

@@ -498,6 +498,13 @@ impl Playback {
         {
             return;
         }
+        // At its end without the replay gate, its completion was refused.
+        // Nothing is left to play: Play is the retry `save_completion` offers.
+        if self.player.has_finished_playback() {
+            let playback = self.rc();
+            start(async move { playback.save_completion().await });
+            return;
+        }
         if let Some(start_id) = self.register_pending_start() {
             let playback = self.rc();
             start(async move { playback.start_if_session_held(start_id, None).await });
@@ -668,6 +675,8 @@ impl Playback {
     async fn save_completion_of_current_episode(&self, failure_message: &str) -> bool {
         let episode_id = self.current_episode_id();
         self.completing_episode_id.set(episode_id);
+        // What an earlier try said.
+        self.set_load_error(None);
         let succeeded = self
             .save_progress(self.player_position_ms(), self.player_duration_ms(), true)
             .await;

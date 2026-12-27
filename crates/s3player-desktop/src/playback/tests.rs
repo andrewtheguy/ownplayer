@@ -1058,3 +1058,35 @@ fn skipping_while_paused_is_saved() {
         assert_eq!(controller.snapshot_resume_seconds(), Some(60.0));
     });
 }
+
+#[test]
+fn play_after_a_refused_completion_sends_it_again() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(episode_a(), show());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        f.script.progress_post_status.set(500);
+        f.player.finish_playback();
+        wait_until(|| controller.load_error().is_some(), "the retry message").await;
+
+        // Refused again: the message stays.
+        controller.toggle_playback();
+        wait_until(|| f.progress_posts(7).len() == 2, "the second try").await;
+        pause(100).await;
+        assert!(controller.load_error().is_some());
+        assert!(!f.player.is_playing());
+
+        f.script.progress_post_status.set(200);
+        controller.toggle_playback();
+        wait_until(|| controller.replay_confirm_needed(), "the replay gate").await;
+        assert_eq!(controller.load_error(), None);
+        assert!(!f.player.is_playing());
+        let posts = f.progress_posts(7);
+        assert_eq!(posts.len(), 3);
+        for post in &posts {
+            assert_eq!(post["completed"], true);
+            assert_eq!(post["position_ms"], 120000);
+        }
+    });
+}
