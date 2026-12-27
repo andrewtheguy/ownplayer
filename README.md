@@ -63,7 +63,7 @@ its command is `s3player server`, overridable at run time (e.g. `s3player index`
 
 ## P2P (experimental)
 
-The [Apple app](https://github.com/andrewtheguy/s3player-app) and the
+The [Apple app](https://github.com/andrewtheguy/s3player-apple) and the
 [Windows app](https://github.com/andrewtheguy/s3player-windows) can reach the
 server without a public URL. With `--p2p`, the server also listens on
 [iroh](https://www.iroh.computer): the app dials the server's endpoint ID, and
