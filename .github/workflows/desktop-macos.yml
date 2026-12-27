@@ -1,0 +1,51 @@
+name: Desktop macOS
+
+# The desktop app's lint and tests on a Mac, as ci.yml's `desktop` job runs
+# them on Linux and Windows. Apart from it because this runs on the
+# organization's own Macs (`macvm`), which a workflow that runs on pull
+# requests must never do in a public repository. So: after a merge to main, or
+# by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Runner: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        type: choice
+        options:
+          - macvm
+          - macos-latest
+        default: macvm
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    # A push has no inputs.
+    runs-on: ${{ inputs.mac_runner || 'macvm' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore ci-desktop-macos
+
+      - name: Lint (clippy)
+        run: cargo clippy --locked -p s3player-desktop --all-targets --features test-driver -- -D warnings
+
+      # Includes the window's own test, which needs no display.
+      - name: Test
+        run: cargo test --locked -p s3player-desktop
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save ci-desktop-macos

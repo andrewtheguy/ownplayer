@@ -70,11 +70,12 @@ jobs:
 
   # The desktop app (crates/s3player-desktop) is not a default member of the
   # workspace: the jobs above neither build it nor need its system libraries.
+  # On macOS it is desktop-macos.yml's, which pull requests do not run.
   desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

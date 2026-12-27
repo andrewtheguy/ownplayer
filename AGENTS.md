@@ -49,6 +49,8 @@ When it touches what the user sees or hears (the window, playback, sign-in, the 
 
 `docs/desktop.md` says how to run them on a Mac or Windows VM.
 
+A pull request's CI does not cover macOS: `.github/workflows/desktop-macos.yml` runs the first two commands on the self-hosted `macvm` runners only after a merge to `main`. Before merging a desktop change, run them on macvm over ssh.
+
 ### Frontend (run from `frontend/`)
 
 ```
