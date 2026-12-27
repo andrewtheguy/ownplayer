@@ -83,14 +83,18 @@ pub struct Playback {
     /// completed and where it stopped, is not what it starts from.
     replaying_episode_id: Cell<Option<i64>>,
     suppress_next_pause_progress_save: Cell<bool>,
-    /// Set while a mark-completed the user asked for is in flight, so that
-    /// the pause it causes cannot race a completed=false write against its
-    /// completed=true one.
-    manual_completion_in_flight: Cell<bool>,
     /// The episode whose completion, manual or at its natural end, is being
-    /// saved. Another episode may be opened meanwhile: the outgoing one is
-    /// then not written as incomplete behind its completion.
+    /// saved. Until it is, the episode does not start again, and nothing
+    /// writes it as incomplete behind its completion: not the pause a manual
+    /// one causes, and not another episode opened meanwhile.
     completing_episode_id: Cell<Option<i64>>,
+    /// Held while progress writes are sent, so that they reach the server one
+    /// at a time and in order: it keeps the last one that arrives, and an
+    /// older one arriving late would undo a completion.
+    progress_writes: tokio::sync::Mutex<()>,
+    /// The latest write [`Self::save_progress`] asked for: its episode and
+    /// its number. An older one of that episode still waiting is not sent.
+    latest_write: Cell<(i64, u64)>,
     /// Counts sign-outs. A session claim answered after one belongs to a
     /// sign-in that is over, and must leave nothing behind for the next.
     sign_outs: Cell<u32>,
@@ -169,8 +173,9 @@ impl Playback {
             resume_position_ms: Cell::new(progress.map_or(0, |p| p.position_ms)),
             replaying_episode_id: Cell::new(None),
             suppress_next_pause_progress_save: Cell::new(false),
-            manual_completion_in_flight: Cell::new(false),
             completing_episode_id: Cell::new(None),
+            progress_writes: tokio::sync::Mutex::new(()),
+            latest_write: Cell::new((0, 0)),
             sign_outs: Cell::new(0),
             pending_start: Cell::new(None),
             starts: Cell::new(0),
@@ -419,7 +424,7 @@ impl Playback {
                 self.stop_progress_timer();
                 if !self.suppress_next_pause_progress_save.replace(false) {
                     let playback = self.rc();
-                    start(async move { playback.save_progress_if_active(None).await });
+                    start(async move { playback.save_progress_if_active().await });
                 }
             }
             // The natural end: one save with completed=true, then the replay
@@ -489,9 +494,7 @@ impl Playback {
     /// Start audio, for the app's own Play and for the system's media
     /// controls.
     fn request_start(&self) {
-        if !self.can_control_playback()
-            || self.manual_completion_in_flight.get()
-            || self.player.is_playing()
+        if !self.can_control_playback() || self.is_completing_current() || self.player.is_playing()
         {
             return;
         }
@@ -565,7 +568,7 @@ impl Playback {
             || cancel.is_some_and(CancellationToken::is_cancelled)
             || self.current_episode_id() != episode_id
             || !self.can_control_playback()
-            || self.manual_completion_in_flight.get()
+            || self.is_completing_current()
             || self.player.is_playing()
         {
             return;
@@ -574,9 +577,12 @@ impl Playback {
     }
 
     pub fn skip(&self, seconds: f64) {
-        if self.can_control_playback() {
-            self.player.skip(seconds);
+        if !self.can_control_playback() {
+            return;
         }
+        self.player.skip(seconds);
+        let playback = self.rc();
+        start(async move { playback.save_progress_if_active().await });
     }
 
     pub fn seek_to_progress(&self, progress: f64) {
@@ -585,7 +591,7 @@ impl Playback {
         }
         self.player.seek_to_progress(progress);
         let playback = self.rc();
-        start(async move { playback.save_progress_if_active(None).await });
+        start(async move { playback.save_progress_if_active().await });
     }
 
     pub fn seek_to_milliseconds(&self, ms: i64) {
@@ -594,7 +600,7 @@ impl Playback {
         }
         self.player.seek_to_seconds(ms as f64 / 1000.0);
         let playback = self.rc();
-        start(async move { playback.save_progress_if_active(None).await });
+        start(async move { playback.save_progress_if_active().await });
     }
 
     pub fn confirm_replay(&self) {
@@ -617,13 +623,19 @@ impl Playback {
         }
     }
 
+    fn is_completing_current(&self) -> bool {
+        self.completing_episode_id
+            .get()
+            .is_some_and(|id| self.current_episode_id() == Some(id))
+    }
+
     /// Whether the current episode can be marked completed as the one that
     /// is playing: with its position read from the player.
     fn can_complete_current(&self) -> bool {
         self.session_state.get() == SessionState::Active
             && !self.replay_confirm_needed.get()
             && !self.player.playback_unsupported()
-            && !self.manual_completion_in_flight.get()
+            && !self.is_completing_current()
     }
 
     pub fn mark_completed(&self) {
@@ -640,16 +652,13 @@ impl Playback {
     /// completion was recorded: by the server, or offline in the snapshot and
     /// the queue.
     async fn complete_current_episode(&self) -> bool {
-        self.manual_completion_in_flight.set(true);
+        self.completing_episode_id.set(self.current_episode_id());
         self.withdraw_pending_start();
         if self.player.is_playing() {
             self.player.toggle_playback();
         }
-        let recorded = self
-            .save_completion_of_current_episode("Couldn't mark this episode complete. Try again.")
-            .await;
-        self.manual_completion_in_flight.set(false);
-        recorded
+        self.save_completion_of_current_episode("Couldn't mark this episode complete. Try again.")
+            .await
     }
 
     /// Save the current episode as completed, and show its replay gate, or
@@ -660,12 +669,7 @@ impl Playback {
         let episode_id = self.current_episode_id();
         self.completing_episode_id.set(episode_id);
         let succeeded = self
-            .save_progress(
-                self.player_position_ms(),
-                self.player_duration_ms(),
-                true,
-                None,
-            )
+            .save_progress(self.player_position_ms(), self.player_duration_ms(), true)
             .await;
         let recorded = succeeded || self.is_offline.get();
         if self.completing_episode_id.get() == episode_id {
@@ -700,6 +704,11 @@ impl Playback {
         else {
             return false;
         };
+        let sign_outs = self.sign_outs.get();
+        let _writing = self.progress_writes.lock().await;
+        if sign_outs != self.sign_outs.get() {
+            return false;
+        }
         let sent_at = Utc::now();
         let request = ProgressRequest {
             position_ms,
@@ -715,7 +724,7 @@ impl Playback {
             }
             Err(error) => {
                 match error.kind {
-                    ApiErrorKind::SessionDisplaced => self.handle_displacement(),
+                    ApiErrorKind::SessionDisplaced => self.handle_refused_write(&token),
                     ApiErrorKind::Unauthorized => self.auth.logout(),
                     _ => {}
                 }
@@ -789,8 +798,7 @@ impl Playback {
             // put it back in Continue listening.
             if !self.replay_confirm_needed.get() && self.completing_episode_id.get() != Some(prior)
             {
-                self.save_progress(position_ms, duration_ms, false, None)
-                    .await;
+                self.save_progress(position_ms, duration_ms, false).await;
             }
             if cancel.is_cancelled() {
                 return;
@@ -852,18 +860,10 @@ impl Playback {
         // snapshot's progress for this episode stands in, so that resuming
         // works offline.
         //
-        // What this app could not send goes first. Asked before it, the
-        // server would answer with the position it had then, playback would
-        // resume there, and the next write it accepted would drop the queued
-        // one. (When another device has played the episode since, the queued
-        // position is the one that stands.)
-        if let Some(player_token) = self.auth.player_session_token()
-            && !self.pending_progress.is_empty()
-        {
-            self.flush_pending_progress(&client, &player_token).await;
-            if cancel.is_cancelled() {
-                return;
-            }
+        // What this app could not send goes first.
+        self.send_queued_progress(&client).await;
+        if cancel.is_cancelled() {
+            return;
         }
         let mut progress_fetched = false;
         match unless_cancelled(cancel, client.progress(episode.id)).await {
@@ -1111,7 +1111,10 @@ impl Playback {
         }
     }
 
+    /// Move the loaded audio to the server's position, right after a claim.
     async fn sync_resume_position_from_server(&self, client: &Api) {
+        // What was queued while there was no session goes first.
+        self.send_queued_progress(client).await;
         let Some(episode_id) = self.current_episode_id() else {
             return;
         };
@@ -1129,6 +1132,15 @@ impl Playback {
             Err(error) if error.kind == ApiErrorKind::Unauthorized => self.auth.logout(),
             // Transient: keep the position the player was prepared with.
             Err(_) => {}
+        }
+    }
+
+    /// A progress write sent with `player_token` was refused with 409. The
+    /// answer is about that token: a session claimed here since is another
+    /// one, and stays.
+    fn handle_refused_write(&self, player_token: &str) {
+        if self.auth.player_session_token().as_deref() == Some(player_token) {
+            self.handle_displacement();
         }
     }
 
@@ -1156,7 +1168,7 @@ impl Playback {
                 let Some(playback) = weak.upgrade() else {
                     return;
                 };
-                playback.save_progress_if_active(Some(&cancel)).await;
+                playback.save_progress_if_active().await;
             }
         });
     }
@@ -1167,35 +1179,28 @@ impl Playback {
         }
     }
 
-    async fn save_progress_if_active(&self, cancel: Option<&CancellationToken>) {
+    async fn save_progress_if_active(&self) {
         // Not at the natural end: the pause and the end both come from it,
         // and this completed=false write would race the completed=true one.
         if self.session_state.get() != SessionState::Active
             || self.replay_confirm_needed.get()
             || self.player.has_finished_playback()
-            || self.manual_completion_in_flight.get()
+            || self.is_completing_current()
             || self.player.playback_unsupported()
             || !self.player.has_loaded_audio()
         {
             return;
         }
-        self.save_progress(
-            self.player_position_ms(),
-            self.player_duration_ms(),
-            false,
-            cancel,
-        )
-        .await;
+        self.save_progress(self.player_position_ms(), self.player_duration_ms(), false)
+            .await;
     }
 
-    /// Whether the server accepted the write. `cancel` is the periodic
-    /// save's: stopped (a pause, sign-out), it gives the write up.
+    /// Whether the server accepted the write.
     async fn save_progress(
         &self,
         position_ms: i64,
         duration_ms: Option<i64>,
         completed: bool,
-        cancel: Option<&CancellationToken>,
     ) -> bool {
         if self.session_state.get() != SessionState::Active || self.player.playback_unsupported() {
             return false;
@@ -1230,29 +1235,34 @@ impl Playback {
             return false;
         };
 
+        let write = (episode_id, self.latest_write.get().1 + 1);
+        self.latest_write.set(write);
+        // Not known until this one is accepted, so that going back to the
+        // position of the last save meanwhile is saved too.
+        self.last_saved_position_ms.set(-1);
+        let sign_outs = self.sign_outs.get();
+        let _writing = self.progress_writes.lock().await;
+        let latest = self.latest_write.get();
+        let superseded = latest != write && latest.0 == episode_id && !completed;
+        if superseded || sign_outs != self.sign_outs.get() {
+            return false;
+        }
+
         let sent_at = Utc::now();
         let request = ProgressRequest {
             position_ms,
             duration_ms,
             completed,
         };
-        let sending = client.save_progress(episode_id, &token, &request);
-        let answer = match cancel {
-            // Stopped, which says nothing about the network: nothing to queue.
-            Some(cancel) => match unless_cancelled(cancel, sending).await {
-                Some(answer) => answer,
-                None => return false,
-            },
-            None => sending.await,
-        };
-        match answer {
+        match client.save_progress(episode_id, &token, &request).await {
             Ok(()) => {
                 // What the server accepted replaces anything queued for the
                 // episode before it was sent: flushing that later would move
                 // the server back, or undo a completion.
                 self.forget_queued(episode_id, sent_at);
                 self.note_progress_synced(&client);
-                if self.current_episode_id() == Some(episode_id) {
+                if self.current_episode_id() == Some(episode_id) && self.latest_write.get() == write
+                {
                     self.last_saved_position_ms.set(position_ms);
                 }
                 self.set_is_offline(false);
@@ -1270,7 +1280,7 @@ impl Playback {
             }
             Err(error) => {
                 match error.kind {
-                    ApiErrorKind::SessionDisplaced => self.handle_displacement(),
+                    ApiErrorKind::SessionDisplaced => self.handle_refused_write(&token),
                     ApiErrorKind::Unauthorized => self.auth.logout(),
                     // Signed out while the write was in flight: the queue was
                     // cleared and this must not come back into it.
@@ -1328,6 +1338,21 @@ impl Playback {
         self.changes.touch();
     }
 
+    /// Send what is queued, before the server is asked where to resume. Asked
+    /// first, it would answer with the position it had then, playback would
+    /// resume there, and the next write it accepted would drop the queued
+    /// one. (When another device has played the episode since, the queued
+    /// position is the one that stands.)
+    async fn send_queued_progress(&self, client: &Api) {
+        if let Some(player_token) = self.auth.player_session_token()
+            && !self.pending_progress.is_empty()
+        {
+            let _writing = self.progress_writes.lock().await;
+            self.flush_pending_progress(client, &player_token).await;
+        }
+    }
+
+    /// The caller holds [`Self::progress_writes`].
     async fn flush_pending_progress(&self, client: &Api, player_token: &str) {
         for entry in self.pending_progress.snapshot_for_flush() {
             let request = ProgressRequest {

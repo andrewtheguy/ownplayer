@@ -875,3 +875,186 @@ fn marking_completed_pauses_and_saves_a_completion() {
         assert_eq!(posts[0]["position_ms"], 80000);
     });
 }
+
+#[test]
+fn a_slow_save_cannot_undo_the_completion_asked_for_after_it() {
+    run(async {
+        let f = Fixture::new();
+        f.script.server_keeps_progress.set(true);
+        let controller = f.paused_controller().await;
+        // Only the first write is slow.
+        let slow = Gate::new();
+        let release = slow.clone();
+        let first = Cell::new(true);
+        f.server.hold(move |call| {
+            if call.method == "POST" && call.path.ends_with("/progress") && first.replace(false) {
+                release.passed()
+            } else {
+                Box::pin(async {})
+            }
+        });
+
+        controller.seek_to_milliseconds(50_000);
+        wait_until(|| f.posted_positions(7) == [50000], "the slow save").await;
+        // Superseded before it could be sent: never sent.
+        controller.seek_to_milliseconds(60_000);
+        pause(50).await;
+        controller.mark_completed();
+        pause(50).await;
+        slow.open();
+
+        wait_until(|| controller.replay_confirm_needed(), "the replay gate").await;
+        pause(100).await;
+        let saved: Value = serde_json::from_str(&f.script.saved_progress.borrow()).unwrap();
+        assert_eq!(saved["completed"], true);
+        assert_eq!(f.posted_positions(7), [50000, 60000]);
+    });
+}
+
+#[test]
+fn seeking_back_to_the_last_saved_position_while_a_save_is_out_is_saved_too() {
+    run(async {
+        let f = Fixture::new();
+        f.script.server_keeps_progress.set(true);
+        let controller = f.paused_controller().await;
+        let release = f.hold(Some("POST"), "/progress");
+
+        controller.seek_to_milliseconds(50_000);
+        wait_until(|| f.posted_positions(7) == [50000], "the slow save").await;
+        controller.seek_to_milliseconds(30_000);
+        pause(50).await;
+        release.open();
+
+        wait_until(
+            || f.posted_positions(7) == [50000, 30000],
+            "the position gone back to",
+        )
+        .await;
+    });
+}
+
+#[test]
+fn a_save_still_waiting_at_sign_out_is_dropped() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.paused_controller().await;
+        let release = f.hold(Some("POST"), "/progress");
+
+        controller.seek_to_milliseconds(50_000);
+        wait_until(|| f.posted_positions(7) == [50000], "the slow save").await;
+        controller.seek_to_milliseconds(60_000);
+        pause(50).await;
+        controller.auth().logout();
+        release.open();
+
+        pause(150).await;
+        assert_eq!(f.posted_positions(7), [50000]);
+        assert_eq!(controller.pending_progress_count(), 0);
+        assert_eq!(controller.last_progress_synced_at(), None);
+    });
+}
+
+#[test]
+fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
+    run(async {
+        let f = Fixture::new();
+        f.script.server_keeps_progress.set(true);
+        PendingProgressStore::new(f.file("pending-progress.json")).append(PendingProgressEntry {
+            episode_id: 7,
+            position_ms: 100_000,
+            duration_ms: Some(120_000),
+            completed: false,
+            recorded_at: Utc::now(),
+        });
+        let controller = f.controller(false);
+        controller.play(episode_a(), show());
+        wait_until(
+            || controller.phase() == PlaybackPhase::Ready,
+            "the episode to be ready",
+        )
+        .await;
+        assert_eq!(controller.pending_progress_count(), 1);
+
+        controller.request_activate();
+
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 100.0);
+        assert_eq!(controller.pending_progress_count(), 0);
+        assert_eq!(f.posted_positions(7), [100000]);
+    });
+}
+
+#[test]
+fn play_waits_for_the_natural_end_to_be_saved() {
+    run(async {
+        let f = Fixture::new();
+        f.script.server_keeps_progress.set(true);
+        let controller = f.controller(true);
+        controller.play(episode_a(), show());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        let release = f.hold(Some("POST"), "/progress");
+
+        f.player.finish_playback();
+        wait_until(|| !f.progress_posts(7).is_empty(), "the completion").await;
+        controller.toggle_playback();
+        pause(100).await;
+        assert!(!f.player.is_playing());
+        release.open();
+
+        wait_until(|| controller.replay_confirm_needed(), "the replay gate").await;
+        pause(100).await;
+        assert!(!f.player.is_playing());
+    });
+}
+
+#[test]
+fn a_late_409_for_an_older_session_leaves_the_new_one_alone() {
+    run(async {
+        for current_episode in [true, false] {
+            let f = Fixture::new();
+            let controller = f.paused_controller().await;
+            f.script.progress_post_status.set(409);
+            let release = f.hold(Some("POST"), "/progress");
+
+            if current_episode {
+                controller.seek_to_milliseconds(50_000);
+            } else {
+                let marking = controller.clone();
+                start(async move {
+                    marking.mark_episode_completed(8, 1000, None).await;
+                });
+            }
+            wait_until(
+                || !f.server.calls_to("POST", "/progress").is_empty(),
+                "the slow save",
+            )
+            .await;
+            // Taken over by another device, and taken back.
+            controller.auth().set_player_session_token(None);
+            assert_eq!(controller.session_state(), SessionState::Displaced);
+            controller.auth().set_player_session_token(Some("p2"));
+            controller.set_session_state(SessionState::Active);
+            release.open();
+
+            pause(150).await;
+            assert_eq!(controller.session_state(), SessionState::Active);
+            assert_eq!(
+                controller.auth().player_session_token().as_deref(),
+                Some("p2")
+            );
+        }
+    });
+}
+
+#[test]
+fn skipping_while_paused_is_saved() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.paused_controller().await;
+
+        controller.skip(30.0);
+
+        wait_until(|| f.posted_positions(7) == [60000], "the save").await;
+        assert_eq!(controller.snapshot_resume_seconds(), Some(60.0));
+    });
+}
