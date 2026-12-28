@@ -21,7 +21,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and CI checks it. A `cargo fmt` reformat alone runs
+Rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and `rust-format.yml` checks it. A `cargo fmt` reformat alone runs
 neither of the above.
 
 When a change touches the indexer, SQL, S3 access, or HTTP behaviour, also run
@@ -49,7 +49,7 @@ When it touches what the user sees or hears (the window, playback, sign-in, the 
 
 `docs/desktop.md` says how to run them on a Mac or Windows VM.
 
-A pull request's CI does not cover macOS: `.github/workflows/desktop-macos.yml` runs the first two commands on the self-hosted `macvm` runners only after a merge to `main`. Before merging a desktop change, run them on macvm over ssh.
+GitHub runs none of these checks by itself: `ci.yml`, `rust-format.yml` and `desktop-macos.yml` (the first two commands on the self-hosted `macvm` runners, from `main` only) are all started by hand. Before merging a desktop change, run the two on macvm over ssh.
 
 ### Frontend (run from `frontend/`)
 

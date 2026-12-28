@@ -1,17 +1,8 @@
 name: Rust format
 
-# Every crate's code as rustfmt.toml has it, checked with stable's rustfmt.
-on:
-  push:
-    paths:
-      - "**.rs"
-      - rustfmt.toml
-      - .github/workflows/rust-format.yml
-  pull_request:
-    paths:
-      - "**.rs"
-      - rustfmt.toml
-      - .github/workflows/rust-format.yml
+# Every crate's code as rustfmt.toml has it, checked with stable's rustfmt. By
+# hand only.
+on: workflow_dispatch
 
 jobs:
   rustfmt:

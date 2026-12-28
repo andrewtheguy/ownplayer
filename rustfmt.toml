@@ -1,4 +1,3 @@
 # rustfmt's defaults, held to the 2024 style edition, for every crate under this
-# directory. CI checks them
-# (.github/workflows/rust-format.yml).
+# directory. .github/workflows/rust-format.yml checks them.
 style_edition = "2024"
