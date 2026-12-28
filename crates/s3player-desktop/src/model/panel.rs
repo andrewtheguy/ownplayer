@@ -12,7 +12,7 @@ use crate::audio_player::AudioPlayer;
 use crate::auth::Auth;
 use crate::catalog::{Chapter, ChapterSummary, clock};
 use crate::changes::Changes;
-use crate::playback::{Playback, PlaybackPhase, SessionState, now_playing_title};
+use crate::playback::{Playback, PlaybackPhase, SessionState, aired_line};
 use crate::scrubber::ChapterScrubber;
 use crate::start;
 use crate::ui::{Badge, ChapterState, Controls, MiniAction, PlayIcon};
@@ -377,9 +377,10 @@ impl Panel {
             .into();
         p.has_episode = show.is_some() && episode.is_some();
         p.show_name = show.map(|show| show.name).unwrap_or_default().into();
-        p.episode_line = episode
+        p.episode_line = episode.as_ref().map(aired_line).unwrap_or_default().into();
+        p.episode_title = episode
             .as_ref()
-            .map(now_playing_title)
+            .and_then(|episode| episode.title.as_deref())
             .unwrap_or_default()
             .into();
         p.format = playback

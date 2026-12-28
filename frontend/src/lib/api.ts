@@ -113,6 +113,7 @@ export interface ShowEpisode {
   id: number
   aired_on: string
   time_slot: string | null
+  title: string | null
   show_id: number
   show_name: string
   station: string
@@ -153,6 +154,7 @@ export interface Episode {
   id: number
   aired_on: string
   time_slot: string | null
+  title: string | null
   s3_key: string
   chapters: Chapter[] | null
 }
@@ -186,6 +188,7 @@ export interface RecentEpisode {
   id: number
   aired_on: string
   time_slot: string | null
+  title: string | null
   show_id: number
   show_name: string
   station: string

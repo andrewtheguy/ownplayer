@@ -25,6 +25,7 @@ fn episode_a() -> Episode {
         id: 7,
         aired_on: NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
         time_slot: Some("0900_1000".to_owned()),
+        title: Some("May Day".to_owned()),
         s3_key: "a.m4a".to_owned(),
         chapters: None,
     }
@@ -35,6 +36,7 @@ fn episode_b() -> Episode {
         id: 8,
         aired_on: NaiveDate::from_ymd_opt(2026, 5, 2).unwrap(),
         time_slot: None,
+        title: None,
         s3_key: "b.m4a".to_owned(),
         chapters: None,
     }
@@ -1254,4 +1256,14 @@ fn play_after_a_refused_completion_sends_it_again() {
             assert_eq!(post["position_ms"], 120000);
         }
     });
+}
+
+#[test]
+fn the_media_controls_show_when_it_aired_and_its_title() {
+    assert_eq!(aired_line(&episode_a()), "2026-05-01 · 09:00–10:00");
+    assert_eq!(
+        now_playing_title(&episode_a()),
+        "2026-05-01 · 09:00–10:00 · May Day"
+    );
+    assert_eq!(now_playing_title(&episode_b()), "2026-05-02");
 }

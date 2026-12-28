@@ -27,18 +27,19 @@ ON CONFLICT (station, name) DO UPDATE SET name = EXCLUDED.name
 RETURNING id";
 
 const EPISODE_INSERT: &str = "
-INSERT INTO episodes (s3_key, show_id, aired_on, time_slot)
-VALUES ($1, $2, $3, $4)
+INSERT INTO episodes (s3_key, show_id, aired_on, time_slot, title)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (s3_key) DO NOTHING
 RETURNING id";
 
 const EPISODE_UPSERT: &str = "
-INSERT INTO episodes (s3_key, show_id, aired_on, time_slot)
-VALUES ($1, $2, $3, $4)
+INSERT INTO episodes (s3_key, show_id, aired_on, time_slot, title)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (s3_key) DO UPDATE SET
     show_id = EXCLUDED.show_id,
     aired_on = EXCLUDED.aired_on,
-    time_slot = EXCLUDED.time_slot
+    time_slot = EXCLUDED.time_slot,
+    title = EXCLUDED.title
 RETURNING id, (xmax = 0) AS inserted";
 
 const EPISODE_SET_CHAPTERS: &str = "UPDATE episodes SET chapters = $1 WHERE id = $2";
@@ -152,6 +153,7 @@ async fn index_one(
             .bind(show_id)
             .bind(meta.aired_on)
             .bind(&meta.time_slot)
+            .bind(&meta.title)
             .fetch_one(pool)
             .await
             .with_context(|| format!("episode upsert failed for {s3_key}"))?;
@@ -162,6 +164,7 @@ async fn index_one(
         .bind(show_id)
         .bind(meta.aired_on)
         .bind(&meta.time_slot)
+        .bind(&meta.title)
         .fetch_optional(pool)
         .await
         .with_context(|| format!("episode insert failed for {s3_key}"))?;

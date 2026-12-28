@@ -6,9 +6,16 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The sidecar's `type` for a show, the only one there is so far, and what a
+/// sidecar without a `type` is. It is for the indexer alone: neither stored
+/// nor served.
+const SHOW_TYPE: &str = "show";
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ShowMetadata {
     pub name: String,
+    /// The episode's own title; `None` when absent, blank or not a string.
+    pub title: Option<String>,
     pub aired_on: NaiveDate,
     /// `HHMM_HHMM` when both `show.start` and `show.end` are `HH:MM`.
     pub time_slot: Option<String>,
@@ -16,6 +23,8 @@ pub struct ShowMetadata {
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, thiserror::Error)]
 pub enum ShowMetadataError {
+    #[error("unsupported_type")]
+    UnsupportedType,
     #[error("missing_show_object")]
     MissingShowObject,
     #[error("missing_name")]
@@ -52,6 +61,10 @@ fn format_time_slot(start: Option<&Value>, end: Option<&Value>) -> Option<String
 }
 
 pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataError> {
+    if meta.get("type").is_some_and(|t| t != SHOW_TYPE) {
+        return Err(ShowMetadataError::UnsupportedType);
+    }
+
     let show = meta
         .get("show")
         .and_then(Value::as_object)
@@ -71,8 +84,16 @@ pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataE
     let aired_on = NaiveDate::parse_from_str(date_raw, "%Y-%m-%d")
         .map_err(|_| ShowMetadataError::InvalidDate)?;
 
+    let title = show
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+
     Ok(ShowMetadata {
         name: name.to_string(),
+        title,
         aired_on,
         time_slot: format_time_slot(show.get("start"), show.get("end")),
     })
@@ -114,11 +135,12 @@ mod tests {
 
     #[test]
     fn happy_path() {
-        let meta = json!({"show": {"name": "管理新思維", "date": "2026-04-05", "start": "14:00", "end": "16:00"}});
+        let meta = json!({"type": "show", "show": {"name": "管理新思維", "title": "領導的藝術", "date": "2026-04-05", "start": "14:00", "end": "16:00"}});
         assert_eq!(
             extract_show_metadata(&meta),
             Ok(ShowMetadata {
                 name: "管理新思維".to_string(),
+                title: Some("領導的藝術".to_string()),
                 aired_on: NaiveDate::from_ymd_opt(2026, 4, 5).unwrap(),
                 time_slot: Some("1400_1600".to_string()),
             })
@@ -177,6 +199,47 @@ mod tests {
                 "{meta}"
             );
         }
+    }
+
+    #[test]
+    fn only_a_show_or_no_type_is_read() {
+        let show = json!({"name": "X", "date": "2026-04-05"});
+        assert!(extract_show_metadata(&json!({"show": show})).is_ok());
+        assert!(extract_show_metadata(&json!({"type": "show", "show": show})).is_ok());
+        for other in [
+            json!("upload"),
+            json!("Show"),
+            json!(""),
+            json!(null),
+            json!(1),
+        ] {
+            let meta = json!({"type": other, "show": show});
+            assert_eq!(
+                extract_show_metadata(&meta),
+                Err(ShowMetadataError::UnsupportedType),
+                "{meta}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_is_trimmed_and_none_when_blank_or_not_a_string() {
+        for (title, expected) in [
+            (json!("  A title "), Some("A title")),
+            (json!(""), None),
+            (json!("  "), None),
+            (json!(null), None),
+            (json!(42), None),
+        ] {
+            let meta = json!({"show": {"name": "X", "date": "2026-04-05", "title": title}});
+            assert_eq!(
+                extract_show_metadata(&meta).unwrap().title.as_deref(),
+                expected,
+                "{meta}"
+            );
+        }
+        let meta = json!({"show": {"name": "X", "date": "2026-04-05"}});
+        assert_eq!(extract_show_metadata(&meta).unwrap().title, None);
     }
 
     #[test]

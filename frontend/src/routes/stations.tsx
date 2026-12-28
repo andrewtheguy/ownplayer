@@ -234,6 +234,7 @@ export function StationsPage() {
                   <DialogTitle>Dismiss from Continue listening</DialogTitle>
                   <DialogDescription>
                     {dismissTarget.show_name} · {dismissTarget.aired_on}
+                    {dismissTarget.title ? ` · ${dismissTarget.title}` : ''}
                   </DialogDescription>
                 </DialogHeader>
                 <p className="text-sm text-muted-foreground">

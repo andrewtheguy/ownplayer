@@ -30,7 +30,7 @@ export function EpisodeCard({
   return (
     <Link
       to={`/player/${episode.id}`}
-      className="relative block min-w-[16rem] rounded-lg border bg-card p-4 transition-colors hover:bg-accent"
+      className="relative block min-w-[16rem] max-w-[20rem] rounded-lg border bg-card p-4 transition-colors hover:bg-accent"
     >
       {onRemove ? (
         <button
@@ -50,6 +50,9 @@ export function EpisodeCard({
         {episode.station}
       </div>
       <div className="mt-1 truncate font-medium">{episode.show_name}</div>
+      {episode.title ? (
+        <div className="mt-0.5 truncate text-sm">{episode.title}</div>
+      ) : null}
       <div className="mt-0.5 text-sm text-muted-foreground">
         {episode.aired_on}
         {timeSlot ? ` · ${timeSlot}` : ''}

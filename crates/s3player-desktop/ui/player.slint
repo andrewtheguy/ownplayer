@@ -473,6 +473,14 @@ export component NowPlaying inherits Rectangle {
                         accessible-id: "PlayerShowName";
                     }
 
+                    if State.player.episode-title != "": Text {
+                        text: State.player.episode-title;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                        accessible-role: AccessibleRole.text;
+                        accessible-id: "PlayerEpisodeTitle";
+                    }
+
                     HorizontalLayout {
                         alignment: start;
                         spacing: 8px;

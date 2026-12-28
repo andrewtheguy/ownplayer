@@ -19,7 +19,7 @@ use crate::catalog::{
     Show, ShowDetail, ShowEpisode, Station, day, time_slot,
 };
 use crate::changes::Changes;
-use crate::playback::{Playback, SessionState, now_playing_title};
+use crate::playback::{Playback, SessionState, aired_line};
 use crate::start;
 use crate::ui::{CardState, ChapterState, LoadPhase, Page, RowState, SectionState, SummaryState};
 
@@ -154,13 +154,27 @@ struct Entry {
 }
 
 /// An episode as a row or a card knows it: without its file or chapters.
-fn episode_of(id: i64, aired_on: chrono::NaiveDate, slot: Option<&str>) -> Episode {
+fn episode_of(
+    id: i64,
+    aired_on: chrono::NaiveDate,
+    slot: Option<&str>,
+    title: Option<&str>,
+) -> Episode {
     Episode {
         id,
         aired_on,
         time_slot: slot.map(str::to_owned),
+        title: title.map(str::to_owned),
         s3_key: String::new(),
         chapters: None,
+    }
+}
+
+/// What a screen reader says of an episode: what tells it from the others.
+fn episode_label(aired_on: chrono::NaiveDate, title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("{} {title}", day(aired_on)),
+        None => day(aired_on),
     }
 }
 
@@ -460,7 +474,12 @@ impl Library {
             Kind::Recent { show, episodes, .. } => {
                 let episode = episodes.ready()?.get(index)?;
                 Some(Open::Episode(
-                    episode_of(episode.id, episode.aired_on, episode.time_slot.as_deref()),
+                    episode_of(
+                        episode.id,
+                        episode.aired_on,
+                        episode.time_slot.as_deref(),
+                        episode.title.as_deref(),
+                    ),
                     show.clone()?,
                 ))
             }
@@ -499,7 +518,12 @@ impl Library {
                 let Some(entry) = list.ready().and_then(|all| all.get(index)) else {
                     return;
                 };
-                let episode = episode_of(entry.id, entry.aired_on, entry.time_slot.as_deref());
+                let episode = episode_of(
+                    entry.id,
+                    entry.aired_on,
+                    entry.time_slot.as_deref(),
+                    entry.title.as_deref(),
+                );
                 let show = ShowDetail {
                     id: entry.show_id,
                     station: entry.station.clone(),
@@ -1154,8 +1178,9 @@ impl Library {
                         }
                         RowState {
                             id: format!("Episode_{}", episode.id).into(),
-                            label: day(episode.aired_on).into(),
+                            label: episode_label(episode.aired_on, episode.title.as_deref()).into(),
                             title: day(episode.aired_on).into(),
+                            subtitle: episode.title.as_deref().unwrap_or_default().into(),
                             caption: parts.join("  ·  ").into(),
                             fraction: -1.0,
                             ..RowState::default()
@@ -1187,8 +1212,9 @@ impl Library {
                         };
                         RowState {
                             id: format!("Episode_{}", episode.id).into(),
-                            label: day(episode.aired_on).into(),
+                            label: episode_label(episode.aired_on, episode.title.as_deref()).into(),
                             title: day(episode.aired_on).into(),
+                            subtitle: episode.title.as_deref().unwrap_or_default().into(),
                             aside: time_slot(episode.time_slot.as_deref()).into(),
                             caption: caption.into(),
                             fraction: if listening {
@@ -1264,12 +1290,19 @@ impl Library {
             let prefix = if completed { "Completed" } else { "InProgress" };
             CardState {
                 id: format!("{prefix}_{}", entry.id).into(),
-                label: format!("{} {}", entry.show_name, day(entry.aired_on)).into(),
+                label: format!(
+                    "{} {}",
+                    entry.show_name,
+                    episode_label(entry.aired_on, entry.title.as_deref())
+                )
+                .into(),
                 title: entry.show_name.as_str().into(),
-                caption: now_playing_title(&episode_of(
+                subtitle: entry.title.as_deref().unwrap_or_default().into(),
+                caption: aired_line(&episode_of(
                     entry.id,
                     entry.aired_on,
                     entry.time_slot.as_deref(),
+                    entry.title.as_deref(),
                 ))
                 .into(),
                 footer: footer.into(),
@@ -1320,6 +1353,7 @@ impl Library {
             .filter(|progress| !progress.completed && progress.position_ms > 0);
         view.page = Page::Episode;
         view.episode.show_name = show.name.as_str().into();
+        view.episode.title = episode.title.as_deref().unwrap_or_default().into();
         view.episode.date = day(episode.aired_on).into();
         view.episode.caption = if slot.is_empty() {
             show.station.as_str().into()

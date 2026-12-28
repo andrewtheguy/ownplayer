@@ -119,8 +119,8 @@ pub fn p2p_keygen() -> String {
 
 #[derive(Args)]
 pub struct IndexArgs {
-    /// Overwrite existing episode rows (show_id, aired_on, time_slot, chapters)
-    /// from S3 metadata. Default leaves already-indexed episodes untouched.
+    /// Overwrite existing episode rows (show_id, aired_on, time_slot, title,
+    /// chapters) from S3 metadata. Default leaves already-indexed episodes untouched.
     #[arg(long)]
     pub overwrite: bool,
 

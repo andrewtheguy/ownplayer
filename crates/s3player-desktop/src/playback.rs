@@ -1541,14 +1541,24 @@ impl Playback {
     }
 }
 
-/// What the system's media controls show as the title: "2026-05-01 · 09:00–10:00".
-pub fn now_playing_title(episode: &Episode) -> String {
+/// When an episode aired: "2026-05-01 · 09:00–10:00".
+pub fn aired_line(episode: &Episode) -> String {
     let date = catalog::day(episode.aired_on);
     let slot = catalog::time_slot(episode.time_slot.as_deref());
     if slot.is_empty() {
         date
     } else {
         format!("{date} · {slot}")
+    }
+}
+
+/// What the system's media controls show as the title: when the episode
+/// aired, and its own title where it has one.
+fn now_playing_title(episode: &Episode) -> String {
+    let aired = aired_line(episode);
+    match &episode.title {
+        Some(title) => format!("{aired} · {title}"),
+        None => aired,
     }
 }
 

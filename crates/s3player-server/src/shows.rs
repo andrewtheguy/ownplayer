@@ -65,6 +65,7 @@ pub struct ShowEpisode {
     id: i32,
     aired_on: NaiveDate,
     time_slot: Option<String>,
+    title: Option<String>,
     show_id: i32,
     show_name: String,
     station: String,
@@ -98,6 +99,7 @@ pub struct Episode {
     id: i32,
     aired_on: NaiveDate,
     time_slot: Option<String>,
+    title: Option<String>,
     s3_key: String,
     chapters: Option<SqlJson<Vec<Chapter>>>,
 }
@@ -257,7 +259,7 @@ pub async fn list_recent_episodes(
     let limit = limit_param(query.limit, 20)?;
     let show = show_detail(&state.pool, show_id).await?;
     let episodes = sqlx::query_as(
-        "SELECT e.id, e.aired_on, e.time_slot,
+        "SELECT e.id, e.aired_on, e.time_slot, e.title,
                 s.id AS show_id, s.name AS show_name, s.station,
                 COALESCE(ps.position_ms, 0) AS position_ms,
                 ps.duration_ms,
@@ -321,7 +323,7 @@ pub async fn list_episodes(
         .ok_or_else(|| AppError::unprocessable("year must be 1900-2999 and month 1-12"))?;
     let show = show_detail(&state.pool, show_id).await?;
     let episodes = sqlx::query_as(
-        "SELECT id, aired_on, time_slot, s3_key, chapters
+        "SELECT id, aired_on, time_slot, title, s3_key, chapters
          FROM episodes
          WHERE show_id = $1 AND aired_on >= $2 AND aired_on < $3 AND deleted = FALSE
          ORDER BY aired_on, time_slot NULLS LAST",
@@ -347,7 +349,7 @@ pub async fn get_episode(
     ApiPath(episode_id): ApiPath<i32>,
 ) -> Result<Json<EpisodeDetail>, AppError> {
     let row: EpisodeRow = sqlx::query_as(
-        "SELECT id, aired_on, time_slot, s3_key, chapters, show_id
+        "SELECT id, aired_on, time_slot, title, s3_key, chapters, show_id
          FROM episodes WHERE id = $1 AND deleted = FALSE",
     )
     .bind(positive_id(episode_id)?)

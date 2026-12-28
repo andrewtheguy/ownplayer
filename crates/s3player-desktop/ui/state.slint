@@ -114,6 +114,8 @@ export struct RowState {
     title: string,
     // Beside the title, smaller.
     aside: string,
+    // Below the title: an episode's own title. Empty when it has none.
+    subtitle: string,
     caption: string,
     badge: string,
     // How far it was listened to; below zero when that is not shown.
@@ -129,6 +131,8 @@ export struct CardState {
     label: string,
     overline: string,
     title: string,
+    // An episode's own title. Empty when it has none.
+    subtitle: string,
     caption: string,
     footer: string,
     now-playing: bool,
@@ -140,6 +144,8 @@ export struct CardState {
 
 export struct EpisodeState {
     show-name: string,
+    // The episode's own title. Empty when it has none.
+    title: string,
     date: string,
     caption: string,
     now-playing: bool,
@@ -196,6 +202,8 @@ export struct PlayerState {
     title: string,
     has-episode: bool,
     show-name: string,
+    // The episode's own title. Empty when it has none.
+    episode-title: string,
     episode-line: string,
     format: string,
     controls: Controls,
