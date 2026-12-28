@@ -1046,11 +1046,15 @@ impl Library {
                 library.no_session_alert();
                 return;
             };
-            match library.settle(client.delete_progress(entry.id, &token).await) {
-                Some(Load::Ready(())) => {
-                    library.playback.forget_pending_progress(entry.id);
-                    library.forget_in_progress(entry.id);
-                }
+            let Some(deleted) = library
+                .playback
+                .delete_progress(entry.id, &client, &token)
+                .await
+            else {
+                return;
+            };
+            match library.settle(deleted) {
+                Some(Load::Ready(())) => library.forget_in_progress(entry.id),
                 Some(Load::Failed(error)) => library.dialogs.alert(
                     "Couldn't update Continue listening",
                     &format!("Failed to remove from Continue listening. {error}"),

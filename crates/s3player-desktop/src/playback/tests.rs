@@ -721,6 +721,27 @@ fn offline_with_the_file_on_disk_plays_from_the_snapshot() {
 }
 
 #[test]
+fn going_back_offline_to_where_playback_started_is_kept() {
+    run(async {
+        let f = Fixture::new();
+        played_to_45_seconds(&f).await;
+        f.script.offline.set(true);
+        f.settings.set(keys::PLAYER_SESSION_TOKEN, None);
+        let controller = f.controller(false);
+        controller.request_activate();
+        wait_until(|| f.player.is_playing(), "offline playback").await;
+
+        controller.seek_to_milliseconds(77_000);
+        controller.seek_to_milliseconds(45_000);
+
+        let queued = PendingProgressStore::new(f.file("pending-progress.json")).entries();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].position_ms, 45_000);
+        assert_eq!(controller.snapshot_resume_seconds(), Some(45.0));
+    });
+}
+
+#[test]
 fn an_offline_start_ends_when_the_server_answers_before_it_plays() {
     run(async {
         let f = Fixture::new();
@@ -889,10 +910,50 @@ fn progress_the_user_deleted_is_not_sent_from_the_queue_afterwards() {
         )
         .await;
 
-        controller.forget_pending_progress(episode_a().id);
+        f.script.offline.set(false);
+        delete_progress_of_a(&controller).await;
 
         assert_eq!(controller.pending_progress_count(), 0);
         assert!(PendingProgressStore::new(f.file("pending-progress.json")).is_empty());
+    });
+}
+
+async fn delete_progress_of_a(controller: &Playback) {
+    let client = controller.auth().create_client().unwrap();
+    controller
+        .delete_progress(episode_a().id, &client, "p1")
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn progress_the_user_deleted_is_not_brought_back_by_a_save_still_waiting() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.paused_controller().await;
+        let release = f.hold(Some("POST"), "/progress");
+        controller.seek_to_milliseconds(50_000);
+        wait_until(|| f.posted_positions(7) == [50000], "the slow save").await;
+        controller.seek_to_milliseconds(60_000);
+        pause(50).await;
+
+        let deleting = controller.clone();
+        let deletion =
+            tokio::task::spawn_local(async move { delete_progress_of_a(&deleting).await });
+        pause(50).await;
+        release.open();
+        deletion.await.unwrap();
+        pause(150).await;
+
+        let writes: Vec<String> = f
+            .server
+            .calls()
+            .into_iter()
+            .filter(|call| call.path.ends_with("/progress") && call.method != "GET")
+            .map(|call| call.method)
+            .collect();
+        assert_eq!(writes, ["POST", "POST", "DELETE"]);
     });
 }
 
@@ -1019,13 +1080,7 @@ fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
     run(async {
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
-        PendingProgressStore::new(f.file("pending-progress.json")).append(PendingProgressEntry {
-            episode_id: 7,
-            position_ms: 100_000,
-            duration_ms: Some(120_000),
-            completed: false,
-            recorded_at: Utc::now(),
-        });
+        queue_100_seconds(&f);
         let controller = f.controller(false);
         controller.play(episode_a(), show());
         wait_until(
@@ -1041,6 +1096,56 @@ fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
         assert_eq!(f.player.elapsed.get(), 100.0);
         assert_eq!(controller.pending_progress_count(), 0);
         assert_eq!(f.posted_positions(7), [100000]);
+    });
+}
+
+/// Episode A left at 100 seconds, which the server does not have: it says 30.
+fn queue_100_seconds(f: &Fixture) {
+    PendingProgressStore::new(f.file("pending-progress.json")).append(PendingProgressEntry {
+        episode_id: 7,
+        position_ms: 100_000,
+        duration_ms: Some(120_000),
+        completed: false,
+        recorded_at: Utc::now(),
+    });
+}
+
+#[test]
+fn a_queued_position_that_cannot_be_sent_is_where_the_episode_starts() {
+    run(async {
+        let f = Fixture::new();
+        queue_100_seconds(&f);
+        f.script.progress_post_status.set(500);
+        let controller = f.controller(true);
+
+        controller.play(episode_a(), show());
+
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 100.0);
+        assert_eq!(controller.pending_progress_count(), 1);
+        assert_eq!(controller.snapshot_resume_seconds(), Some(100.0));
+    });
+}
+
+#[test]
+fn a_queued_position_that_cannot_be_sent_after_a_claim_is_where_the_episode_starts() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(false);
+        controller.play(episode_a(), show());
+        wait_until(
+            || controller.phase() == PlaybackPhase::Ready,
+            "the episode to be ready",
+        )
+        .await;
+        controller.enqueue_pending_progress(7, 100_000, Some(120_000), false);
+        f.script.progress_post_status.set(500);
+
+        controller.request_activate();
+
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 100.0);
+        assert_eq!(controller.pending_progress_count(), 1);
     });
 }
 
