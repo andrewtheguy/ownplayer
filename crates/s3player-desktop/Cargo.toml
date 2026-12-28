@@ -32,9 +32,8 @@ priority = "optional"
 depends = """$auto, ca-certificates, libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, \
 libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"""
 # What it uses of the desktop, installed by default but not required: the
-# keyring its sign-in is kept in, a font for the shows' Chinese names, and the
-# way of ALSA, which it plays through, to the desktop's PipeWire or PulseAudio.
-recommends = "gnome-keyring | org.freedesktop.secrets, fonts-noto-cjk | fonts-wqy-microhei, pipewire-alsa | libasound2-plugins"
+# keyring its sign-in is kept in, and a font for the shows' Chinese names.
+recommends = "gnome-keyring | org.freedesktop.secrets, fonts-noto-cjk | fonts-wqy-microhei"
 assets = [
     ["target/release/s3player-desktop", "usr/bin/", "755"],
     ["linux/s3player.desktop", "usr/share/applications/", "644"],
@@ -92,6 +91,10 @@ raw-window-handle = "0.6"
 windows-native-keyring-store = "1"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Only for its features, which rodio does not pass on: with them it plays to
+# PipeWire, else to PulseAudio, and to ALSA where neither runs. ALSA alone
+# reaches a desktop's sound server only through a package of its own.
+cpal = { version = "0.18", features = ["pipewire", "pulseaudio"] }
 zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [dev-dependencies]
