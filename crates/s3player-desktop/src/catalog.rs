@@ -33,6 +33,7 @@ pub struct ShowEpisode {
     pub id: i64,
     pub aired_on: NaiveDate,
     pub time_slot: Option<String>,
+    pub title: Option<String>,
     pub show_id: i64,
     pub show_name: String,
     pub station: String,
@@ -89,6 +90,7 @@ pub struct Episode {
     pub id: i64,
     pub aired_on: NaiveDate,
     pub time_slot: Option<String>,
+    pub title: Option<String>,
     pub s3_key: String,
     pub chapters: Option<Vec<Chapter>>,
 }
@@ -132,6 +134,7 @@ pub struct RecentEpisode {
     pub id: i64,
     pub aired_on: NaiveDate,
     pub time_slot: Option<String>,
+    pub title: Option<String>,
     pub show_id: i64,
     pub show_name: String,
     pub station: String,
@@ -209,7 +212,7 @@ mod tests {
     #[test]
     fn episode_detail_is_read_from_the_servers_json() {
         let json = r#"
-            {"id":7,"aired_on":"2026-05-01","time_slot":"0900_1000","s3_key":"a/b.m4a",
+            {"id":7,"aired_on":"2026-05-01","time_slot":"0900_1000","title":"May Day","s3_key":"a/b.m4a",
              "chapters":[{"title":"News","start":0,"end":60000}],
              "show":{"id":3,"station":"rthk1","name":"Morning","episode_count":12}}
             "#;
@@ -220,6 +223,7 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 5, 1).unwrap()
         );
         assert_eq!(detail.show.name, "Morning");
+        assert_eq!(detail.episode.title.as_deref(), Some("May Day"));
         let chapters = detail.episode.chapters.unwrap();
         assert_eq!(chapters.len(), 1);
         assert_eq!(chapters[0].end, 60000);

@@ -166,6 +166,7 @@ fn player_view() -> ViewState {
             title: "晨早新聞".into(),
             has_episode: true,
             show_name: "晨早新聞".into(),
+            episode_title: "冬至特輯".into(),
             episode_line: "2026-12-20 · 06:00–07:00".into(),
             format: "M4A".into(),
             controls: Controls::Transport,
@@ -448,6 +449,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         presenter.show(player_view());
         settle().await;
         assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
+        assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
         assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
         assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
         assert!(probe::find(&window, "PlayerTimelineSlider").is_none());

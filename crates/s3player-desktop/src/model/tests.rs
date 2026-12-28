@@ -25,13 +25,13 @@ const CHAPTERS: &str =
 
 fn episode_json(id: i64, day: &str) -> String {
     format!(
-        r#"{{"id":{id},"aired_on":"{day}","time_slot":"0600_0700","s3_key":"shows/radio1/{id}.m4a","chapters":{CHAPTERS}}}"#
+        r#"{{"id":{id},"aired_on":"{day}","time_slot":"0600_0700","title":"冬至特輯","s3_key":"shows/radio1/{id}.m4a","chapters":{CHAPTERS}}}"#
     )
 }
 
 fn recent_json(id: i64, position_ms: i64) -> String {
     format!(
-        r#"{{"id":{id},"aired_on":"2026-12-20","time_slot":"0600_0700","show_id":1,"show_name":"晨早新聞","station":"radio1","position_ms":{position_ms},"duration_ms":120000,"last_played_at":"2026-12-21T08:00:00Z"}}"#
+        r#"{{"id":{id},"aired_on":"2026-12-20","time_slot":"0600_0700","title":"冬至特輯","show_id":1,"show_name":"晨早新聞","station":"radio1","position_ms":{position_ms},"duration_ms":120000,"last_played_at":"2026-12-21T08:00:00Z"}}"#
     )
 }
 
@@ -342,6 +342,9 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
             })
             .await;
         assert_eq!(ids(&view.rows), ["Episode_10"]);
+        assert_eq!(view.rows[0].title, "2026-12-20");
+        assert_eq!(view.rows[0].subtitle, "冬至特輯");
+        assert_eq!(view.rows[0].label, "2026-12-20 冬至特輯");
 
         f.act_on(Action::OpenRow, 0);
         let view = f
@@ -353,6 +356,7 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
             .await;
         assert_eq!(view.header.title, "Episode");
         assert_eq!(view.episode.show_name, "晨早新聞");
+        assert_eq!(view.episode.title, "冬至特輯");
         assert_eq!(view.episode.date, "2026-12-20");
         let chapters: Vec<_> = view
             .episode_chapters
@@ -427,6 +431,8 @@ fn an_episode_in_progress_is_taken_out_only_with_the_player_session() {
         assert_eq!(view.in_progress[0].id, "InProgress_10");
         assert_eq!(view.in_progress[0].remove_id, "InProgressRemove_10");
         assert_eq!(view.in_progress[0].fraction, 0.25);
+        assert_eq!(view.in_progress[0].subtitle, "冬至特輯");
+        assert_eq!(view.in_progress[0].caption, "2026-12-20 · 06:00–07:00");
 
         // Without the session the app only says why not.
         f.act_on(Action::RemoveInProgress, 0);
@@ -501,6 +507,8 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
             })
             .await;
         assert_eq!(view.player.show_name, "晨早新聞");
+        assert_eq!(view.player.episode_title, "冬至特輯");
+        assert_eq!(view.player.episode_line, "2026-12-20 · 06:00–07:00");
         assert!(view.player.live);
         assert!(view.player.chapter_mode);
         assert!(view.player.chapter_label.starts_with("Chapter 1 of 2"));

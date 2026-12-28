@@ -74,21 +74,21 @@ s3() {
     curl "${args[@]}" "http://127.0.0.1:${S3_PORT}/${BUCKET}${key:+/${key}}"
 }
 
-# episode STATION DATE FILE SHOW START END HZ SECONDS [CHAPTERS]: a tone of
+# episode STATION DATE FILE SHOW TITLE START END HZ SECONDS [CHAPTERS]: a tone of
 # its own pitch, so episodes can be told apart by ear, and the sidecar the
-# indexer reads. An `.m4a` is AAC and an `.ogg` is Opus, the two the library
+# indexer reads; an empty TITLE is an episode without one. An `.m4a` is AAC and an `.ogg` is Opus, the two the library
 # holds. The audio is kept between runs.
 episode() {
-    local station="$1" date="$2" file="$3" show="$4" start="$5" end="$6" hz="$7" seconds="$8"
-    local chapters="${9:-}"
+    local station="$1" date="$2" file="$3" show="$4" title="$5" start="$6" end="$7" hz="$8" seconds="$9"
+    local chapters="${10:-}"
     local audio="${runtime}/audio/${station}-${date}-${file}"
     local key="shows/${station}/${date:0:4}/${date:5:2}/${date:8:2}/${file}"
     local codec=(-c:a aac -b:a 64k)
     [[ "$file" == *.ogg ]] && codec=(-c:a libopus -b:a 16k)
     [[ -f "$audio" ]] || ffmpeg -loglevel error -y -f lavfi \
         -i "sine=frequency=${hz}:duration=${seconds}" "${codec[@]}" "$audio"
-    printf '{"show":{"name":"%s","date":"%s","start":"%s","end":"%s"}%s}' \
-        "$show" "$date" "$start" "$end" "${chapters:+,\"chapters\":${chapters}}" \
+    printf '{"type":"show","show":{"name":"%s","title":"%s","date":"%s","start":"%s","end":"%s"}%s}' \
+        "$show" "$title" "$date" "$start" "$end" "${chapters:+,\"chapters\":${chapters}}" \
         >"${runtime}/metadata.json"
     s3 PUT "$key" "$audio"
     s3 PUT "${key}.metadata.json" "${runtime}/metadata.json"
@@ -97,14 +97,14 @@ episode() {
 info "seeding the bucket"
 s3 PUT ""
 chapters='[{"index":0,"title":"Opening","start_ms_in_show":0,"end_ms_in_show":60000},{"index":1,"title":"Middle","start_ms_in_show":60000,"end_ms_in_show":120000},{"index":2,"title":"Closing","start_ms_in_show":120000,"end_ms_in_show":180000}]'
-episode rthk-radio1 2026-12-20 morning.m4a Morning 06:00 07:00 440 180 "$chapters"
-episode rthk-radio1 2026-12-21 morning.m4a Morning 06:00 07:00 523 180
-episode rthk-radio1 2026-12-22 morning.m4a Morning 06:00 07:00 587 180
-episode rthk-radio1 2026-12-22 evening.m4a Evening 18:00 19:00 659 120
-episode rthk-radio2 2026-12-23 talk.m4a Talk 09:00 10:00 330 120
+episode rthk-radio1 2026-12-20 morning.m4a Morning "Winter solstice special" 06:00 07:00 440 180 "$chapters"
+episode rthk-radio1 2026-12-21 morning.m4a Morning "" 06:00 07:00 523 180
+episode rthk-radio1 2026-12-22 morning.m4a Morning "A long conversation about the year behind us, the one ahead, and what the listeners asked to hear again" 06:00 07:00 587 180
+episode rthk-radio1 2026-12-22 evening.m4a Evening "" 18:00 19:00 659 120
+episode rthk-radio2 2026-12-23 talk.m4a Talk "Trains and timetables" 09:00 10:00 330 120
 # What the real library is like: a Chinese name, and Opus.
 chapters='[{"index":0,"title":"開場","start_ms_in_show":0,"end_ms_in_show":60000},{"index":1,"title":"粵曲選段","start_ms_in_show":60000,"end_ms_in_show":120000},{"index":2,"title":"結語","start_ms_in_show":120000,"end_ms_in_show":180000}]'
-episode rthk-radio5 2026-12-23 opera.ogg 戲曲天地 20:00 21:00 392 180 "$chapters"
+episode rthk-radio5 2026-12-23 opera.ogg 戲曲天地 "帝女花選段賞析" 20:00 21:00 392 180 "$chapters"
 
 export S3_ENDPOINT="http://127.0.0.1:${S3_PORT}" S3_BUCKET="$BUCKET" S3_REGION="$SILO_REGION"
 export S3_ACCESS_KEY_ID="$ACCESS_KEY" S3_SECRET_ACCESS_KEY="$SECRET_KEY"

@@ -26,7 +26,7 @@ The backend is the crate `crates/s3player-server`, with one module per concern (
 - **Audio** — the stream proxy with `Range` forwarding, and the presigned URL.
 - **Chapter summaries** — summary prefix derivation, listing, and concurrent fetch.
 - **Player** — single-session claim/validate, progress writes, and the recent / in-progress rows.
-- **Indexer** — the S3 → Postgres walk, and sidecar parsing: `show.{name,date,start,end}` and chapter normalization.
+- **Indexer** — the S3 → Postgres walk, and sidecar parsing: `show.{name,title,date,start,end}` and chapter normalization.
 - **Static assets** — the embedded SPA (release) or a pointer to the Vite dev server (dev).
 
 ### Entry
@@ -107,7 +107,7 @@ One sqlx pool (max 5 connections). Queries are plain runtime-checked SQL mapped 
 Schema is created at startup by `db::connect` using `IF NOT EXISTS` statements:
 
 - **`shows`** — station/name records, unique by station and show name.
-- **`episodes`** — S3 key, show, air date, optional chapters, time slot, and a soft-delete flag. The indexer toggles the flag when keys disappear from or reappear in S3.
+- **`episodes`** — S3 key, show, air date, optional chapters, time slot, and title, and a soft-delete flag. The indexer toggles the flag when keys disappear from or reappear in S3.
 - **`player_session`** — the single currently-active player session, including its token, claim time, and last heartbeat. It is global and not scoped to an episode.
 - **`episode_play_state`** — per-episode playback position, duration, last-played timestamp, and completion state.
 - **`favorite_shows`** — favorited show ids with the time they were favorited.
@@ -119,8 +119,8 @@ Schema is created at startup by `db::connect` using `IF NOT EXISTS` statements:
 1. List `shows/` with delimiter `/` to discover station prefixes.
 2. For each station prefix, list every key and split the listing into the set of audio keys (`.m4a` and `.ogg`) and the list of `.metadata.json` sidecar keys.
 3. For each sidecar, derive `audio_key` by stripping `.metadata.json`. Skip if the audio key is not in the listed set (sidecar without audio file).
-4. Fetch the sidecar and parse it as a JSON object. `show_metadata::extract_show_metadata` reads `show.{name, date, start, end}` into a `ShowMetadata` (name, `aired_on`, `time_slot`) or a `ShowMetadataError`. Sidecars whose `show.date` is missing are skipped at INFO; structurally invalid sidecars (missing `show` object, missing/empty name, malformed date) are skipped at WARN. `time_slot` is `HHMM_HHMM` when both `show.start` and `show.end` are `HH:MM`, otherwise NULL.
-5. Upsert `shows` (keyed on station + name, cached per run), then `INSERT … ON CONFLICT (s3_key) DO NOTHING` into `episodes` (`--overwrite`: `DO UPDATE` of show, date, and time slot).
+4. Fetch the sidecar and parse it as a JSON object. `show_metadata::extract_show_metadata` reads `show.{name, title, date, start, end}` into a `ShowMetadata` (name, title, `aired_on`, `time_slot`) or a `ShowMetadataError`. Sidecars whose `show.date` is missing are skipped at INFO; sidecars without the `type` `show`, and structurally invalid ones (missing `show` object, missing/empty name, malformed date, a non-printable character in the name or title, a NUL in a chapter's title) are skipped at WARN. `time_slot` is `HHMM_HHMM` when both `show.start` and `show.end` are `HH:MM`, otherwise NULL.
+5. Upsert `shows` (keyed on station + name, cached per run), then `INSERT … ON CONFLICT (s3_key) DO NOTHING` into `episodes` (`--overwrite`: `DO UPDATE` of show, date, time slot, and title).
 6. For each written episode, `normalize_chapters` runs over the same sidecar's `chapters` array (`start_ms_in_show` / `end_ms_in_show` / `title`) and sets `episodes.chapters` — no second S3 fetch. An overwritten episode whose sidecar has no chapter list gets its chapters cleared.
 7. Soft-delete any `episodes.s3_key` not seen in this run — skipped if any sidecar fetch failed or no station was found; restore any previously-deleted key that reappeared.
 
@@ -134,18 +134,25 @@ Any importer can feed s3player: it uploads the audio to `shows/<station>/…/<na
 
 | Field | Required | Without it |
 |---|---|---|
+| `type` | yes, `"show"` | Episode skipped (WARN), as with any other value |
 | `show.name` | yes, a non-empty string | Episode skipped (WARN) |
 | `show.date` | yes, `YYYY-MM-DD` | Episode skipped (INFO if missing, WARN if malformed): episodes are browsed by year and month |
+| `show.title` | no, a string | Episode without a title of its own, as with a blank one: clients show only its date and time |
 | `show.start`, `show.end` | no, `HH:MM` | Unless both are valid, the episode has no time slot: clients show none, and it sorts after the day's episodes that have one |
 | `chapters` | no, an array | Episode without chapters (WARN) |
 | `chapters[*].start_ms_in_show`, `end_ms_in_show` | yes, for each chapter | That chapter is dropped, as it is unless both are integers with 0 ≤ start < end |
 | `chapters[*].title` | no, a string | Empty title |
 
+`show.name` and `show.title` may hold only printable characters: a control character in either, such as a tab, a line break, or a NUL, skips the episode (WARN). So does a NUL in a chapter's title, which Postgres cannot store.
+
+`type` says what kind of audio the sidecar describes. `"show"` is the only kind so far; others, such as uploaded files, may follow. It is for the indexer alone: it is not stored, and the API and the clients do not have it.
+
 Chapter times are milliseconds from the start of the audio file, so a show whose time of day is unknown needs only its date. Other fields are ignored, wall-clock chapter times included. For example, without a time of day:
 
 ```json
 {
-  "show": { "name": "My Show", "date": "2026-04-05" },
+  "type": "show",
+  "show": { "name": "My Show", "title": "The first one", "date": "2026-04-05" },
   "chapters": [{ "start_ms_in_show": 0, "end_ms_in_show": 600000, "title": "Intro" }]
 }
 ```
@@ -205,7 +212,7 @@ s3player index
   → split listing into audio set (.m4a, .ogg) and .metadata.json sidecars
   → for each sidecar with a matching audio file:
        GetObject sidecar (once)
-       → extract_show_metadata (show.name/date/start/end)
+       → extract_show_metadata (show.name/title/date/start/end)
        → shows upsert  ──→ episodes insert
        → normalize_chapters over the same dict → chapters JSONB
   → soft-delete missing keys; restore reappeared keys

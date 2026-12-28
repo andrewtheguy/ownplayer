@@ -39,6 +39,11 @@ function formatTime(seconds: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
+/** "Show — 2026-04-05", and the episode's own title where it has one. */
+function episodeHeading({ show, aired_on, title }: EpisodeDetail): string {
+  return [show.name, aired_on, title].filter(Boolean).join(' — ')
+}
+
 function findChapterIndex(chapters: Chapter[], ms: number): number {
   for (let i = 0; i < chapters.length; i++) {
     const c = chapters[i]
@@ -336,7 +341,7 @@ function EpisodePlayer({ episode }: { episode: EpisodeDetail }) {
   useMediaSession({
     audioRef,
     enabled: !isBlocked,
-    title: `${episode.show.name} — ${episode.aired_on}`,
+    title: episodeHeading(episode),
     artist: episode.show.station,
     album: episode.show.name,
     isPlaying,
@@ -950,7 +955,7 @@ export function PlayerPage() {
           {filename}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {show.name} — {data.aired_on}
+          {episodeHeading(data)}
         </p>
       </div>
       <EpisodePlayer key={data.id} episode={data} />

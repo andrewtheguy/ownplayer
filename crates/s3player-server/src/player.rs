@@ -49,7 +49,7 @@ ON CONFLICT (episode_id) DO UPDATE
       completed = EXCLUDED.completed";
 
 const LIST_SQL_BASE: &str = "
-SELECT eps.episode_id AS id, e.aired_on, e.time_slot,
+SELECT eps.episode_id AS id, e.aired_on, e.time_slot, e.title,
        s.id AS show_id, s.name AS show_name, s.station,
        eps.position_ms, eps.duration_ms, eps.last_played_at
 FROM episode_play_state eps
@@ -83,6 +83,7 @@ pub struct RecentEpisode {
     id: i32,
     aired_on: NaiveDate,
     time_slot: Option<String>,
+    title: Option<String>,
     show_id: i32,
     show_name: String,
     station: String,

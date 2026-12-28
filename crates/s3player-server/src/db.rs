@@ -23,6 +23,8 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         time_slot TEXT,
         deleted   BOOLEAN NOT NULL DEFAULT FALSE
     )",
+    // Apart from the table: a database made before the column gets it too.
+    "ALTER TABLE episodes ADD COLUMN IF NOT EXISTS title TEXT",
     "CREATE INDEX IF NOT EXISTS episodes_show_id_idx ON episodes (show_id)",
     "CREATE INDEX IF NOT EXISTS episodes_aired_on_idx ON episodes (aired_on)",
     "CREATE TABLE IF NOT EXISTS player_session (

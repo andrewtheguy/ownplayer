@@ -187,9 +187,18 @@ component ListRow inherits Tappable {
                 }
             }
 
-            if root.entry.fraction >= 0: Bar {
-                value: root.entry.fraction;
-                width: 180px;
+            if root.entry.subtitle != "": Text {
+                text: root.entry.subtitle;
+                font-size: 13px;
+                overflow: elide;
+            }
+            // In a layout of its own: the bar's width is not the row's.
+            if root.entry.fraction >= 0: HorizontalLayout {
+                alignment: start;
+                Bar {
+                    value: root.entry.fraction;
+                    width: 180px;
+                }
             }
             if root.entry.caption != "": Muted {
                 text: root.entry.caption;
@@ -249,7 +258,7 @@ component Card inherits Tappable {
     in property <int> index;
     in property <Action> open;
     width: 240px;
-    height: 130px;
+    height: 148px;
     label: card.label;
     accessible-id: card.id;
     clicked => {
@@ -274,6 +283,11 @@ component Card inherits Tappable {
             vertical-stretch: 0;
         }
 
+        if root.card.subtitle != "": Text {
+            text: root.card.subtitle;
+            font-size: 12px;
+            overflow: elide;
+        }
         Muted {
             text: root.card.caption;
             overflow: elide;
@@ -320,14 +334,14 @@ component Card inherits Tappable {
 component Rail inherits ScrollView {
     in property <[CardState]> cards;
     in property <Action> open;
-    height: 148px;
+    height: 166px;
     vertical-scrollbar-policy: always-off;
     content-width: Math.max(self.visible-width, row.preferred-width);
-    content-height: 130px;
+    content-height: 148px;
     row := HorizontalLayout {
         x: 0;
         y: 0;
-        height: 130px;
+        height: 148px;
         spacing: 10px;
         alignment: start;
         for card[index] in root.cards: Card {
@@ -485,6 +499,14 @@ component EpisodePage inherits VerticalLayout {
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
                 accessible-id: "EpisodeShow";
+            }
+
+            if State.episode.title != "": Text {
+                text: State.episode.title;
+                font-size: 15px;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "EpisodeTitle";
             }
 
             Text {

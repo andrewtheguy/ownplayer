@@ -63,6 +63,7 @@ export function FavoritesPage() {
   if (error) return <p className="text-destructive">Error: {error}</p>
   const show = data?.show
   const episodes = data?.episodes ?? []
+  const hasTitles = episodes.some((ep) => ep.title)
 
   const crumbs = show
     ? [
@@ -91,6 +92,11 @@ export function FavoritesPage() {
                 <TableRow>
                   <TableHead>Date</TableHead>
                   <TableHead>Time</TableHead>
+                  {hasTitles ? (
+                    <TableHead className="hidden sm:table-cell">
+                      Title
+                    </TableHead>
+                  ) : null}
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Action</TableHead>
                 </TableRow>
@@ -102,10 +108,23 @@ export function FavoritesPage() {
                     onClick={() => navigate(`/player/${ep.id}`)}
                     className="cursor-pointer"
                   >
-                    <TableCell className="font-medium">{ep.aired_on}</TableCell>
+                    <TableCell className="font-medium">
+                      {ep.aired_on}
+                      {/* A phone has no room for the title's own column. */}
+                      {ep.title ? (
+                        <div className="whitespace-normal font-normal sm:hidden">
+                          {ep.title}
+                        </div>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       {formatTimeSlot(ep.time_slot)}
                     </TableCell>
+                    {hasTitles ? (
+                      <TableCell className="hidden min-w-40 whitespace-normal sm:table-cell">
+                        {ep.title}
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <StatusCell episode={ep} />
                     </TableCell>

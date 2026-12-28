@@ -438,11 +438,16 @@ async fn send_json(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
 }
 
 fn sidecar(name: &str, date: &str, start: &str, end: &str, chapters: Option<Value>) -> Value {
-    let mut meta = json!({ "show": { "name": name, "date": date, "start": start, "end": end } });
+    let mut meta = json!({ "type": "show", "show": { "name": name, "date": date, "start": start, "end": end } });
     if let Some(chapters) = chapters {
         meta["chapters"] = chapters;
     }
     meta
+}
+
+fn titled(mut sidecar: Value, title: &str) -> Value {
+    sidecar["show"]["title"] = json!(title);
+    sidecar
 }
 
 fn chapters(titles: &[&str]) -> Value {
@@ -474,12 +479,15 @@ async fn seed_catalog(fx: &Fixture) {
     fx.put_episode(
         &key(STATION, "2026-03-22", "morning_a.m4a"),
         &audio,
-        &sidecar(
-            "Morning",
-            "2026-03-22",
-            "06:00",
-            "07:00",
-            Some(chapters(&["one", "two"])),
+        &titled(
+            sidecar(
+                "Morning",
+                "2026-03-22",
+                "06:00",
+                "07:00",
+                Some(chapters(&["one", "two"])),
+            ),
+            "Spring special",
         ),
     )
     .await;
@@ -530,24 +538,27 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     fx.put_episode(
         &with_chapters,
         &audio,
-        &sidecar(
-            "Show",
-            "2026-03-22",
-            "06:00",
-            "07:00",
-            Some(chapters(&["one", "two"])),
+        &titled(
+            sidecar(
+                "Show",
+                "2026-03-22",
+                "06:00",
+                "07:00",
+                Some(chapters(&["one", "two"])),
+            ),
+            "First title",
         ),
     )
     .await;
     fx.put_episode(
         &without_chapters,
         &audio,
-        &sidecar("Show", "2026-03-23", "6:00", "07:00", None),
+        &titled(sidecar("Show", "2026-03-23", "6:00", "07:00", None), ""),
     )
     .await;
     // Skipped: sidecar without audio, invalid JSON, non-object JSON, no
-    // show.date, bad date, no show object; plus audio/other files that are
-    // not sidecars at all.
+    // show.date, bad date, no show object, no type, not a show, a NUL; plus audio/other files
+    // that are not sidecars at all.
     fx.put_json(
         &format!("{}.metadata.json", key(STATION, "2026-03-24", "orphan.m4a")),
         &json!({}),
@@ -558,16 +569,54 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
         ("array.m4a", b"[1, 2]".to_vec()),
         (
             "nodate.m4a",
-            serde_json::to_vec(&json!({ "show": { "name": "Show" } })).unwrap(),
+            serde_json::to_vec(&json!({ "type": "show", "show": { "name": "Show" } })).unwrap(),
         ),
         (
             "baddate.m4a",
-            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026/03/25" } }))
-                .unwrap(),
+            serde_json::to_vec(
+                &json!({ "type": "show", "show": { "name": "Show", "date": "2026/03/25" } }),
+            )
+            .unwrap(),
         ),
         (
             "noshow.m4a",
-            serde_json::to_vec(&json!({ "chapters": [] })).unwrap(),
+            serde_json::to_vec(&json!({ "type": "show", "chapters": [] })).unwrap(),
+        ),
+        (
+            "notype.m4a",
+            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026-03-25" } }))
+                .unwrap(),
+        ),
+        (
+            "othertype.m4a",
+            serde_json::to_vec(
+                &json!({ "type": "upload", "show": { "name": "Show", "date": "2026-03-25" } }),
+            )
+            .unwrap(),
+        ),
+        // Valid JSON, but Postgres stores no NUL: skipped, not the end of the run.
+        (
+            "nulname.m4a",
+            serde_json::to_vec(&sidecar("A\u{0}B", "2026-03-25", "", "", None)).unwrap(),
+        ),
+        (
+            "nultitle.m4a",
+            serde_json::to_vec(&titled(
+                sidecar("Show", "2026-03-25", "", "", None),
+                "A\u{0}B",
+            ))
+            .unwrap(),
+        ),
+        (
+            "nulchapter.m4a",
+            serde_json::to_vec(&sidecar(
+                "Show",
+                "2026-03-25",
+                "",
+                "",
+                Some(chapters(&["A\u{0}B"])),
+            ))
+            .unwrap(),
         ),
     ] {
         let audio_key = key(STATION, "2026-03-25", file);
@@ -578,10 +627,10 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
 
     let stats = fx.index(false);
     stats.assert(&[
-        ("scanned", 16),
-        ("skipped_non_metadata", 8),
+        ("scanned", 26),
+        ("skipped_non_metadata", 13),
         ("skipped_missing_audio", 1),
-        ("skipped_invalid_metadata", 4),
+        ("skipped_invalid_metadata", 9),
         ("skipped_missing_show_date", 1),
         ("inserted", 2),
         ("chapters_filled", 1),
@@ -593,11 +642,12 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
         String,
         chrono::NaiveDate,
         Option<String>,
+        Option<String>,
         Option<Value>,
         bool,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT e.s3_key, s.name, e.aired_on, e.time_slot, e.chapters, e.deleted
+        "SELECT e.s3_key, s.name, e.aired_on, e.time_slot, e.title, e.chapters, e.deleted
          FROM episodes e JOIN shows s ON s.id = e.show_id ORDER BY e.s3_key",
     )
     .fetch_all(&pool)
@@ -612,6 +662,7 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
                 "Show".to_string(),
                 date("2026-03-22"),
                 Some("0600_0700".to_string()),
+                Some("First title".to_string()),
                 Some(json!([
                     { "title": "one", "start": 0, "end": 1000 },
                     { "title": "two", "start": 1000, "end": 2000 },
@@ -622,6 +673,7 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
                 without_chapters.clone(),
                 "Show".to_string(),
                 date("2026-03-23"),
+                None,
                 None,
                 None,
                 false
@@ -637,39 +689,44 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     .await;
     fx.put_json(
         &format!("{without_chapters}.metadata.json"),
-        &sidecar(
-            "Show",
-            "2026-03-23",
-            "06:00",
-            "07:00",
-            Some(chapters(&["new"])),
+        &titled(
+            sidecar(
+                "Show",
+                "2026-03-23",
+                "06:00",
+                "07:00",
+                Some(chapters(&["new"])),
+            ),
+            "Added title",
         ),
     )
     .await;
     let stats = fx.index(false);
     assert_eq!(stats.get("already_present"), 2);
     assert_eq!(stats.get("inserted") + stats.get("updated"), 0);
-    let unchanged: Option<Value> =
-        sqlx::query_scalar("SELECT chapters FROM episodes WHERE s3_key = $1")
+    let (title, unchanged): (Option<String>, Option<Value>) =
+        sqlx::query_as("SELECT title, chapters FROM episodes WHERE s3_key = $1")
             .bind(&with_chapters)
             .fetch_one(&pool)
             .await
             .unwrap();
+    assert_eq!(title.as_deref(), Some("First title"));
     assert!(unchanged.is_some());
 
-    // --overwrite rewrites show, date, slot and chapters; a missing chapters
-    // list clears them.
+    // --overwrite rewrites show, date, slot, title and chapters; a missing
+    // title or chapters list clears it.
     let stats = fx.index(true);
     assert_eq!(stats.get("updated"), 2);
     assert_eq!(stats.get("chapters_filled"), 1);
     assert_eq!(stats.get("chapters_cleared"), 1);
-    let (name, aired_on, time_slot, chapters_after): (
+    let (name, aired_on, time_slot, title, chapters_after): (
         String,
         chrono::NaiveDate,
         Option<String>,
+        Option<String>,
         Option<Value>,
     ) = sqlx::query_as(
-        "SELECT s.name, e.aired_on, e.time_slot, e.chapters
+        "SELECT s.name, e.aired_on, e.time_slot, e.title, e.chapters
              FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.s3_key = $1",
     )
     .bind(&with_chapters)
@@ -681,15 +738,18 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
             name.as_str(),
             aired_on,
             time_slot.as_deref(),
+            title,
             chapters_after
         ),
-        ("Renamed", date("2026-03-21"), Some("0800_0900"), None)
+        ("Renamed", date("2026-03-21"), Some("0800_0900"), None, None)
     );
-    let filled: Value = sqlx::query_scalar("SELECT chapters FROM episodes WHERE s3_key = $1")
-        .bind(&without_chapters)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (title, filled): (Option<String>, Value) =
+        sqlx::query_as("SELECT title, chapters FROM episodes WHERE s3_key = $1")
+            .bind(&without_chapters)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(title.as_deref(), Some("Added title"));
     assert_eq!(filled, json!([{ "title": "new", "start": 0, "end": 1000 }]));
 
     // A vanished audio file soft-deletes its episode; its return restores it
@@ -707,6 +767,19 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     let stats = fx.index(false);
     assert_eq!((stats.get("restored"), stats.get("soft_deleted")), (1, 0));
     assert_eq!(episode_id(&pool, &without_chapters).await, id_before);
+
+    // A database from before episodes had titles gets the column.
+    sqlx::query("ALTER TABLE episodes DROP COLUMN title")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fx.index(true).get("updated"), 2);
+    let title: Option<String> = sqlx::query_scalar("SELECT title FROM episodes WHERE id = $1")
+        .bind(id_before)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title.as_deref(), Some("Added title"));
 
     fx.cleanup().await;
 }
@@ -941,6 +1014,7 @@ async fn catalog_browsing_and_favorites() {
             "id": morning_a,
             "aired_on": "2026-03-22",
             "time_slot": "0600_0700",
+            "title": "Spring special",
             "s3_key": key(STATION, "2026-03-22", "morning_a.m4a"),
             "chapters": [
                 { "title": "one", "start": 0, "end": 1000 },
@@ -959,7 +1033,7 @@ async fn catalog_browsing_and_favorites() {
     assert_eq!(
         body,
         json!({ "show": morning_detail, "episodes": [{
-            "id": morning_b, "aired_on": "2026-04-05", "time_slot": "0600_0700",
+            "id": morning_b, "aired_on": "2026-04-05", "time_slot": "0600_0700", "title": null,
             "show_id": morning, "show_name": "Morning", "station": STATION,
             "position_ms": 0, "duration_ms": null, "completed": false, "last_played_at": null,
         }] })
@@ -975,7 +1049,7 @@ async fn catalog_browsing_and_favorites() {
     assert_eq!(
         body,
         json!({
-            "id": morning_b, "aired_on": "2026-04-05", "time_slot": "0600_0700",
+            "id": morning_b, "aired_on": "2026-04-05", "time_slot": "0600_0700", "title": null,
             "s3_key": key(STATION, "2026-04-05", "morning_b.m4a"), "chapters": null,
             "show": morning_detail,
         })
@@ -1312,6 +1386,7 @@ async fn player_session_progress_and_home_rows() {
     let (_, body) = server.get_json("/api/v1/player/in-progress").await;
     assert_eq!(ids(&body), vec![a as i64]);
     assert_eq!(body["episodes"][0]["show_name"], json!("Morning"));
+    assert_eq!(body["episodes"][0]["title"], json!("Spring special"));
     let (_, body) = server.get_json("/api/v1/player/recent-completed").await;
     assert_eq!(ids(&body), vec![c as i64]);
     let (status, _) = server.get_json("/api/v1/player/in-progress?limit=51").await;
