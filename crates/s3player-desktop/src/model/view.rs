@@ -3,8 +3,8 @@
 
 use crate::ui::{
     CardState, ChapterState, DialogState, EpisodeState, GateState, HeaderState, LoginState,
-    MiniState, Page, PathState, PlayerState, RowState, Screen, SectionState, StatusState,
-    SummaryState,
+    MiniState, Page, PathState, PlayerState, RowState, Screen, SectionState, SendingState,
+    StatusState, SummaryState, UploadsState,
 };
 
 /// What the user edits or drags, as the app has it.
@@ -39,6 +39,11 @@ pub struct ViewState {
     pub in_progress: Vec<CardState>,
     pub completed_section: SectionState,
     pub completed: Vec<CardState>,
+    pub uploads: UploadsState,
+    /// The files on their way to the server.
+    pub sending: Vec<SendingState>,
+    /// Closing the window would stop one of them.
+    pub confirm_close: bool,
     pub episode: EpisodeState,
     pub episode_chapters: Vec<ChapterState>,
     pub episode_summaries: Vec<SummaryState>,

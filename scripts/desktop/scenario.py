@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """End-to-end scenarios for the desktop client: the real window, a real server.
 
-    scenario.py smoke|library|all --app PATH --api URL
+    scenario.py smoke|library|uploads|all --app PATH --api URL
         [--mode url|p2p] [--host URL] [--server-id ID] [--password PW]
         [--out DIR] [--port N] [--show NAME] [--day DATE]
 
   --app        the app, built with `--features test-driver`
   --api        the server's URL as this machine reaches it: the steps check
                what the server holds, act as another device, and begin by
-               deleting every saved position and favorite there. For a dev
-               stack (scripts/dev-stack.sh) only.
+               deleting every saved position, favorite and upload there. For
+               a dev stack (scripts/dev-stack.sh) only.
   --mode       how the app signs in: by the server's URL (--host, default
                --api) or over P2P (--server-id)
   --out        where the run's data, sound and screenshots go
@@ -27,6 +27,8 @@ packages.
   library  sign in by launch arguments, Continue listening and taking an
            episode out of it, favorites and a favorite's recent episodes,
            marking an episode as completed
+  uploads  upload files, play one and find it where it was left, in the list
+           and after a restart, play an MP3 to its end, delete them
 """
 
 import argparse
@@ -40,12 +42,14 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from driver import App, DriverError  # noqa: E402
 
 API_BASE = "/api/v1"
+REPOSITORY = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # What the app plays into its file: player.rs FILE_RATE, FILE_CHANNELS.
 RATE = 48_000
 CHANNELS = 2
@@ -125,13 +129,31 @@ class Run:
         return episodes
 
     def clear_server(self):
-        """Delete every saved position and favorite: a dev stack only."""
+        """Delete every saved position, favorite and upload: a dev stack only."""
         session = self.api("POST", "player/session/claim")["session_token"]
         # Not the in-progress list: it leaves out an episode in its last 30 s.
         for episode in self.all_episodes():
             self.api("DELETE", f"player/episodes/{episode['id']}/progress", session=session)
         for favorite in self.api("GET", "shows/favorites")["favorites"]:
             self.api("DELETE", f"shows/{favorite['id']}/favorite")
+        for upload in self.uploads():
+            self.api("DELETE", f"uploads?key={urllib.parse.quote(upload['key'], safe='')}")
+
+    def uploads(self):
+        return self.api("GET", "uploads")["uploads"]
+
+    def download_episode(self, episode_id, path):
+        """Save an episode's audio at `path` plus the extension of its type,
+        and return that."""
+        request = urllib.request.Request(
+            f"{self.o.api.rstrip('/')}{API_BASE}/shows/episodes/{episode_id}/audio",
+            headers={"Authorization": f"Bearer {self.token}"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=30) as response:
+            path += ".ogg" if "ogg" in response.headers["Content-Type"] else ".m4a"
+            with open(path, "wb") as file:
+                shutil.copyfileobj(response, file)
+        return path
 
     # ---- The app ----
 
@@ -554,13 +576,133 @@ class Run:
         self.stop_app()
         self.clear_server()
 
+    def uploads_page(self):
+        """Files of the user's own. The system's dialog to choose them is out
+        of a script's reach: the test driver hands over the paths instead."""
+        app = self.app
+        self.reset_data()
+        self.connect_api()
+        self.clear_server()
+
+        # What to upload: an episode's audio under another name, a short MP3
+        # and a file that is no audio.
+        files = os.path.join(self.out, "files")
+        os.makedirs(files, exist_ok=True)
+        long = self.download_episode(self.all_episodes()[0]["id"], os.path.join(files, "戲曲 & memo"))
+        short, other = (os.path.join(files, name) for name in ("steps.mp3", "notes.txt"))
+        shutil.copyfile(os.path.join(REPOSITORY, "crates", "s3player-desktop", "testdata", "steps.mp3"), short)
+        with open(other, "w", encoding="utf-8") as file:
+            file.write("not audio")
+
+        self.start_app(self.sign_in_arguments())
+        app.wait_text("PageTitle", "^Stations$", 90)
+        app.click("NavUploads")
+        app.wait_text("PageTitle", "^Uploads$")
+        app.find("UploadsChoose")
+        self.shot("uploads-empty")
+
+        # ---- Upload ----
+        app.call("upload", paths=[long, other])
+        self.wait_until(lambda: self.rows("Upload_"), "the first upload", 60)
+        # Uploads of one second are in the order of their names.
+        time.sleep(1.1)
+        app.call("upload", paths=[short])
+        rows = self.wait_until(lambda: len(self.rows("Upload_")) == 2 and self.rows("Upload_"), "two uploads", 60)
+        held = self.uploads()
+        # The server lists the oldest first, the page the newest.
+        self.check([f"Upload_{u['key']}" for u in reversed(held)] == rows
+                   and [u["filename"] for u in held] == [os.path.basename(long), os.path.basename(short)],
+                   "both files are on the server and listed newest first")
+        short_row, long_row = rows
+        self.check(re.search(r"^steps\.mp3, Uploaded \d{4}-\d\d-\d\d \d\d:\d\d$", app.text(short_row)),
+                   f"a row has the name and the upload date ({app.text(short_row)})")
+        refused = self.wait_until(lambda: self.rows("SendingStatus_"), "the file that is no audio")
+        self.check(len(refused) == 1 and "Not a supported type" in app.text(refused[0]),
+                   f"the file that is no audio is refused: {app.text(refused[0])}")
+        self.shot("uploads")
+        app.click(refused[0].replace("Status", "Dismiss"))
+        app.wait_gone(refused[0])
+
+        # ---- Play ----
+        app.click(long_row)
+        app.click("PlayerStart")
+        app.wait_text("PlayerPlayPause", "^Pause$", 90)
+        self.check(app.text("PlayerShowName") == os.path.basename(long), "the player shows the file's name")
+        self.hear_sound("the upload", 3)
+        app.set_value("PlayerTimelineSlider", 0.5)
+        time.sleep(2)
+        app.key("p", "control")
+        app.wait_text("PlayerPlayPause", "^Play$")
+        left_at = self.seconds(app.text("PlayerElapsed"))
+        self.shot("upload-player")
+        app.click("PlayerEpisodeDetails")
+        text = app.wait_text(long_row, r"\d+:\d\d / \d+:\d\d$")
+        self.check(abs(self.seconds(re.search(r"(\d+:\d\d) / ", text)[1]) - left_at) <= 2,
+                   f"its row shows how far it was played ({text})")
+        self.wait_until(lambda: abs(self.uploads()[0]["position_ms"] / 1000 - left_at) <= 2,
+                        f"the server to hold the position ({left_at} s)")
+        self.shot("uploads-progress")
+
+        # ---- Start again ----
+        self.stop_app()
+        # The launch arguments hold for one run.
+        self.start_app(self.sign_in_arguments())
+        app.wait_text("PageTitle", "^Stations$", 90)
+        resume_at, text = self.mini_position(30)
+        self.check(app.text("MiniShowName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
+                   f"after a restart the mini bar has the upload where it was left ({text})")
+        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        app.find("NavUploads", 30)
+        app.key("u", "control")
+        app.wait_text("PageTitle", "^Uploads$")
+        self.check(re.search(r"\d+:\d\d / \d+:\d\d$", app.text(long_row, 30)), "and so does its row")
+
+        # ---- An MP3, to its end ----
+        app.click(short_row)
+        app.wait_text("PlayerPlayPause", "^Pause$", 60)
+        self.hear_sound("the MP3", 1.5)
+        self.wait_until(lambda: self.uploads()[1]["completed"], "the server to hold that the MP3 was played")
+        app.key("escape")
+        app.wait_text(short_row, "Completed")
+        self.say("ok: the MP3 was played to its end, and its row says so")
+        self.check(re.search(r"\d+:\d\d / \d+:\d\d$", app.text(long_row)),
+                   "the other's row still shows how far it was played")
+        self.shot("uploads-completed")
+
+        # ---- Delete ----
+        app.click(short_row.replace("Upload_", "UploadDelete_"))
+        app.find("PrimaryButton")
+        self.shot("upload-delete")
+        app.click("CloseButton")
+        app.wait_gone("CloseButton")
+        self.check(app.exists(short_row) and len(self.uploads()) == 2, "Cancel deletes nothing")
+        app.click(short_row.replace("Upload_", "UploadDelete_"))
+        app.click("PrimaryButton")
+        app.wait_gone(short_row)
+        self.check([u["filename"] for u in self.uploads()] == [os.path.basename(long)],
+                   "Delete takes the file from the server")
+        app.wait_gone("MiniShowName")
+        self.say("ok: and out of the player")
+        app.key("down", "control")
+        app.key("d", "control", "shift")
+        app.find("PrimaryButton")
+        app.key("return", "control")
+        app.wait_gone(long_row)
+        self.check(not self.uploads(), "Ctrl+Shift+D and Ctrl+Return delete the selected one")
+
+        self.stop_app()
+        self.clear_server()
+
+
+SCENARIOS = {"smoke": Run.smoke, "library": Run.library, "uploads": Run.uploads_page}
+
 
 def main():
     # Show names are Chinese, and a Windows console's own encoding has none.
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("scenario", choices=["smoke", "library", "all"])
+    parser.add_argument("scenario", choices=[*SCENARIOS, "all"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--api", required=True)
     parser.add_argument("--mode", choices=["url", "p2p"], default="url")
@@ -580,11 +722,11 @@ def main():
 
     run = Run(options)
     os.makedirs(run.out, exist_ok=True)
-    names = ["smoke", "library"] if options.scenario == "all" else [options.scenario]
+    names = list(SCENARIOS) if options.scenario == "all" else [options.scenario]
     for name in names:
         print(f"==== {name} ({options.mode}) ====", flush=True)
         try:
-            getattr(run, name)()
+            SCENARIOS[name](run)
         except (Failed, DriverError) as error:
             print(f"FAILED: {error}", flush=True)
             run.shot(f"failed-{name}")

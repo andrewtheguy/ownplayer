@@ -23,16 +23,7 @@ import { useDocumentTitle } from '@/lib/use-document-title'
 import { cn } from '@/lib/utils'
 
 // The types the server takes (`audio_type` in crates/s3player-server/src/audio.rs).
-const EXTENSIONS = [
-  '.mp3',
-  '.m4a',
-  '.m4b',
-  '.aac',
-  '.ogg',
-  '.opus',
-  '.flac',
-  '.wav',
-]
+const EXTENSIONS = ['.m4a', '.ogg', '.mp3']
 
 // The most S3 takes in a single PUT.
 const MAX_BYTES = 5 * 1024 ** 3

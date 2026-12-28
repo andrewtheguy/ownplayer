@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::auth::{AuthTimings, keys};
+use crate::catalog::{Episode, ShowDetail, Upload, aired_line};
 use crate::testing::{
     Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
 };
@@ -42,6 +43,31 @@ fn episode_b() -> Episode {
     }
 }
 
+fn track_a() -> Track {
+    Track::Episode {
+        episode: episode_a(),
+        show: show(),
+    }
+}
+
+fn track_b() -> Track {
+    Track::Episode {
+        episode: episode_b(),
+        show: show(),
+    }
+}
+
+const UPLOAD_KEY: &str = "2026/05/03/080000-memo.mp3";
+const UPLOAD_QUERY: &str = "key=2026%2F05%2F03%2F080000-memo.mp3";
+
+fn upload() -> Track {
+    Track::Upload(Upload {
+        key: UPLOAD_KEY.to_owned(),
+        filename: "memo.mp3".to_owned(),
+        uploaded_at: "2026-05-03T08:00:00Z".parse().unwrap(),
+    })
+}
+
 /// What the fake server answers, changed by the tests as they go.
 struct Script {
     progress_post_status: Cell<u16>,
@@ -61,6 +87,12 @@ impl Script {
     fn answer(&self, call: &Call) -> Reply {
         if self.offline.get() {
             return Reply::Drop;
+        }
+        if call.path.contains("/uploads/audio?") {
+            return Reply::Audio(vec![1, 2, 3, 4], "audio/mpeg");
+        }
+        if call.path.contains("/uploads/progress?") && call.method == "GET" {
+            return Reply::Json(self.saved_progress.borrow().clone());
         }
         if call.path.ends_with("/session/claim") {
             return if self.claim_offline.get() {
@@ -198,7 +230,7 @@ impl Fixture {
     /// A controller that has played episode A and was paused.
     async fn paused_controller(&self) -> Rc<Playback> {
         let controller = self.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| self.player.is_playing(), "playback to start").await;
         controller.toggle_playback();
         assert!(!self.player.is_playing());
@@ -231,7 +263,7 @@ fn playing_downloads_the_episode_and_starts_at_the_saved_position() {
         let f = Fixture::new();
         let controller = f.controller(true);
 
-        controller.play(episode_a(), show());
+        controller.play(track_a());
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(controller.phase(), PlaybackPhase::Ready);
@@ -255,7 +287,7 @@ fn without_the_session_the_episode_is_prepared_but_not_played_until_it_is_claime
         let f = Fixture::new();
         let controller = f.controller(false);
 
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(
             || controller.phase() == PlaybackPhase::Ready,
             "the episode to be ready",
@@ -281,7 +313,7 @@ fn every_other_start_asks_the_server_first() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(f.validations(), 1);
 
@@ -391,7 +423,7 @@ fn pausing_saves_the_position_once() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         f.player.elapsed.set(42.5);
@@ -411,7 +443,7 @@ fn pausing_saves_the_position_once() {
             "the sync time",
         )
         .await;
-        assert_eq!(controller.current_episode_tick(), 1);
+        assert_eq!(controller.current_track_tick(), 1);
     });
 }
 
@@ -420,7 +452,7 @@ fn the_natural_end_saves_one_completion_and_asks_before_replaying() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         f.player.finish_playback();
@@ -446,7 +478,7 @@ fn replaying_a_finished_episode_before_its_audio_is_loaded_loads_it_and_plays_fr
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
         let first = f.controller(true);
-        first.play(episode_a(), show());
+        first.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.player.finish_playback();
         wait_until(|| first.replay_confirm_needed(), "the replay gate").await;
@@ -471,7 +503,7 @@ fn a_save_refused_with_409_means_another_device_took_over() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         f.script.progress_post_status.set(409);
@@ -505,7 +537,7 @@ fn the_heartbeat_losing_the_session_pauses_playback() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         controller.auth().set_player_session_token(None);
@@ -520,7 +552,7 @@ fn an_unreachable_server_queues_the_save_and_the_next_accepted_one_flushes_it() 
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         f.script.offline.set(true);
@@ -558,7 +590,7 @@ fn a_queued_save_of_an_episode_the_server_no_longer_has_is_dropped_and_the_ones_
         let queue = PendingProgressStore::new(f.file("pending-progress.json"));
         for (episode_id, position_ms, hours_ago) in [(7, 10000, 2), (9, 45000, 1)] {
             queue.append(PendingProgressEntry {
-                episode_id,
+                track: TrackId::Episode(episode_id),
                 position_ms,
                 duration_ms: Some(120000),
                 completed: false,
@@ -569,7 +601,7 @@ fn a_queued_save_of_an_episode_the_server_no_longer_has_is_dropped_and_the_ones_
 
         let controller = f.controller(true);
         assert_eq!(controller.pending_progress_count(), 2);
-        controller.play(episode_b(), show());
+        controller.play(track_b());
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(controller.pending_progress_count(), 0);
@@ -582,14 +614,14 @@ fn switching_episodes_saves_the_outgoing_position() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.player.elapsed.set(75.0);
 
-        controller.play(episode_b(), show());
+        controller.play(track_b());
 
         wait_until(
-            || f.player.is_playing() && controller.current_episode() == Some(episode_b()),
+            || f.player.is_playing() && controller.current_track() == Some(track_b()),
             "the new episode",
         )
         .await;
@@ -606,20 +638,20 @@ fn another_episode_shows_at_once_while_the_old_ones_position_is_still_being_save
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.player.elapsed.set(75.0);
 
         let gate = f.hold(Some("POST"), "/progress");
-        controller.play(episode_b(), show());
-        assert_eq!(controller.current_episode(), Some(episode_b()));
+        controller.play(track_b());
+        assert_eq!(controller.current_track(), Some(track_b()));
         assert_eq!(controller.phase(), PlaybackPhase::Preparing);
         controller.cancel_download();
         assert_eq!(controller.phase(), PlaybackPhase::Idle);
 
         // Back to the first one: it is not asked for before its own save is
         // through.
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         pause(100).await;
         assert!(!f.player.is_playing());
         gate.open();
@@ -636,7 +668,7 @@ fn an_episode_whose_position_cannot_be_read_does_not_start_from_its_beginning() 
         let f = Fixture::new();
         f.script.progress_get_status.set(500);
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         // Its chapters may come meanwhile.
         controller.update_cached_chapters(Vec::new());
 
@@ -660,18 +692,18 @@ fn a_launch_shows_the_last_episode_and_picking_another_does_not_rewind_it() {
     run(async {
         let f = Fixture::new();
         let first = f.controller(true);
-        first.play(episode_a(), show());
+        first.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         first.toggle_playback();
         f.player.stop();
 
         // The next launch: the snapshot is on screen, nothing is loaded.
         let controller = f.controller(true);
-        assert_eq!(controller.current_episode(), Some(episode_a()));
+        assert_eq!(controller.current_track(), Some(track_a()));
         assert!(controller.needs_resume_from_snapshot());
         assert_eq!(controller.snapshot_resume_seconds(), Some(30.0));
 
-        controller.play(episode_b(), show());
+        controller.play(track_b());
         wait_until(|| f.player.is_playing(), "the other episode").await;
         assert!(f.progress_posts(7).is_empty());
     });
@@ -681,7 +713,7 @@ fn a_launch_shows_the_last_episode_and_picking_another_does_not_rewind_it() {
 /// unload it: what a launch then finds on disk.
 async fn played_to_45_seconds(f: &Fixture) {
     let first = f.controller(true);
-    first.play(episode_a(), show());
+    first.play(track_a());
     wait_until(|| f.player.is_playing(), "playback to start").await;
     f.player.elapsed.set(45.0);
     first.toggle_playback();
@@ -708,11 +740,11 @@ fn offline_with_the_file_on_disk_plays_from_the_snapshot() {
         // Only for that episode: another one, picked with the network back,
         // asks for a claim instead of playing without the session.
         f.script.offline.set(false);
-        controller.play(episode_b(), show());
+        controller.play(track_b());
         wait_until(
             || {
                 controller.phase() == PlaybackPhase::Ready
-                    && controller.current_episode() == Some(episode_b())
+                    && controller.current_track() == Some(track_b())
             },
             "the other episode to be ready",
         )
@@ -781,7 +813,7 @@ fn a_position_queued_offline_is_sent_before_the_server_is_asked_where_to_resume(
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
         let first = f.controller(true);
-        first.play(episode_a(), show());
+        first.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.script.offline.set(true);
         f.player.elapsed.set(100.0);
@@ -792,7 +824,7 @@ fn a_position_queued_offline_is_sent_before_the_server_is_asked_where_to_resume(
         // The next launch, with the server back: it still has the old position.
         f.script.offline.set(false);
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(f.player.elapsed.get(), 100.0);
@@ -806,7 +838,7 @@ fn another_episode_opened_while_a_completion_is_saved_leaves_both_as_they_are() 
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         let release = f.hold(Some("POST"), "/episodes/7/progress");
 
@@ -816,9 +848,9 @@ fn another_episode_opened_while_a_completion_is_saved_leaves_both_as_they_are() 
             "the completion to be sent",
         )
         .await;
-        controller.play(episode_b(), show());
+        controller.play(track_b());
         wait_until(
-            || controller.current_episode() == Some(episode_b()),
+            || controller.current_track() == Some(track_b()),
             "the other episode",
         )
         .await;
@@ -871,7 +903,7 @@ fn a_session_lost_while_the_position_is_fetched_after_a_claim_starts_nothing() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(false);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(
             || controller.phase() == PlaybackPhase::Ready,
             "the episode to be ready",
@@ -901,7 +933,7 @@ fn progress_the_user_deleted_is_not_sent_from_the_queue_afterwards() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.script.offline.set(true);
         f.player.elapsed.set(60.0);
@@ -964,14 +996,14 @@ fn signing_out_stops_playback_and_removes_what_was_kept() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
 
         controller.auth().logout();
 
         assert!(!f.player.is_playing());
         assert!(!f.player.has_loaded_audio());
-        assert_eq!(controller.current_episode(), None);
+        assert_eq!(controller.current_track(), None);
         assert_eq!(controller.session_state(), SessionState::Inactive);
         assert!(!f.file("playback-snapshot.json").exists());
         assert_eq!(std::fs::read_dir(f.file("episodes")).unwrap().count(), 0);
@@ -984,7 +1016,7 @@ fn marking_completed_pauses_and_saves_a_completion() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.player.elapsed.set(80.0);
 
@@ -1084,7 +1116,7 @@ fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
         f.script.server_keeps_progress.set(true);
         queue_100_seconds(&f);
         let controller = f.controller(false);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(
             || controller.phase() == PlaybackPhase::Ready,
             "the episode to be ready",
@@ -1104,7 +1136,7 @@ fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
 /// Episode A left at 100 seconds, which the server does not have: it says 30.
 fn queue_100_seconds(f: &Fixture) {
     PendingProgressStore::new(f.file("pending-progress.json")).append(PendingProgressEntry {
-        episode_id: 7,
+        track: TrackId::Episode(7),
         position_ms: 100_000,
         duration_ms: Some(120_000),
         completed: false,
@@ -1120,7 +1152,7 @@ fn a_queued_position_that_cannot_be_sent_is_where_the_episode_starts() {
         f.script.progress_post_status.set(500);
         let controller = f.controller(true);
 
-        controller.play(episode_a(), show());
+        controller.play(track_a());
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(f.player.elapsed.get(), 100.0);
@@ -1134,13 +1166,13 @@ fn a_queued_position_that_cannot_be_sent_after_a_claim_is_where_the_episode_star
     run(async {
         let f = Fixture::new();
         let controller = f.controller(false);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(
             || controller.phase() == PlaybackPhase::Ready,
             "the episode to be ready",
         )
         .await;
-        controller.enqueue_pending_progress(7, 100_000, Some(120_000), false);
+        controller.enqueue_pending_progress(TrackId::Episode(7), 100_000, Some(120_000), false);
         f.script.progress_post_status.set(500);
 
         controller.request_activate();
@@ -1157,7 +1189,7 @@ fn play_waits_for_the_natural_end_to_be_saved() {
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         let release = f.hold(Some("POST"), "/progress");
 
@@ -1231,7 +1263,7 @@ fn play_after_a_refused_completion_sends_it_again() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(true);
-        controller.play(episode_a(), show());
+        controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
         f.script.progress_post_status.set(500);
         f.player.finish_playback();
@@ -1262,8 +1294,114 @@ fn play_after_a_refused_completion_sends_it_again() {
 fn the_media_controls_show_when_it_aired_and_its_title() {
     assert_eq!(aired_line(&episode_a()), "2026-05-01 · 09:00–10:00");
     assert_eq!(
-        now_playing_title(&episode_a()),
+        now_playing_title(&track_a()),
         "2026-05-01 · 09:00–10:00 · May Day"
     );
-    assert_eq!(now_playing_title(&episode_b()), "2026-05-02");
+    assert_eq!(now_playing_title(&track_b()), "2026-05-02");
+}
+
+#[test]
+fn an_upload_is_played_and_saved_by_its_key_and_shown_at_the_next_launch() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+
+        controller.play(upload());
+
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 30.0);
+        assert_eq!(controller.current_audio_format().as_deref(), Some("mp3"));
+        f.player.elapsed.set(45.0);
+        controller.toggle_playback();
+        let saved = format!("/uploads/progress?{UPLOAD_QUERY}");
+        wait_until(
+            || !f.server.calls_to("POST", &saved).is_empty(),
+            "the position to be saved",
+        )
+        .await;
+        let post = &f.server.calls_to("POST", &saved)[0];
+        assert!(post.body.contains(r#""position_ms":45000"#));
+        assert_eq!(post.player_session.as_deref(), Some("p1"));
+
+        // The next launch, with no server: the file and the position are here.
+        drop(controller);
+        f.script.offline.set(true);
+        let next = f.controller(false);
+        assert_eq!(next.current_track(), Some(upload()));
+        assert_eq!(next.snapshot_resume_seconds(), Some(45.0));
+    });
+}
+
+#[test]
+fn deleting_the_upload_that_plays_leaves_nothing_of_it() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(upload());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        controller.enqueue_pending_progress(
+            TrackId::Upload(UPLOAD_KEY.to_owned()),
+            1000,
+            None,
+            false,
+        );
+        let posts = || f.server.calls_to("POST", UPLOAD_QUERY).len();
+        let before = posts();
+
+        let client = controller.auth().create_client().unwrap();
+        let deleted = controller.delete_upload(UPLOAD_KEY, &client).await;
+
+        assert!(deleted.unwrap().is_ok());
+        assert_eq!(
+            f.server
+                .calls_to("DELETE", &format!("/uploads?{UPLOAD_QUERY}"))
+                .len(),
+            1
+        );
+        assert!(!f.player.is_playing());
+        assert!(!f.player.has_loaded_audio());
+        assert_eq!(controller.current_track(), None);
+        assert_eq!(controller.session_state(), SessionState::Active);
+        assert_eq!(controller.pending_progress_count(), 0);
+        assert_eq!(std::fs::read_dir(f.file("episodes")).unwrap().count(), 0);
+        assert_eq!(f.controller(false).current_track(), None);
+        // The pause saved nothing behind it.
+        pause(100).await;
+        assert_eq!(posts(), before);
+    });
+}
+
+#[test]
+fn deleting_another_upload_leaves_what_plays_alone() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+
+        let client = controller.auth().create_client().unwrap();
+        let deleted = controller.delete_upload(UPLOAD_KEY, &client).await;
+
+        assert!(deleted.unwrap().is_ok());
+        assert!(f.player.is_playing());
+        assert_eq!(controller.current_track(), Some(track_a()));
+    });
+}
+
+#[test]
+fn an_upload_the_server_does_not_delete_plays_on() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(upload());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        f.script.offline.set(true);
+
+        let client = controller.auth().create_client().unwrap();
+        let deleted = controller.delete_upload(UPLOAD_KEY, &client).await;
+
+        assert!(deleted.unwrap().is_err());
+        assert!(f.player.is_playing());
+        assert_eq!(controller.current_track(), Some(upload()));
+    });
 }

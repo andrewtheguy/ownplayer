@@ -287,6 +287,33 @@ export component AppWindow inherits Window {
         }
 
         KeyBinding {
+            keys: @keys(Control + "u");
+            activated => {
+                if (root.browsing && State.header.has-uploads) {
+                    root.act(Action.open-uploads);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "o");
+            activated => {
+                if (root.browsing && State.page == Page.uploads) {
+                    root.act(Action.choose-uploads);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Shift + "d");
+            activated => {
+                if (root.browsing && State.page == Page.uploads && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
+                    Bridge.act(Action.ask-delete-upload, Fields.selected-row, "", 0);
+                }
+            }
+        }
+
+        KeyBinding {
             keys: @keys(Control + "i");
             activated => {
                 if (root.browsing) {

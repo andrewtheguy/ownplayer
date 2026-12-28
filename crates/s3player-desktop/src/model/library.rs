@@ -1,6 +1,6 @@
 //! The browse pages: the stations and what was listened to, a station's
-//! shows, a show's months, a month's episodes, a favourite's recent episodes
-//! and one episode. A stack of them with the home page at the bottom; each
+//! shows, a show's months, a month's episodes, a favourite's recent episodes,
+//! one episode, and the uploads. A stack of them with the home page at the bottom; each
 //! keeps what it loaded while it is on the stack.
 
 use std::cell::{Cell, RefCell};
@@ -11,15 +11,17 @@ use chrono::{DateTime, Datelike, Utc};
 
 use super::dialogs::{Dialog, Dialogs, Purpose};
 use super::format::{completed_text, format_ms, plural};
+use super::uploads::{UploadQueue, types_text};
 use super::view::ViewState;
 use crate::api::{Api, ApiError, ApiErrorKind};
 use crate::auth::Auth;
 use crate::catalog::{
-    ChapterSummary, Episode, EpisodeDetail, FavoriteShow, MonthBucket, Progress, RecentEpisode,
-    Show, ShowDetail, ShowEpisode, Station, day, time_slot,
+    ChapterSummary, Episode, EpisodeDetail, FavoriteShow, ListedUpload, MonthBucket, Progress,
+    RecentEpisode, Show, ShowDetail, ShowEpisode, Station, Track, TrackId, Upload, aired_line, day,
+    time_slot,
 };
 use crate::changes::Changes;
-use crate::playback::{Playback, SessionState, aired_line};
+use crate::playback::{Playback, SessionState};
 use crate::start;
 use crate::ui::{CardState, ChapterState, LoadPhase, Page, RowState, SectionState, SummaryState};
 
@@ -144,6 +146,14 @@ enum Kind {
         episodes: Load<Vec<ShowEpisode>>,
     },
     Episode(Box<EpisodePage>),
+    Uploads {
+        /// The newest first.
+        uploads: Load<Vec<ListedUpload>>,
+        truncated: bool,
+        /// The number of the last request for them: an answer to an earlier
+        /// one would bring back what was deleted since.
+        asked: u64,
+    },
 }
 
 struct Entry {
@@ -178,11 +188,29 @@ fn episode_label(aired_on: chrono::NaiveDate, title: Option<&str>) -> String {
     }
 }
 
+/// How far something was listened to, in words and from 0 to 1: nothing, and
+/// below zero, when it was not started.
+fn listened(progress: &Progress, now: DateTime<Utc>) -> (String, f32) {
+    let (position, duration) = (progress.position_ms, progress.duration_ms.unwrap_or(0));
+    if progress.completed {
+        let completed = completed_text(progress.last_played_at.as_deref(), now);
+        (completed, -1.0)
+    } else if position > 0 && duration > 0 {
+        (
+            format!("{} / {}", format_ms(position), format_ms(duration)),
+            position.min(duration) as f32 / duration as f32,
+        )
+    } else {
+        (String::new(), -1.0)
+    }
+}
+
 pub struct Library {
     me: Weak<Library>,
     auth: Rc<Auth>,
     playback: Rc<Playback>,
     dialogs: Rc<Dialogs>,
+    queue: Rc<UploadQueue>,
     changes: Changes,
     home: RefCell<Home>,
     /// The pages above the home page.
@@ -194,7 +222,10 @@ pub struct Library {
     active: Cell<bool>,
     started: Cell<bool>,
     refreshing: Cell<bool>,
+    /// The server takes uploads.
+    uploads_enabled: Cell<bool>,
     seen_ticks: Cell<(u32, u32)>,
+    seen_finished: Cell<u32>,
 }
 
 impl Library {
@@ -202,15 +233,18 @@ impl Library {
         auth: Rc<Auth>,
         playback: Rc<Playback>,
         dialogs: Rc<Dialogs>,
+        queue: Rc<UploadQueue>,
         changes: Changes,
         refresh_interval: Duration,
     ) -> Rc<Self> {
         let library = Rc::new_cyclic(|me: &Weak<Library>| Self {
             me: me.clone(),
-            seen_ticks: Cell::new((playback.completion_tick(), playback.current_episode_tick())),
+            seen_ticks: Cell::new((playback.completion_tick(), playback.current_track_tick())),
             auth,
             playback,
             dialogs,
+            seen_finished: Cell::new(queue.finished()),
+            queue,
             changes,
             home: RefCell::new(Home::new()),
             stack: RefCell::new(Vec::new()),
@@ -219,6 +253,7 @@ impl Library {
             active: Cell::new(false),
             started: Cell::new(false),
             refreshing: Cell::new(false),
+            uploads_enabled: Cell::new(false),
         });
         let weak = Rc::downgrade(&library);
         start(async move {
@@ -248,9 +283,16 @@ impl Library {
         if main && !self.started.replace(true) {
             start(self.rc().reload_home());
         }
+        let finished = self.queue.finished();
+        if self.seen_finished.replace(finished) != finished
+            && let Some(id) = self.top()
+            && self.is_uploads(id)
+        {
+            start(self.rc().reload_page(id));
+        }
         let ticks = (
             self.playback.completion_tick(),
-            self.playback.current_episode_tick(),
+            self.playback.current_track_tick(),
         );
         let seen = self.seen_ticks.replace(ticks);
         if seen == ticks || !main {
@@ -258,6 +300,8 @@ impl Library {
         }
         match self.top() {
             None => self.refresh_rails_quietly(),
+            // What was played before this one has its last position by now.
+            Some(id) if self.is_uploads(id) => self.refresh_page_quietly(id),
             Some(id) if seen.0 != ticks.0 => {
                 if self.page(
                     id,
@@ -279,6 +323,7 @@ impl Library {
         self.generation.set(self.generation.get() + 1);
         self.active.set(false);
         self.refreshing.set(false);
+        self.uploads_enabled.set(false);
         self.stack.borrow_mut().clear();
         *self.home.borrow_mut() = Home::new();
         self.changes.touch();
@@ -396,6 +441,30 @@ impl Library {
         }
     }
 
+    pub fn has_uploads(&self) -> bool {
+        self.uploads_enabled.get()
+    }
+
+    fn is_uploads(&self, id: u64) -> bool {
+        self.page(id, |kind| matches!(kind, Kind::Uploads { .. })) == Some(true)
+    }
+
+    /// The uploads' page. `replacing_stack` puts it directly above the home
+    /// page.
+    pub fn open_uploads(&self, replacing_stack: bool) {
+        if self.top().is_some_and(|id| self.is_uploads(id)) {
+            return;
+        }
+        if replacing_stack {
+            self.stack.borrow_mut().clear();
+        }
+        self.navigate(Kind::Uploads {
+            uploads: Load::Loading,
+            truncated: false,
+            asked: 0,
+        });
+    }
+
     /// The episode's page, with its month's list below it. `replacing_stack`
     /// puts the two directly above the home page.
     pub fn open_episode(&self, episode: Episode, show: ShowDetail, replacing_stack: bool) {
@@ -444,6 +513,7 @@ impl Library {
         enum Open {
             Page(Kind),
             Episode(Episode, ShowDetail),
+            Upload(Upload),
         }
         let open = self.page(id, |kind| match kind {
             Kind::Shows { station, shows } => {
@@ -484,10 +554,22 @@ impl Library {
                 ))
             }
             Kind::Episode(_) => None,
+            Kind::Uploads { uploads, .. } => {
+                Some(Open::Upload(uploads.ready()?.get(index)?.upload.clone()))
+            }
         });
         match open.flatten() {
             Some(Open::Page(kind)) => self.navigate(kind),
             Some(Open::Episode(episode, show)) => self.push_episode(episode, show),
+            // An upload has no page: it is played, or shown playing.
+            Some(Open::Upload(upload)) => {
+                let track = Track::Upload(upload);
+                if self.playback.current_track_id() == Some(track.id()) {
+                    self.playback.set_is_expanded(true);
+                } else {
+                    self.playback.play(track);
+                }
+            }
             None => {}
         }
     }
@@ -609,7 +691,17 @@ impl Library {
                 self.update_home(generation, |home| home.did_initial_load = true);
             }
         };
-        tokio::join!(stations, rails);
+        // Only for the way to the uploads: a failure is not worth a word, and
+        // what was known before stands.
+        let status = async {
+            if let Some(Load::Ready(status)) = self.settle(client.status().await)
+                && generation == self.generation.get()
+            {
+                self.changes
+                    .set(&self.uploads_enabled, status.uploads_enabled);
+            }
+        };
+        tokio::join!(stations, rails, status);
     }
 
     /// Ask for the three rails. A failure is shown only with `show_failures`:
@@ -669,6 +761,7 @@ impl Library {
         }
         let refresh = self.page(id, |kind| match kind {
             Kind::Recent { episodes, .. } if episodes.is_ready() => Some(Refresh::Reload),
+            Kind::Uploads { uploads, .. } if uploads.is_ready() => Some(Refresh::Reload),
             Kind::Episode(page) if page.detail.is_ready() => Some(Refresh::Progress),
             _ => None,
         });
@@ -686,7 +779,10 @@ impl Library {
         match self.top() {
             None => self.refresh_rails_quietly(),
             Some(id) => {
-                if self.page(id, |kind| matches!(kind, Kind::Episode(_))) == Some(true) {
+                if self.page(id, |kind| {
+                    matches!(kind, Kind::Episode(_) | Kind::Uploads { .. })
+                }) == Some(true)
+                {
                     self.refresh_page_quietly(id);
                 }
             }
@@ -700,6 +796,7 @@ impl Library {
             Episodes(i64, i32, u32),
             Recent(i64),
             Episode(i64),
+            Uploads(u64),
         }
         let request = self.update(id, |kind| match kind {
             Kind::Shows { station, shows } => {
@@ -733,6 +830,14 @@ impl Library {
                 page.progress = None;
                 Request::Episode(page.route_episode.id)
             }
+            Kind::Uploads { uploads, asked, .. } => {
+                // What is on screen stays while it is asked for again.
+                if !uploads.is_ready() {
+                    *uploads = Load::Loading;
+                }
+                *asked += 1;
+                Request::Uploads(*asked)
+            }
         });
         let Some(request) = request else {
             return;
@@ -746,6 +851,7 @@ impl Library {
                     Kind::Episodes { episodes, .. } => *episodes = Load::Failed(error),
                     Kind::Recent { episodes, .. } => *episodes = Load::Failed(error),
                     Kind::Episode(page) => page.detail = Load::Failed(error),
+                    Kind::Uploads { uploads, .. } => *uploads = Load::Failed(error),
                 }
             });
             return;
@@ -820,11 +926,38 @@ impl Library {
                     }
                 });
             }
+            Request::Uploads(number) => {
+                let Some(loaded) = self.settle(client.uploads().await) else {
+                    return;
+                };
+                self.update(id, |kind| {
+                    if let Kind::Uploads {
+                        uploads,
+                        truncated,
+                        asked,
+                    } = kind
+                        && *asked == number
+                    {
+                        *uploads = match loaded {
+                            Load::Ready(mut response) => {
+                                response.uploads.reverse();
+                                *truncated = response.truncated;
+                                Load::Ready(response.uploads)
+                            }
+                            // Not asked for by the user: what is shown stays.
+                            Load::Failed(_) if uploads.is_ready() && !self.refreshing.get() => {
+                                return;
+                            }
+                            Load::Failed(error) => Load::Failed(error),
+                            Load::Loading => Load::Loading,
+                        };
+                    }
+                });
+            }
             Request::Episode(episode_id) => {
-                let (detail, progress) = tokio::join!(
-                    client.episode_detail(episode_id),
-                    client.progress(episode_id)
-                );
+                let track = TrackId::Episode(episode_id);
+                let (detail, progress) =
+                    tokio::join!(client.episode_detail(episode_id), client.progress(&track));
                 let Some(detail) = self.settle(detail) else {
                     return;
                 };
@@ -887,7 +1020,7 @@ impl Library {
         else {
             return;
         };
-        match client.progress(episode_id).await {
+        match client.progress(&TrackId::Episode(episode_id)).await {
             Ok(progress) => {
                 self.update(id, |kind| {
                     if let Kind::Episode(page) = kind {
@@ -956,7 +1089,7 @@ impl Library {
             .flatten()
         });
         if let Some((episode, show)) = play {
-            self.playback.play(episode, show);
+            self.playback.play(Track::Episode { episode, show });
         }
     }
 
@@ -1088,14 +1221,77 @@ impl Library {
         });
     }
 
+    /// Ask whether to delete the upload of row `index`.
+    pub fn ask_delete_upload(&self, index: usize) {
+        let upload = self.top().and_then(|id| {
+            self.page(id, |kind| match kind {
+                Kind::Uploads { uploads, .. } => Some(uploads.ready()?.get(index)?.upload.clone()),
+                _ => None,
+            })
+            .flatten()
+        });
+        let Some(upload) = upload else {
+            return;
+        };
+        self.dialogs.open(Dialog {
+            title: "Delete this upload?".to_owned(),
+            message: format!(
+                "{}\n{}\n\nThe file and its saved position are deleted. This cannot be undone.",
+                upload.filename,
+                upload.uploaded_line()
+            ),
+            primary: Some("Delete".to_owned()),
+            secondary: None,
+            close: "Cancel".to_owned(),
+            purpose: Purpose::DeleteUpload(upload),
+        });
+    }
+
+    pub fn delete_upload(&self, upload: Upload) {
+        let library = self.rc();
+        start(async move {
+            let Some(client) = library.auth.create_client() else {
+                return;
+            };
+            let Some(deleted) = library.playback.delete_upload(&upload.key, &client).await else {
+                return;
+            };
+            match library.settle(deleted) {
+                Some(Load::Ready(())) => library.forget_upload(&upload.key),
+                Some(Load::Failed(error)) => library.dialogs.alert(
+                    "Couldn't delete the upload",
+                    &format!("{} was not deleted. {error}", upload.filename),
+                ),
+                _ => {}
+            }
+        });
+    }
+
+    /// Take a deleted upload off the pages that list it, and ask the one on
+    /// screen for the list again: with more uploads than the server lists,
+    /// another has moved up.
+    fn forget_upload(&self, key: &str) {
+        for entry in self.stack.borrow_mut().iter_mut() {
+            if let Kind::Uploads { uploads, asked, .. } = &mut entry.kind {
+                if let Load::Ready(uploads) = uploads {
+                    uploads.retain(|entry| entry.upload.key != key);
+                }
+                *asked += 1;
+            }
+        }
+        self.changes.touch();
+        if let Some(id) = self.top()
+            && self.is_uploads(id)
+        {
+            start(self.rc().reload_page(id));
+        }
+    }
+
     // ---- What the pages show ----
 
-    fn is_now_playing(&self, episode_id: i64) -> bool {
+    fn is_now_playing(&self, track: &TrackId) -> bool {
         self.playback.session_state() == SessionState::Active
-            && self
-                .playback
-                .current_episode()
-                .is_some_and(|episode| episode.id == episode_id)
+            && self.playback.current_track_id().as_ref() == Some(track)
     }
 
     pub fn title(&self) -> String {
@@ -1106,6 +1302,7 @@ impl Library {
             Some(Kind::Episodes { year, month, .. }) => format!("{year}-{month:02}"),
             Some(Kind::Recent { name, .. }) => name.clone(),
             Some(Kind::Episode(_)) => "Episode".to_owned(),
+            Some(Kind::Uploads { .. }) => "Uploads".to_owned(),
         }
     }
 
@@ -1196,20 +1393,15 @@ impl Library {
                     .into_iter()
                     .flatten()
                     .map(|episode| {
-                        let duration = episode.duration_ms.unwrap_or(0);
-                        let listening =
-                            !episode.completed && episode.position_ms > 0 && duration > 0;
-                        let caption = if listening {
-                            format!(
-                                "{} / {}",
-                                format_ms(episode.position_ms),
-                                format_ms(duration)
-                            )
-                        } else if episode.completed {
-                            completed_text(episode.last_played_at.as_deref(), now)
-                        } else {
-                            String::new()
-                        };
+                        let (caption, fraction) = listened(
+                            &Progress {
+                                position_ms: episode.position_ms,
+                                duration_ms: episode.duration_ms,
+                                completed: episode.completed,
+                                last_played_at: episode.last_played_at.clone(),
+                            },
+                            now,
+                        );
                         RowState {
                             id: format!("Episode_{}", episode.id).into(),
                             label: episode_label(episode.aired_on, episode.title.as_deref()).into(),
@@ -1217,17 +1409,52 @@ impl Library {
                             subtitle: episode.title.as_deref().unwrap_or_default().into(),
                             aside: time_slot(episode.time_slot.as_deref()).into(),
                             caption: caption.into(),
-                            fraction: if listening {
-                                episode.position_ms.min(duration) as f32 / duration as f32
-                            } else {
-                                -1.0
-                            },
+                            fraction,
                             ..RowState::default()
                         }
                     })
                     .collect();
             }
             Some(Kind::Episode(page)) => self.view_episode(page, view),
+            Some(Kind::Uploads {
+                uploads, truncated, ..
+            }) => {
+                view.page = Page::Uploads;
+                view.list = uploads.section("", "Nothing uploaded yet.");
+                view.uploads.types = format!("{}, up to 5 GB each", types_text()).into();
+                view.uploads.truncated = *truncated;
+                view.sending = self.queue.view();
+                view.rows = uploads
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .map(|ListedUpload { upload, progress }| {
+                        let now_playing = self.is_now_playing(&TrackId::Upload(upload.key.clone()));
+                        // What is played here is further on than the list says.
+                        let current = now_playing
+                            .then(|| self.playback.current_progress())
+                            .flatten();
+                        let (listened, fraction) =
+                            listened(current.as_ref().unwrap_or(progress), now);
+                        let mut caption = upload.uploaded_line();
+                        if !listened.is_empty() {
+                            caption = format!("{caption}  ·  {listened}");
+                        }
+                        RowState {
+                            id: format!("Upload_{}", upload.key).into(),
+                            label: format!("{}, {caption}", upload.filename).into(),
+                            title: upload.filename.as_str().into(),
+                            caption: caption.into(),
+                            badge: if now_playing { "Now Playing" } else { "" }.into(),
+                            fraction,
+                            plays: true,
+                            delete_id: format!("UploadDelete_{}", upload.key).into(),
+                            delete_label: format!("Delete {}", upload.filename).into(),
+                            ..RowState::default()
+                        }
+                    })
+                    .collect();
+            }
         }
     }
 
@@ -1273,7 +1500,7 @@ impl Library {
             .collect();
         view.has_favorites = !view.favorites.is_empty();
         let card = |entry: &RecentEpisode, completed: bool| {
-            let now_playing = self.is_now_playing(entry.id);
+            let now_playing = self.is_now_playing(&TrackId::Episode(entry.id));
             let duration = entry.duration_ms.unwrap_or(0);
             let (footer, fraction) = if now_playing {
                 (String::new(), -1.0)
@@ -1345,7 +1572,7 @@ impl Library {
 
     fn view_episode(&self, page: &EpisodePage, view: &mut ViewState) {
         let (episode, show) = (page.episode(), page.show());
-        let now_playing = self.is_now_playing(episode.id);
+        let now_playing = self.is_now_playing(&TrackId::Episode(episode.id));
         let slot = time_slot(episode.time_slot.as_deref());
         let resumable = page
             .progress

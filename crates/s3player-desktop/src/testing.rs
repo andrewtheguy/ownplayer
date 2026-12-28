@@ -55,6 +55,8 @@ pub struct Call {
 pub enum Reply {
     Json(String),
     Status(u16),
+    /// 422, with the reason the server gives.
+    Refused(&'static str),
     Audio(Vec<u8>, &'static str),
     /// No answer: the connection is closed, as for a server out of reach.
     Drop,
@@ -201,6 +203,10 @@ async fn answer(
     match (shared.respond)(&call) {
         Reply::Json(json) => response(200, Some("application/json"), json.into_bytes()),
         Reply::Status(status) => response(status, None, Vec::new()),
+        Reply::Refused(detail) => {
+            let body = serde_json::json!({ "detail": detail }).to_string();
+            response(422, Some("application/json"), body.into_bytes())
+        }
         Reply::Audio(bytes, media_type) => response(200, Some(media_type), bytes),
         Reply::Drop => Err(std::io::Error::other("offline")),
     }

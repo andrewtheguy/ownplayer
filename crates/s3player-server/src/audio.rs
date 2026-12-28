@@ -31,12 +31,9 @@ const AUDIO_URL_EXPIRES_IN: u64 = 3600;
 pub fn audio_type(name: &str) -> Option<&'static str> {
     let (_, extension) = name.rsplit_once('.')?;
     Some(match extension.to_ascii_lowercase().as_str() {
-        "m4a" | "m4b" => "audio/mp4",
+        "m4a" => "audio/mp4",
         "mp3" => "audio/mpeg",
-        "aac" => "audio/aac",
-        "ogg" | "opus" => "audio/ogg",
-        "flac" => "audio/flac",
-        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
         _ => return None,
     })
 }
@@ -162,7 +159,7 @@ mod tests {
         assert_eq!(audio_type("shows/a/b.m4a"), Some("audio/mp4"));
         assert_eq!(audio_type("shows/a/b.ogg"), Some("audio/ogg"));
         assert_eq!(audio_type("a.b.MP3"), Some("audio/mpeg"));
-        for other in ["shows/a/b.html", "mp3", "a.mp3.txt", ""] {
+        for other in ["shows/a/b.html", "a.wav", "mp3", "a.mp3.txt", ""] {
             assert_eq!(audio_type(other), None, "{other}");
         }
     }

@@ -21,7 +21,7 @@
 #
 # The dev stack is the one and only: a run fails at once while another dev
 # stack is up (its ports are taken), and the scenarios delete every saved
-# position and favorite on theirs.
+# position, favorite and upload on theirs.
 #
 # Environment: the dev stack's (DEV_STACK_PORT, …), and
 # DESKTOP_E2E_DRIVER_PORT (the app's test driver, default 9316).

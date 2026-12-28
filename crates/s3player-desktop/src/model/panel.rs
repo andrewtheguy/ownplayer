@@ -10,9 +10,9 @@ use super::view::ViewState;
 use crate::api::ApiErrorKind;
 use crate::audio_player::AudioPlayer;
 use crate::auth::Auth;
-use crate::catalog::{Chapter, ChapterSummary, clock};
+use crate::catalog::{Chapter, ChapterSummary, Track, TrackId, clock};
 use crate::changes::Changes;
-use crate::playback::{Playback, PlaybackPhase, SessionState, aired_line};
+use crate::playback::{Playback, PlaybackPhase, SessionState};
 use crate::scrubber::ChapterScrubber;
 use crate::start;
 use crate::ui::{Badge, ChapterState, Controls, MiniAction, PlayIcon};
@@ -30,7 +30,7 @@ pub struct Panel {
     pinned: Cell<Option<usize>>,
     summaries: RefCell<Vec<ChapterSummary>>,
     seen_expanded: Cell<bool>,
-    seen_episode: Cell<Option<i64>>,
+    seen_track: RefCell<Option<TrackId>>,
     seen_state: Cell<SessionState>,
     seen_chapters: RefCell<Vec<Chapter>>,
 }
@@ -54,36 +54,32 @@ impl Panel {
             pinned: Cell::new(None),
             summaries: RefCell::new(Vec::new()),
             seen_expanded: Cell::new(false),
-            seen_episode: Cell::new(None),
+            seen_track: RefCell::new(None),
             seen_chapters: RefCell::new(Vec::new()),
         })
-    }
-
-    fn episode_id(&self) -> Option<i64> {
-        self.playback.current_episode().map(|episode| episode.id)
     }
 
     /// Follow what changed in the playback state.
     pub fn sync(&self) {
         let expanded = self.playback.is_expanded();
-        let episode = self.episode_id();
+        let track = self.playback.current_track_id();
         let state = self.playback.session_state();
         let opened = expanded && !self.seen_expanded.replace(expanded);
-        let other_episode = self.seen_episode.replace(episode) != episode;
+        let other_track = self.seen_track.replace(track.clone()) != track;
         let activated = self.seen_state.replace(state) != state && state == SessionState::Active;
         if !expanded {
             self.seen_expanded.set(false);
         }
-        if opened || other_episode {
+        if opened || other_track {
             self.scrubber.borrow_mut().follow();
             self.pinned.set(None);
         }
-        if other_episode {
+        if other_track {
             self.summaries.borrow_mut().clear();
         }
         // The chapters and their summaries: when the player opens, for
-        // another episode, and fresh at a take-over.
-        if expanded && (opened || other_episode || activated) {
+        // another track, and fresh at a take-over.
+        if expanded && (opened || other_track || activated) {
             start(self.me.upgrade().expect("alive").load_extras());
         }
         // A slider that goes away while it is held never says that it was let
@@ -102,7 +98,9 @@ impl Panel {
     /// A failure leaves what is shown: offline, the chapters kept with the
     /// last position remain.
     async fn load_extras(self: Rc<Self>) {
-        let Some(episode_id) = self.episode_id() else {
+        let track = self.playback.current_track_id();
+        // An upload has neither.
+        let Some(TrackId::Episode(episode_id)) = track else {
             self.playback.update_cached_chapters(Vec::new());
             self.changes.replace(&self.summaries, Vec::new());
             return;
@@ -112,7 +110,7 @@ impl Panel {
         };
         match client.episode_detail(episode_id).await {
             Ok(detail) => {
-                if self.episode_id() == Some(episode_id) {
+                if self.playback.current_track_id() == track {
                     self.playback
                         .update_cached_chapters(detail.episode.chapters.unwrap_or_default());
                 }
@@ -125,7 +123,7 @@ impl Panel {
         }
         match client.chapter_summaries(episode_id).await {
             Ok(summaries) => {
-                if self.episode_id() == Some(episode_id) {
+                if self.playback.current_track_id() == track {
                     self.changes.replace(&self.summaries, summaries);
                 }
             }
@@ -260,7 +258,7 @@ impl Panel {
     pub fn mini_play_pause(&self) {
         if self.player.has_loaded_audio() {
             self.playback.toggle_playback();
-        } else if self.playback.current_episode().is_some() {
+        } else if self.playback.current_track_id().is_some() {
             self.playback.resume_from_snapshot();
         }
     }
@@ -283,11 +281,11 @@ impl Panel {
         let state = playback.session_state();
         let phase = playback.phase();
         let mini = &mut view.mini;
-        mini.has_episode = playback.current_show().is_some();
+        mini.has_episode = playback.current_track_id().is_some();
         mini.completed = playback.replay_confirm_needed();
         mini.show_name = playback
-            .current_show()
-            .map(|show| show.name)
+            .current_track()
+            .map(|track| track.name().to_owned())
             .unwrap_or_default()
             .into();
         mini.progress = if playback.replay_confirm_needed() {
@@ -311,7 +309,7 @@ impl Panel {
             SessionState::Active => "Pick an episode to start",
         }
         .into();
-        mini.fraction = if playback.current_episode().is_none() {
+        mini.fraction = if playback.current_track_id().is_none() {
             -1.0
         } else if phase == PlaybackPhase::Downloading {
             playback.download_fraction() as f32
@@ -341,7 +339,7 @@ impl Panel {
             MiniAction::PlayPause
         };
         mini.playing = self.player.is_playing();
-        mini.can_play = self.player.has_loaded_audio() || playback.current_episode().is_some();
+        mini.can_play = self.player.has_loaded_audio() || playback.current_track_id().is_some();
     }
 
     // ---- The player ----
@@ -364,25 +362,39 @@ impl Panel {
         let playback = &self.playback;
         let player = &self.player;
         let state = playback.session_state();
-        let show = playback.current_show();
-        let episode = playback.current_episode();
+        let track = playback.current_track();
         let replay = playback.replay_confirm_needed();
         let unplayable = player.playback_unsupported();
         let p = &mut view.player;
 
         p.expanded = playback.is_expanded();
-        p.title = show
-            .as_ref()
-            .map_or("Now Playing", |show| show.name.as_str())
+        p.title = track.as_ref().map_or("Now Playing", Track::name).into();
+        p.has_episode = track.is_some();
+        if let Some(track) = &track {
+            let (noun, moves) = match track {
+                Track::Episode { .. } => ("episode", " and moves it back to Continue listening"),
+                Track::Upload(_) => ("upload", ""),
+            };
+            p.show_name = track.name().into();
+            p.episode_line = track.line().into();
+            p.episode_title = track.title().unwrap_or_default().into();
+            p.details_text = match track {
+                Track::Episode { .. } => "Show Episode Details",
+                Track::Upload(_) => "Show Uploads",
+            }
             .into();
-        p.has_episode = show.is_some() && episode.is_some();
-        p.show_name = show.map(|show| show.name).unwrap_or_default().into();
-        p.episode_line = episode.as_ref().map(aired_line).unwrap_or_default().into();
-        p.episode_title = episode
-            .as_ref()
-            .and_then(|episode| episode.title.as_deref())
-            .unwrap_or_default()
+            p.unplayable_title = format!("Cannot play this {noun}").into();
+            p.replay_title = match track {
+                Track::Episode { .. } => "Episode already completed",
+                Track::Upload(_) => "Upload already completed",
+            }
             .into();
+            p.replay_text = format!(
+                "You've finished this {noun}. Replay from the beginning to listen again — this \
+                 resets the saved position{moves}."
+            )
+            .into();
+        }
         p.format = playback
             .current_audio_format()
             .unwrap_or_default()

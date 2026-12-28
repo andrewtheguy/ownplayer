@@ -10,6 +10,7 @@
 //! | `{"op":"click","id":"…"}` | clicks the middle of the control with the pointer |
 //! | `{"op":"set","id":"…","value":"…"}` | a field's text or a slider's value |
 //! | `{"op":"key","text":"p","modifiers":["control"]}` | a key press in the window |
+//! | `{"op":"upload","paths":["…"]}` | uploads files, as if chosen in the system's dialog |
 //! | `{"op":"ids"}` | `ids`: every accessible id on screen |
 //! | `{"op":"window"}` | `visible`, `minimized`, `width`, `height` |
 //! | `{"op":"minimize"}` | minimizes the window |
@@ -19,6 +20,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use anyhow::{Context, anyhow, bail};
@@ -26,7 +28,9 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use slint::ComponentHandle;
+use tokio::sync::mpsc::UnboundedSender;
 
+use crate::model::Command;
 use crate::ui::{AppWindow, probe};
 
 /// The variable that holds the port to answer on.
@@ -53,6 +57,9 @@ enum Request {
         #[serde(default)]
         modifiers: Vec<String>,
     },
+    Upload {
+        paths: Vec<PathBuf>,
+    },
     Ids,
     Window,
     Minimize,
@@ -60,7 +67,7 @@ enum Request {
 }
 
 /// Start answering if the environment asks for it.
-pub fn start(window: &AppWindow) -> anyhow::Result<()> {
+pub fn start(window: &AppWindow, commands: UnboundedSender<Command>) -> anyhow::Result<()> {
     let Some(port) = std::env::var(PORT_ENV).ok().filter(|port| !port.is_empty()) else {
         return Ok(());
     };
@@ -73,17 +80,17 @@ pub fn start(window: &AppWindow) -> anyhow::Result<()> {
         .name("test-driver".to_owned())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                let window = window.clone();
+                let (window, commands) = (window.clone(), commands.clone());
                 let _ = std::thread::Builder::new()
                     .name("test-driver-connection".to_owned())
-                    .spawn(move || serve(stream, &window));
+                    .spawn(move || serve(stream, &window, &commands));
             }
         })
         .context("cannot start the test driver")?;
     Ok(())
 }
 
-fn serve(stream: TcpStream, window: &slint::Weak<AppWindow>) {
+fn serve(stream: TcpStream, window: &slint::Weak<AppWindow>, commands: &UnboundedSender<Command>) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -91,7 +98,7 @@ fn serve(stream: TcpStream, window: &slint::Weak<AppWindow>) {
         let Ok(line) = line else {
             return;
         };
-        let answer = match answer(&line, window) {
+        let answer = match answer(&line, window, commands) {
             Ok(mut answer) => {
                 answer["ok"] = json!(true);
                 answer
@@ -105,8 +112,16 @@ fn serve(stream: TcpStream, window: &slint::Weak<AppWindow>) {
 }
 
 /// Answer one request, on the window's thread.
-fn answer(line: &str, window: &slint::Weak<AppWindow>) -> anyhow::Result<Value> {
+fn answer(
+    line: &str,
+    window: &slint::Weak<AppWindow>,
+    commands: &UnboundedSender<Command>,
+) -> anyhow::Result<Value> {
     let request: Request = serde_json::from_str(line).context("not a request")?;
+    if let Request::Upload { paths } = request {
+        let _ = commands.send(Command::Upload(paths));
+        return Ok(json!({}));
+    }
     let (reply, answered) = mpsc::channel();
     window
         .upgrade_in_event_loop(move |window| {
@@ -170,6 +185,7 @@ fn handle(window: &AppWindow, request: Request) -> anyhow::Result<Value> {
             probe::press_key(window, &text, &modifiers)?;
             Ok(json!({}))
         }
+        Request::Upload { .. } => bail!("not for the window"),
         Request::Ids => Ok(json!({ "ids": probe::ids(window) })),
         Request::Window => {
             let window = window.window();

@@ -1561,8 +1561,20 @@ async fn uploads_are_stored_listed_played_and_deleted() {
                     "key": "2020/01/02/030405-old.ogg",
                     "filename": "old.ogg",
                     "uploaded_at": "2020-01-02T03:04:05Z",
+                    "position_ms": 0,
+                    "duration_ms": null,
+                    "completed": false,
+                    "last_played_at": null,
                 },
-                upload,
+                {
+                    "key": key,
+                    "filename": upload["filename"],
+                    "uploaded_at": upload["uploaded_at"],
+                    "position_ms": 0,
+                    "duration_ms": null,
+                    "completed": false,
+                    "last_played_at": null,
+                },
             ],
             "truncated": false,
         })
@@ -1601,6 +1613,14 @@ async fn uploads_are_stored_listed_played_and_deleted() {
     assert_eq!(saved["position_ms"], 4200);
     assert_eq!(saved["duration_ms"], 9000);
     assert_eq!(saved["completed"], false);
+    // The list has it too, on that upload alone.
+    let (_, list) = server.get_json("/api/v1/uploads").await;
+    let positions: Vec<_> = list["uploads"].as_array().unwrap().iter().collect();
+    assert_eq!(positions[0]["position_ms"], 0);
+    assert_eq!(positions[1]["key"], key);
+    assert_eq!(positions[1]["position_ms"], 4200);
+    assert_eq!(positions[1]["duration_ms"], 9000);
+    assert_eq!(positions[1]["last_played_at"], saved["last_played_at"]);
 
     // Not for an upload that is not there.
     let (status, body) = send_json(
@@ -1684,7 +1704,7 @@ async fn uploads_refused_or_broken_off_leave_nothing() {
 
     let fx = Fixture::new().await;
     let server = fx.uploads_server().ready().await;
-    for (filename, body) in [("page.html", "x"), ("a.mp3", ""), ("", "x")] {
+    for (filename, body) in [("a.wav", "x"), ("a.mp3", ""), ("", "x")] {
         let (status, _) = send_json(
             server
                 .post("/api/v1/uploads")

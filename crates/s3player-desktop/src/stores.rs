@@ -1,4 +1,4 @@
-//! What playback keeps on disk: the last episode, for the next launch to
+//! What playback keeps on disk: the last track, for the next launch to
 //! show, and the progress writes the server has not had yet.
 
 use std::cell::RefCell;
@@ -8,15 +8,14 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Chapter, Episode, Progress, ShowDetail};
+use crate::catalog::{Chapter, Progress, Track, TrackId};
 use crate::settings::atomic_write;
 
-/// What Now Playing shows of the last episode, kept on disk so that the next
+/// What Now Playing shows of the last track, kept on disk so that the next
 /// launch, online or not, can show it before any request.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct PlaybackSnapshot {
-    pub episode: Episode,
-    pub show: ShowDetail,
+    pub track: Track,
     pub chapters: Vec<Chapter>,
     pub progress: Progress,
     pub downloaded_file_extension: Option<String>,
@@ -26,7 +25,7 @@ pub struct PlaybackSnapshot {
 /// A progress write kept back for when the server can be reached again.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct PendingProgressEntry {
-    pub episode_id: i64,
+    pub track: TrackId,
     pub position_ms: i64,
     pub duration_ms: Option<i64>,
     pub completed: bool,
@@ -57,7 +56,7 @@ impl SnapshotStore {
 }
 
 /// The queue of progress writes the server has not had yet: at most one per
-/// episode.
+/// track.
 pub struct PendingProgressStore {
     path: PathBuf,
     entries: RefCell<Vec<PendingProgressEntry>>,
@@ -91,17 +90,17 @@ impl PendingProgressStore {
     pub fn append(&self, entry: PendingProgressEntry) {
         {
             let mut entries = self.entries.borrow_mut();
-            entries.retain(|e| e.episode_id != entry.episode_id);
+            entries.retain(|e| e.track != entry.track);
             entries.push(entry);
         }
         self.persist();
     }
 
-    /// The newest entry of each episode, oldest first.
+    /// The newest entry of each track, oldest first.
     pub fn snapshot_for_flush(&self) -> Vec<PendingProgressEntry> {
         let mut newest: Vec<PendingProgressEntry> = Vec::new();
         for entry in self.entries.borrow().iter() {
-            match newest.iter_mut().find(|e| e.episode_id == entry.episode_id) {
+            match newest.iter_mut().find(|e| e.track == entry.track) {
                 Some(kept) if kept.recorded_at < entry.recorded_at => *kept = entry.clone(),
                 Some(_) => {}
                 None => newest.push(entry.clone()),
@@ -111,12 +110,12 @@ impl PendingProgressStore {
         newest
     }
 
-    /// Forget what was queued for an episode at or before a moment.
-    pub fn remove(&self, episode_id: i64, recorded_at_or_before: DateTime<Utc>) {
+    /// Forget what was queued for a track at or before a moment.
+    pub fn remove(&self, track: &TrackId, recorded_at_or_before: DateTime<Utc>) {
         let removed = {
             let mut entries = self.entries.borrow_mut();
             let before = entries.len();
-            entries.retain(|e| e.episode_id != episode_id || e.recorded_at > recorded_at_or_before);
+            entries.retain(|e| e.track != *track || e.recorded_at > recorded_at_or_before);
             entries.len() != before
         };
         if removed {
@@ -156,7 +155,7 @@ mod tests {
         recorded_at: DateTime<Utc>,
     ) -> PendingProgressEntry {
         PendingProgressEntry {
-            episode_id,
+            track: TrackId::Episode(episode_id),
             position_ms,
             duration_ms,
             completed,
@@ -165,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn one_entry_per_episode_oldest_first_and_kept_on_disk() {
+    fn one_entry_per_track_oldest_first_and_kept_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pending-progress.json");
         let store = PendingProgressStore::new(&path);
@@ -177,8 +176,8 @@ mod tests {
         let reopened = PendingProgressStore::new(&path);
         let flush = reopened.snapshot_for_flush();
         assert_eq!(
-            flush.iter().map(|e| e.episode_id).collect::<Vec<_>>(),
-            [2, 1]
+            flush.iter().map(|e| e.track.clone()).collect::<Vec<_>>(),
+            [TrackId::Episode(2), TrackId::Episode(1)]
         );
         assert_eq!(flush[1].position_ms, 4000);
     }
@@ -189,10 +188,10 @@ mod tests {
         let store = PendingProgressStore::new(dir.path().join("pending-progress.json"));
         store.append(entry(1, 1000, None, false, t0() + Duration::seconds(5)));
 
-        store.remove(1, t0());
+        store.remove(&TrackId::Episode(1), t0());
         assert_eq!(store.len(), 1);
 
-        store.remove(1, t0() + Duration::seconds(5));
+        store.remove(&TrackId::Episode(1), t0() + Duration::seconds(5));
         assert!(store.is_empty());
     }
 }

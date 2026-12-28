@@ -151,6 +151,48 @@ fn home_view() -> ViewState {
     }
 }
 
+fn uploads_view() -> ViewState {
+    let upload = |name: &str, caption: &str, fraction: f32| RowState {
+        caption: caption.into(),
+        fraction,
+        plays: true,
+        delete_id: format!("UploadDelete_{name}").into(),
+        delete_label: format!("Delete {name}").into(),
+        ..row(&format!("Upload_{name}"), name)
+    };
+    let sending = |number: i32, name: &str, text: &str, failed: bool| SendingState {
+        number,
+        id: format!("Sending_{number}").into(),
+        status_id: format!("SendingStatus_{number}").into(),
+        dismiss_id: format!("SendingDismiss_{number}").into(),
+        dismiss_label: format!("Take {name} off the list").into(),
+        name: name.into(),
+        text: text.into(),
+        failed,
+        fraction: if failed { -1.0 } else { 0.5 },
+    };
+    let mut view = home_view();
+    view.page = Page::Uploads;
+    view.page_id = 3;
+    view.header = HeaderState {
+        title: "Uploads".into(),
+        can_go_back: true,
+        has_uploads: true,
+        ..Default::default()
+    };
+    view.uploads.types = ".m4a, .ogg, .mp3, up to 5 GB each".into();
+    view.uploads.truncated = true;
+    view.sending = vec![
+        sending(4, "c.mp3", "50%", false),
+        sending(7, "d.txt", "Not a supported type.", true),
+    ];
+    view.rows = vec![
+        upload("b.ogg", "Uploaded 2026-12-28 15:30  ·  1:00 / 2:00", 0.5),
+        upload("a.mp3", "Uploaded 2026-12-27 08:00", -1.0),
+    ];
+    view
+}
+
 fn player_view() -> ViewState {
     let chapter = |index: usize, title: &str, current: bool| ChapterState {
         id: format!("PlayerChapter_{index}").into(),
@@ -168,6 +210,7 @@ fn player_view() -> ViewState {
             show_name: "晨早新聞".into(),
             episode_title: "冬至特輯".into(),
             episode_line: "2026-12-20 · 06:00–07:00".into(),
+            details_text: "Show Episode Details".into(),
             format: "M4A".into(),
             controls: Controls::Transport,
             can_skip: true,
@@ -416,6 +459,57 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert!(in_view(&window, "Show_0"));
         take(&sent);
 
+        // ---- Uploads ----
+        // Without them on the server there is no way there.
+        presenter.show(home_view());
+        settle().await;
+        assert!(probe::find(&window, "NavUploads").is_none());
+        press_key(&window, "u", &["control"]).unwrap();
+        let mut with_uploads = home_view();
+        with_uploads.header.has_uploads = true;
+        presenter.show(with_uploads);
+        settle().await;
+        assert_eq!(label(&window, "NavUploads"), "Uploads");
+        click(&window, "NavUploads");
+        press_key(&window, "u", &["control"]).unwrap();
+        // Only the uploads page chooses files and deletes them.
+        press_key(&window, "o", &["control"]).unwrap();
+        press_key(&window, "d", &["control", "shift"]).unwrap();
+        assert_eq!(actions(&sent), [Action::OpenUploads, Action::OpenUploads]);
+
+        presenter.show(uploads_view());
+        settle().await;
+        assert_eq!(
+            label(&window, "UploadsTypes"),
+            ".m4a, .ogg, .mp3, up to 5 GB each"
+        );
+        assert!(probe::find(&window, "UploadsTruncated").is_some());
+        assert_eq!(label(&window, "SendingStatus_4"), "50%");
+        assert_eq!(label(&window, "SendingStatus_7"), "Not a supported type.");
+        assert_controls_are_named(&window, "uploads");
+        click(&window, "UploadsChoose");
+        click(&window, "SendingDismiss_7");
+        // The button on a row does not open the row.
+        click(&window, "UploadDelete_a.mp3");
+        click(&window, "Upload_b.ogg");
+        press_key(&window, "o", &["control"]).unwrap();
+        press_key(&window, "down", &["control"]).unwrap();
+        press_key(&window, "d", &["control", "shift"]).unwrap();
+        press_key(&window, "return", &["control"]).unwrap();
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(
+            got,
+            [
+                (Action::ChooseUploads, 0),
+                (Action::DismissSending, 7),
+                (Action::AskDeleteUpload, 1),
+                (Action::OpenRow, 0),
+                (Action::ChooseUploads, 0),
+                (Action::AskDeleteUpload, 0),
+                (Action::OpenRow, 0),
+            ]
+        );
+
         // ---- A dialog takes the keyboard ----
         let mut asking = home_view();
         asking.dialog = DialogState {
@@ -450,6 +544,10 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         settle().await;
         assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
         assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
+        assert_eq!(
+            label(&window, "PlayerEpisodeDetails"),
+            "Show Episode Details"
+        );
         assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
         assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
         assert!(probe::find(&window, "PlayerTimelineSlider").is_none());

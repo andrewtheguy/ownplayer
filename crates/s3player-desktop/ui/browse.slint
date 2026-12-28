@@ -1,8 +1,8 @@
 // The browse pages and the header above them.
 
 import { Palette, ScrollView, Spinner } from "std-widgets.slint";
-import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, State, SummaryState } from "state.slint";
-import { AppButton, Bar, Colors, Icons, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, SendingState, State, SummaryState } from "state.slint";
+import { AppButton, Banner, Bar, Colors, Icons, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
 
 export component Header inherits Rectangle {
     height: 48px;
@@ -49,6 +49,19 @@ export component Header inherits Rectangle {
             accessible-id: "PageTitle";
         }
 
+        if State.header.has-uploads: AppButton {
+            icon: Icons.upload;
+            has-icon: true;
+            plain: true;
+            label: "Uploads";
+            accessible-id: "NavUploads";
+            enabled: State.page != Page.uploads;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.open-uploads, 0, "", 0);
+            }
+        }
         AppButton {
             icon: Icons.refresh;
             has-icon: true;
@@ -224,8 +237,20 @@ component ListRow inherits Tappable {
                 Bridge.act(Action.toggle-favorite, root.index, "", 0);
             }
         }
+        if root.entry.delete-id != "": AppButton {
+            icon: Icons.trash;
+            has-icon: true;
+            plain: true;
+            label: root.entry.delete-label;
+            accessible-id: root.entry.delete-id;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.ask-delete-upload, root.index, "", 0);
+            }
+        }
         Image {
-            source: Icons.chevron-right;
+            source: root.entry.plays ? Icons.play : Icons.chevron-right;
             colorize: Colors.muted;
             width: 16px;
             height: 16px;
@@ -250,6 +275,94 @@ component Rows inherits VerticalLayout {
                 root.reached(top, height);
             }
         }
+    }
+}
+
+// A file on its way to the server.
+component SendingRow inherits Rectangle {
+    in property <SendingState> file;
+    border-radius: 8px;
+    background: Colors.card;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.file.name;
+                font-size: 14px;
+                overflow: elide;
+                accessible-role: AccessibleRole.text;
+                accessible-id: root.file.id;
+            }
+
+            if root.file.fraction >= 0: Bar {
+                value: root.file.fraction;
+            }
+            Text {
+                text: root.file.text;
+                color: root.file.failed ? Colors.error : Colors.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: root.file.status-id;
+            }
+        }
+
+        AppButton {
+            icon: Icons.close;
+            has-icon: true;
+            plain: true;
+            label: root.file.dismiss-label;
+            accessible-id: root.file.dismiss-id;
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.dismiss-sending, root.file.number, "", 0);
+            }
+        }
+    }
+}
+
+// What is above the list of uploads.
+component UploadsTop inherits VerticalLayout {
+    spacing: 8px;
+    padding-bottom: 6px;
+    HorizontalLayout {
+        spacing: 10px;
+        AppButton {
+            text: "Choose Audio Files…";
+            icon: Icons.upload;
+            has-icon: true;
+            primary: true;
+            accessible-id: "UploadsChoose";
+            clicked => {
+                Bridge.act(Action.choose-uploads, 0, "", 0);
+            }
+        }
+
+        Muted {
+            text: State.uploads.types;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-id: "UploadsTypes";
+        }
+    }
+
+    for file in State.sending: SendingRow {
+        file: file;
+    }
+    if State.uploads.truncated: Banner {
+        level: Level.warning;
+        text: "There are more uploads than are listed here, and it is the newest that are missing. Delete some of these to see them.";
+        accessible-id: "UploadsTruncated";
     }
 }
 
@@ -659,6 +772,7 @@ export component PageHost inherits ScrollView {
             }
         }
         if State.page == Page.episode: EpisodePage { }
+        if State.page == Page.uploads: UploadsTop { }
         if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.loading: HorizontalLayout {
             alignment: center;
             padding-top: 40px;

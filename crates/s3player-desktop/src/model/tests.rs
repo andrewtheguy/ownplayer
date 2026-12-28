@@ -7,7 +7,8 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::view::ViewState;
-use super::{Command, Model};
+use super::{Command, Model, Shell};
+use crate::audio_player::AudioPlayer;
 use crate::auth::{Auth, AuthTimings, keys};
 use crate::changes::Changes;
 use crate::downloader::AudioDownloader;
@@ -15,7 +16,7 @@ use crate::playback::Playback;
 use crate::settings::SettingsStore;
 use crate::stores::{PendingProgressStore, SnapshotStore};
 use crate::testing::{
-    Call, FakeP2p, FakePlayer, FakeServer, MemorySettings, Reply, run, wait_until,
+    Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
 };
 use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, MiniAction, Page, Screen};
 
@@ -41,6 +42,33 @@ struct Script {
     favorite_status: Cell<u16>,
     in_progress: RefCell<Vec<String>>,
     completed: RefCell<Vec<String>>,
+    /// The uploads the server holds, oldest first, each its file name and its
+    /// position.
+    uploads: RefCell<Vec<(String, i64)>>,
+    uploads_enabled: Cell<bool>,
+    truncated: Cell<bool>,
+    delete_status: Cell<u16>,
+}
+
+/// The key of an upload of the script's: all are of one day.
+fn upload_key(name: &str) -> String {
+    format!("2026/12/28/153000-{name}")
+}
+
+#[derive(Default)]
+struct FakeShell {
+    choices: Cell<u32>,
+    quits: Cell<u32>,
+}
+
+impl Shell for FakeShell {
+    fn choose_audio_files(&self) {
+        self.choices.set(self.choices.get() + 1);
+    }
+
+    fn quit(&self) {
+        self.quits.set(self.quits.get() + 1);
+    }
 }
 
 impl Script {
@@ -58,7 +86,55 @@ impl Script {
                     Reply::Status(401)
                 }
             }
-            ("GET", "/status") => Reply::json(r#"{"version":"1.2.3"}"#),
+            ("GET", "/status") => Reply::Json(format!(
+                r#"{{"version":"1.2.3","uploads_enabled":{}}}"#,
+                self.uploads_enabled.get()
+            )),
+            ("GET", "/uploads") => {
+                let uploads: Vec<_> = self
+                    .uploads
+                    .borrow()
+                    .iter()
+                    .map(|(name, position_ms)| {
+                        format!(
+                            r#"{{"key":"{}","filename":"{name}","uploaded_at":"2026-12-28T15:30:00Z","position_ms":{position_ms},"duration_ms":120000,"completed":{},"last_played_at":null}}"#,
+                            upload_key(name),
+                            *position_ms == 120_000
+                        )
+                    })
+                    .collect();
+                Reply::Json(format!(
+                    r#"{{"uploads":[{}],"truncated":{}}}"#,
+                    uploads.join(","),
+                    self.truncated.get()
+                ))
+            }
+            ("POST", "/uploads") => {
+                let name = call.path.split_once("filename=").unwrap().1.to_owned();
+                if name.starts_with("refused") {
+                    return Reply::Refused("not today");
+                }
+                self.uploads.borrow_mut().push((name.clone(), 0));
+                Reply::Json(format!(
+                    r#"{{"key":"{}","filename":"{name}","uploaded_at":"2026-12-28T15:30:00Z"}}"#,
+                    upload_key(&name)
+                ))
+            }
+            ("DELETE", "/uploads") => {
+                if self.delete_status.get() != 200 {
+                    return Reply::Status(self.delete_status.get());
+                }
+                let key = urlencoding::decode(call.path.split_once("key=").unwrap().1).unwrap();
+                self.uploads
+                    .borrow_mut()
+                    .retain(|(name, _)| upload_key(name) != key);
+                Reply::ok()
+            }
+            ("GET", "/uploads/audio") => Reply::Audio(vec![1, 2, 3, 4], "audio/mpeg"),
+            ("GET", "/uploads/progress") => Reply::json(
+                r#"{"position_ms":30000,"duration_ms":120000,"completed":false,"last_played_at":null}"#,
+            ),
+            ("POST", "/uploads/progress") => Reply::ok(),
             ("GET", "/shows/stations") => Reply::json(
                 r#"{"stations":[{"id":"radio1","show_count":1},{"id":"radio2","show_count":0}]}"#,
             ),
@@ -132,7 +208,8 @@ impl Script {
 }
 
 struct Fixture {
-    _dir: TempDir,
+    dir: TempDir,
+    shell: Rc<FakeShell>,
     script: Rc<Script>,
     server: FakeServer,
     player: Rc<FakePlayer>,
@@ -149,6 +226,10 @@ impl Fixture {
             favorite_status: Cell::new(200),
             in_progress: RefCell::new(Vec::new()),
             completed: RefCell::new(Vec::new()),
+            uploads: RefCell::new(Vec::new()),
+            uploads_enabled: Cell::new(true),
+            truncated: Cell::new(false),
+            delete_status: Cell::new(200),
         });
         let answering = script.clone();
         let server = FakeServer::new(move |call| answering.answer(call));
@@ -183,15 +264,18 @@ impl Fixture {
             Duration::from_secs(3600),
             changes.clone(),
         );
+        let shell = Rc::new(FakeShell::default());
         let model = Model::new(
             auth.clone(),
             playback,
             player.clone(),
+            shell.clone(),
             changes,
             Duration::from_secs(3600),
         );
         Self {
-            _dir: dir,
+            dir,
+            shell,
             script,
             server,
             player,
@@ -241,6 +325,29 @@ impl Fixture {
                 && view.in_progress_section.phase != LoadPhase::Loading
         })
         .await
+    }
+
+    /// The uploads' page, with its list loaded.
+    async fn open_uploads(&self) -> ViewState {
+        self.home().await;
+        self.until("the way to the uploads", |view| view.header.has_uploads)
+            .await;
+        self.act(Action::OpenUploads);
+        self.until("the uploads", |view| {
+            view.page == Page::Uploads
+                && matches!(view.list.phase, LoadPhase::Ready | LoadPhase::Empty)
+        })
+        .await
+    }
+
+    /// Upload files of these names, as if chosen in the system's dialog.
+    fn upload(&self, names: &[&str]) {
+        let paths = names.iter().map(|name| {
+            let path = self.dir.path().join(name);
+            std::fs::write(&path, "sound").unwrap();
+            path
+        });
+        self.model.handle(Command::Upload(paths.collect()));
     }
 
     /// From home down to the one episode's page, with its details loaded.
@@ -602,5 +709,236 @@ fn signing_out_asks_first() {
             .await;
         assert_eq!(view.dialog.kind, DialogKind::None);
         assert!(!f.auth.is_authenticated());
+    });
+}
+
+#[test]
+fn a_server_without_uploads_shows_no_way_to_them() {
+    run(async {
+        let f = Fixture::new(true, true);
+        f.script.uploads_enabled.set(false);
+        f.home().await;
+        wait_until(
+            || !f.server.calls_to("GET", "/status").is_empty(),
+            "the server to be asked",
+        )
+        .await;
+        f.until("home", |view| !view.header.refreshing).await;
+        assert!(!f.view().header.has_uploads);
+        f.act(Action::OpenUploads);
+        assert_eq!(f.view().page, Page::Home);
+    });
+}
+
+#[test]
+fn uploads_are_listed_newest_first_with_how_far_each_was_listened_to() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![
+            ("old.m4a".to_owned(), 0),
+            ("half.ogg".to_owned(), 60_000),
+            ("done.mp3".to_owned(), 120_000),
+        ];
+        f.script.truncated.set(true);
+
+        let view = f.open_uploads().await;
+
+        assert_eq!(view.header.title, "Uploads");
+        assert!(view.uploads.truncated);
+        let titles: Vec<_> = view.rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["done.mp3", "half.ogg", "old.m4a"]);
+        for row in &view.rows {
+            assert!(row.caption.starts_with("Uploaded 2026-12-2"), "{row:?}");
+        }
+        assert!(view.rows[0].caption.ends_with("·  Completed"));
+        assert_eq!(view.rows[0].fraction, -1.0);
+        assert!(view.rows[1].caption.ends_with("·  1:00 / 2:00"));
+        assert_eq!(view.rows[1].fraction, 0.5);
+        assert!(!view.rows[2].caption.contains('·'));
+        assert_eq!(view.rows[2].fraction, -1.0);
+    });
+}
+
+#[test]
+fn files_are_uploaded_one_by_one_and_what_fails_says_why() {
+    run(async {
+        let f = Fixture::new(true, true);
+        let view = f.open_uploads().await;
+        assert_eq!(view.list.message, "Nothing uploaded yet.");
+        assert!(!view.confirm_close);
+
+        f.act(Action::ChooseUploads);
+        assert_eq!(f.shell.choices.get(), 1);
+        let gate = Gate::new();
+        let release = gate.clone();
+        f.server.hold(move |call| {
+            if call.method == "POST" {
+                release.passed()
+            } else {
+                Box::pin(async {})
+            }
+        });
+        std::fs::write(f.dir.path().join("empty.mp3"), "").unwrap();
+        f.upload(&["one.mp3", "two.M4A", "notes.txt", "refused.ogg"]);
+        f.model
+            .handle(Command::Upload(vec![f.dir.path().join("empty.mp3")]));
+        let view = f
+            .until("the first to be on its way", |view| {
+                view.sending[0].text == "Finishing…"
+            })
+            .await;
+        assert_eq!(view.sending.len(), 5);
+        assert_eq!(view.sending[1].text, "Waiting…");
+        assert!(view.sending[2].failed);
+        assert!(view.confirm_close);
+        // One at a time.
+        assert_eq!(f.server.calls_to("POST", "").len(), 1);
+
+        gate.open();
+        let view = f
+            .until("the uploads to end", |view| {
+                view.rows.len() == 2 && !view.confirm_close
+            })
+            .await;
+        let titles: Vec<_> = view.rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["two.M4A", "one.mp3"]);
+        let left: Vec<_> = view
+            .sending
+            .iter()
+            .map(|file| (file.name.as_str(), file.text.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                ("notes.txt", "Not a supported type (.m4a, .ogg, .mp3)."),
+                ("refused.ogg", "not today"),
+                ("empty.mp3", "The file is empty."),
+            ]
+        );
+
+        f.act_on(Action::DismissSending, view.sending[1].number);
+        assert_eq!(f.view().sending.len(), 2);
+    });
+}
+
+#[test]
+fn a_file_taken_off_while_it_is_sent_makes_way_for_the_next() {
+    run(async {
+        let f = Fixture::new(true, true);
+        f.open_uploads().await;
+        f.server.hold(|call| {
+            if call.path.ends_with("stuck.mp3") {
+                Box::pin(std::future::pending())
+            } else {
+                Box::pin(async {})
+            }
+        });
+        f.upload(&["stuck.mp3", "next.mp3"]);
+        let view = f
+            .until("the first to be on its way", |view| {
+                view.sending[0].text == "Finishing…"
+            })
+            .await;
+        // The window's own button asks first.
+        f.act(Action::AskQuit);
+        assert_eq!(f.view().dialog.title, "Quit while uploading?");
+        f.act(Action::DialogClose);
+        assert_eq!(f.shell.quits.get(), 0);
+
+        f.act_on(Action::DismissSending, view.sending[0].number);
+        let view = f
+            .until("the next", |view| {
+                view.rows.len() == 1 && view.sending.is_empty()
+            })
+            .await;
+        assert_eq!(view.rows[0].title, "next.mp3");
+
+        f.upload(&["stuck.mp3"]);
+        f.act(Action::AskQuit);
+        f.act(Action::DialogPrimary);
+        assert_eq!(f.shell.quits.get(), 1);
+
+        // Signed out, nothing is sent any more.
+        f.auth.logout();
+        assert!(!f.view().confirm_close);
+    });
+}
+
+#[test]
+fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![("memo.mp3".to_owned(), 0)];
+        f.open_uploads().await;
+
+        f.act_on(Action::OpenRow, 0);
+        let view = f
+            .until("the transport", |view| {
+                view.player.expanded && view.player.play_label == "Pause"
+            })
+            .await;
+        assert_eq!(view.player.show_name, "memo.mp3");
+        assert!(view.player.episode_line.starts_with("Uploaded 2026-12-2"));
+        assert_eq!(view.player.episode_title, "");
+        assert_eq!(view.player.format, "MP3");
+        assert_eq!(view.player.details_text, "Show Uploads");
+        assert!(!view.player.has_chapters);
+        assert!(f.server.calls_to("GET", "/chapter_summaries").is_empty());
+
+        // Paused and left: its row has the position it was left at.
+        f.player.elapsed.set(90.0);
+        f.act(Action::TogglePlayback);
+        f.act(Action::ShowTrackDetails);
+        let view = f
+            .until("the position", |view| {
+                view.page == Page::Uploads
+                    && view
+                        .rows
+                        .first()
+                        .is_some_and(|row| row.caption.ends_with("1:30 / 2:00"))
+            })
+            .await;
+        assert!(!view.player.expanded);
+        assert_eq!(view.rows[0].badge, "Now Playing");
+        assert_eq!(view.rows[0].fraction, 0.75);
+
+        // Its row opens the player again and starts nothing.
+        f.act_on(Action::OpenRow, 0);
+        assert!(f.view().player.expanded);
+        assert!(!f.player.is_playing());
+        assert_eq!(f.server.calls_to("GET", "progress").len(), 0);
+    });
+}
+
+#[test]
+fn an_upload_is_deleted_only_once_confirmed() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![("a.mp3".to_owned(), 0), ("b.mp3".to_owned(), 0)];
+        f.open_uploads().await;
+
+        f.act_on(Action::AskDeleteUpload, 0);
+        let view = f.view();
+        assert_eq!(view.dialog.title, "Delete this upload?");
+        assert!(view.dialog.message.starts_with("b.mp3\nUploaded 2026-"));
+        f.act(Action::DialogClose);
+        assert!(f.server.calls_to("DELETE", "").is_empty());
+
+        f.script.delete_status.set(502);
+        f.act_on(Action::AskDeleteUpload, 0);
+        f.act(Action::DialogPrimary);
+        let view = f
+            .until("the failure", |view| {
+                view.dialog.title == "Couldn't delete the upload"
+            })
+            .await;
+        assert_eq!(view.rows.len(), 2);
+        f.act(Action::DialogClose);
+
+        f.script.delete_status.set(200);
+        f.act_on(Action::AskDeleteUpload, 0);
+        f.act(Action::DialogPrimary);
+        let view = f.until("the row to go", |view| view.rows.len() == 1).await;
+        assert_eq!(view.rows[0].title, "a.mp3");
     });
 }

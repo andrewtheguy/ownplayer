@@ -10,9 +10,11 @@ pub mod format;
 pub mod library;
 pub mod panel;
 pub mod status;
+pub mod uploads;
 pub mod view;
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -22,9 +24,11 @@ use self::dialogs::{Dialog, Dialogs, Purpose};
 use self::library::{Library, Rail};
 use self::panel::Panel;
 use self::status::Status;
+use self::uploads::UploadQueue;
 use self::view::ViewState;
 use crate::audio_player::AudioPlayer;
 use crate::auth::{Auth, ConnectionMode};
+use crate::catalog::Track;
 use crate::changes::Changes;
 use crate::media_controls::RemoteCommand;
 use crate::playback::Playback;
@@ -43,6 +47,16 @@ pub enum Command {
         value: f32,
     },
     Remote(RemoteCommand),
+    /// The files chosen in the system's dialog, to be uploaded.
+    Upload(Vec<PathBuf>),
+}
+
+/// What the app asks of the system around its window.
+pub trait Shell {
+    /// Open the system's dialog to choose audio files, which are answered
+    /// with [`Command::Upload`].
+    fn choose_audio_files(&self);
+    fn quit(&self);
 }
 
 impl Command {
@@ -75,6 +89,8 @@ pub struct Model {
     library: Rc<Library>,
     panel: Rc<Panel>,
     status: Rc<Status>,
+    uploads: Rc<UploadQueue>,
+    shell: Rc<dyn Shell>,
     changes: Changes,
     edits_seen: Cell<u64>,
 }
@@ -84,15 +100,18 @@ impl Model {
         auth: Rc<Auth>,
         playback: Rc<Playback>,
         player: Rc<dyn AudioPlayer>,
+        shell: Rc<dyn Shell>,
         changes: Changes,
         refresh_interval: Duration,
     ) -> Self {
         let dialogs = Rc::new(Dialogs::new(changes.clone()));
+        let uploads = UploadQueue::new(auth.clone(), changes.clone());
         Self {
             library: Library::new(
                 auth.clone(),
                 playback.clone(),
                 dialogs.clone(),
+                uploads.clone(),
                 changes.clone(),
                 refresh_interval,
             ),
@@ -107,6 +126,8 @@ impl Model {
             playback,
             player,
             dialogs,
+            uploads,
+            shell,
             changes,
             edits_seen: Cell::new(0),
         }
@@ -138,6 +159,7 @@ impl Model {
         if gate == Gate::Login {
             // Signed out: nothing of the sign-in stays on screen.
             self.dialogs.close();
+            self.uploads.clear();
         }
         self.library.sync(gate == Gate::Main);
         self.panel.sync();
@@ -146,6 +168,12 @@ impl Model {
     pub fn handle(&self, command: Command) {
         match command {
             Command::Remote(remote) => self.handle_remote(remote),
+            // Chosen before a sign-out, they are nobody's.
+            Command::Upload(paths) => {
+                if self.auth.is_authenticated() {
+                    self.uploads.add(paths);
+                }
+            }
             Command::Ui {
                 action,
                 index,
@@ -225,6 +253,14 @@ impl Model {
             Action::RetrySummaries => library.retry_summaries(),
             Action::PlayEpisode => library.play_episode(),
             Action::MarkEpisodeCompleted => library.mark_episode_completed(),
+            Action::OpenUploads => {
+                if library.has_uploads() {
+                    library.open_uploads(false);
+                }
+            }
+            Action::ChooseUploads => self.shell.choose_audio_files(),
+            Action::DismissSending => self.uploads.dismiss(index as i32),
+            Action::AskDeleteUpload => library.ask_delete_upload(index),
 
             Action::Expand => playback.set_is_expanded(true),
             Action::Collapse => playback.set_is_expanded(false),
@@ -242,13 +278,15 @@ impl Model {
             Action::SkipForward => playback.skip(30.0),
             Action::Replay => playback.confirm_replay(),
             Action::MarkCompleted => playback.mark_completed(),
-            Action::ShowEpisodeDetails => {
-                if let (Some(episode), Some(show)) =
-                    (playback.current_episode(), playback.current_show())
-                {
-                    library.open_episode(episode, show, true);
-                    playback.set_is_expanded(false);
+            Action::ShowTrackDetails => {
+                match playback.current_track() {
+                    Some(Track::Episode { episode, show }) => {
+                        library.open_episode(episode, show, true);
+                    }
+                    Some(Track::Upload(_)) => library.open_uploads(true),
+                    None => return,
                 }
+                playback.set_is_expanded(false);
             }
             Action::ToggleSeekMode => panel.toggle_seek_mode(),
             Action::PreviousChapter => panel.step_chapter(-1),
@@ -280,6 +318,19 @@ impl Model {
                     close: "Cancel".to_owned(),
                 });
             }
+            Action::AskQuit => {
+                // Over any other: the window's own button asked.
+                self.dialogs.close();
+                self.dialogs.open(Dialog {
+                    purpose: Purpose::Quit,
+                    title: "Quit while uploading?".to_owned(),
+                    message: "Files are still being uploaded. What is not finished is lost."
+                        .to_owned(),
+                    primary: Some("Quit".to_owned()),
+                    secondary: None,
+                    close: "Keep Uploading".to_owned(),
+                });
+            }
             Action::DialogPrimary => match self.dialogs.current().map(|dialog| dialog.purpose) {
                 // Refresh leaves the Status dialog open.
                 Some(Purpose::Status) => self.status.refresh(),
@@ -290,6 +341,14 @@ impl Model {
                 Some(Purpose::RemoveInProgress(entry)) => {
                     self.dialogs.close();
                     library.remove_by_completing(entry);
+                }
+                Some(Purpose::DeleteUpload(upload)) => {
+                    self.dialogs.close();
+                    library.delete_upload(upload);
+                }
+                Some(Purpose::Quit) => {
+                    self.dialogs.close();
+                    self.shell.quit();
                 }
                 Some(Purpose::Alert) | None => self.dialogs.close(),
             },
@@ -375,6 +434,8 @@ impl Model {
         view.header.title = self.library.title().into();
         view.header.can_go_back = self.library.can_go_back();
         view.header.refreshing = self.library.is_refreshing();
+        view.header.has_uploads = self.library.has_uploads();
+        view.confirm_close = self.uploads.is_busy();
         self.library.view(&mut view, Utc::now());
         self.panel.view(&mut view);
 

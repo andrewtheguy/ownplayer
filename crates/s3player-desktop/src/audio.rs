@@ -1,6 +1,7 @@
-//! Decoding an episode's file: `.m4a` (AAC-LC) and `.ogg` (Opus), with seeking.
+//! Decoding a track's file: `.m4a` (AAC-LC), `.ogg` (Opus) and `.mp3`, with
+//! seeking.
 //!
-//! symphonia reads both containers and decodes AAC; Opus packets go to
+//! symphonia reads all three and decodes AAC and MP3; Opus packets go to
 //! libopus. Samples come out interleaved `f32` at the file's own rate, and a
 //! position is a count of frames from the start of what is heard: encoder
 //! delay and padding are never part of it.
@@ -10,7 +11,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, anyhow, bail};
-use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_OPUS};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
@@ -29,6 +30,9 @@ const OPUS_PREROLL_FRAMES: u64 = 3840;
 /// An AAC frame is built on the one before it, so the first one decoded after
 /// a jump is wrong: two frames are decoded and thrown away.
 const AAC_PREROLL_FRAMES: u64 = 2048;
+/// An MP3 frame can hold its sound in the 511 bytes before it, which is up to
+/// ten frames at the lowest bit rates, and is built on the one before it.
+const MP3_PREROLL_FRAMES: u64 = 11 * 1152;
 
 enum Codec {
     Symphonia(Box<dyn AudioDecoder>),
@@ -44,9 +48,11 @@ pub struct EpisodeDecoder {
     channels: usize,
     frames: u64,
     /// The frames the encoder put before the sound (AAC priming, Opus
-    /// pre-skip): what is decoded first and never heard. The reader's
-    /// timestamps count them, positions here do not.
+    /// pre-skip, MP3 delay): what is decoded first and never heard. Positions
+    /// here do not count them.
     delay: u64,
+    /// The reader's timestamp of the first frame decoded.
+    start: i64,
     preroll: u64,
     /// Interleaved samples of the last packet decoded.
     chunk: Vec<f32>,
@@ -65,7 +71,7 @@ impl EpisodeDecoder {
         if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(extension);
         }
-        let format = symphonia::default::get_probe()
+        let mut format = symphonia::default::get_probe()
             .probe(
                 &hint,
                 stream,
@@ -93,6 +99,19 @@ impl EpisodeDecoder {
         }
 
         let time_base = track.time_base.context("the track has no time base")?;
+        // The reader's count of what it gives, the delay with it.
+        let mut total = match (track.num_frames, track.duration) {
+            (Some(frames), _) => Some(frames),
+            (None, Some(duration)) => {
+                let time = time_base
+                    .calc_duration(duration)
+                    .context("the track is too long")?;
+                let rate = params.sample_rate.context("unknown sample rate")?;
+                Some((time.as_secs_f64() * f64::from(rate)).round() as u64)
+            }
+            (None, None) => None,
+        };
+        let mut start = 0;
         let (codec, rate, preroll, delay) = if params.codec == CODEC_ID_OPUS {
             // The reader gives the pre-skip of `OpusHead` and trims nothing.
             let delay = u64::from(track.delay.unwrap_or(0));
@@ -102,6 +121,26 @@ impl EpisodeDecoder {
                 OPUS_PREROLL_FRAMES,
                 delay,
             )
+        } else if params.codec == CODEC_ID_MP3 {
+            // Left to itself the decoder cuts what is past the length the
+            // reader states, which can be a guess.
+            let options = AudioDecoderOptions::default().gapless(false);
+            let decoder = symphonia::default::get_codecs()
+                .make_audio_decoder(params, &options)
+                .map_err(|e| anyhow!("no decoder for this audio: {e}"))?;
+            let rate = params.sample_rate.context("unknown sample rate")?;
+            match track.delay {
+                // The encoder's header: the reader counts from the sound.
+                Some(delay) => {
+                    start = -i64::from(delay);
+                    total = total.map(|frames| frames + u64::from(delay));
+                }
+                // Without one the reader guesses the length from the first
+                // frames, wrongly at a varying bit rate: they are counted.
+                None => total = Some(count_frames(format.as_mut())?),
+            }
+            let delay = start.unsigned_abs();
+            (Codec::Symphonia(decoder), rate, MP3_PREROLL_FRAMES, delay)
         } else {
             let decoder = symphonia::default::get_codecs()
                 .make_audio_decoder(params, &AudioDecoderOptions::default())
@@ -114,18 +153,8 @@ impl EpisodeDecoder {
             (Codec::Symphonia(decoder), rate, AAC_PREROLL_FRAMES, delay)
         };
 
-        // A file whose length is unknown cannot be scrubbed or resumed. The
-        // reader's count has the delay in it.
-        let total = match (track.num_frames, track.duration) {
-            (Some(frames), _) => frames,
-            (None, Some(duration)) => {
-                let time = time_base
-                    .calc_duration(duration)
-                    .context("the track is too long")?;
-                (time.as_secs_f64() * f64::from(rate)).round() as u64
-            }
-            (None, None) => bail!("the file does not say how long it is"),
-        };
+        // A file whose length is unknown cannot be scrubbed or resumed.
+        let total = total.context("the file does not say how long it is")?;
         let frames = total
             .checked_sub(delay)
             .context("the file is shorter than its own lead-in")?;
@@ -139,6 +168,7 @@ impl EpisodeDecoder {
             channels,
             frames,
             delay,
+            start,
             preroll,
             chunk: Vec::new(),
             discard: delay,
@@ -256,14 +286,33 @@ impl EpisodeDecoder {
         let seconds = frame as f64 / f64::from(self.rate);
         let ticks =
             seconds * f64::from(self.time_base.denom.get()) / f64::from(self.time_base.numer.get());
-        Timestamp::new(ticks.round() as i64)
+        Timestamp::new(ticks.round() as i64 + self.start)
     }
 
     fn ts_to_frame(&self, ts: Timestamp) -> u64 {
-        let seconds = ts.get().max(0) as f64 * f64::from(self.time_base.numer.get())
+        let seconds = (ts.get() - self.start).max(0) as f64 * f64::from(self.time_base.numer.get())
             / f64::from(self.time_base.denom.get());
         (seconds * f64::from(self.rate)).round() as u64
     }
+}
+
+/// The frames of an MP3 file, from the header of every packet: its time base
+/// is one frame. Goes back to the start of the file.
+fn count_frames(format: &mut dyn FormatReader) -> anyhow::Result<u64> {
+    let mut frames = 0;
+    let mut track_id = 0;
+    while let Some(packet) = format
+        .next_packet()
+        .map_err(|e| anyhow!("cannot read the file: {e}"))?
+    {
+        frames += packet.block_dur().get();
+        track_id = packet.track_id;
+    }
+    let ts = Timestamp::ZERO;
+    format
+        .seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id })
+        .map_err(|e| anyhow!("cannot go back to the start of the file: {e}"))?;
+    Ok(frames)
 }
 
 fn new_opus(channels: usize) -> anyhow::Result<opus::Decoder> {
@@ -357,7 +406,7 @@ fn find_box<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 /// The recordings the tests play: three seconds of a tone that steps up each
-/// second (300 Hz, 500 Hz, 700 Hz), as AAC and as Opus.
+/// second (300 Hz, 500 Hz, 700 Hz), as AAC, as Opus and as MP3.
 #[cfg(test)]
 pub(crate) mod testdata {
     use std::path::PathBuf;
@@ -370,6 +419,10 @@ pub(crate) mod testdata {
 
     pub fn opus() -> PathBuf {
         file("steps.ogg")
+    }
+
+    pub fn mp3() -> PathBuf {
+        file("steps.mp3")
     }
 
     fn file(name: &str) -> PathBuf {
@@ -400,7 +453,7 @@ pub(crate) mod testdata {
 mod tests {
     use std::path::Path;
 
-    use super::testdata::{SECONDS, aac, level, opus, pitch};
+    use super::testdata::{SECONDS, aac, level, mp3, opus, pitch};
     use super::*;
 
     /// Decode `frames` frames from where the decoder is.
@@ -425,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_file_decodes_to_exactly_what_was_encoded() {
-        for path in [aac(), opus()] {
+        for path in [aac(), opus(), mp3()] {
             let (decoder, samples) = decode_all(&path);
             let (rate, channels) = (decoder.rate(), decoder.channels());
 
@@ -447,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_seek_lands_on_the_frame_asked_for() {
-        for path in [aac(), opus()] {
+        for path in [aac(), opus(), mp3()] {
             let (mut decoder, straight) = decode_all(&path);
             let (rate, channels) = (u64::from(decoder.rate()), decoder.channels());
 
@@ -495,7 +548,7 @@ mod tests {
 
     #[test]
     fn a_seek_near_the_end_plays_what_is_left_and_no_more() {
-        for path in [aac(), opus()] {
+        for path in [aac(), opus(), mp3()] {
             let mut decoder = EpisodeDecoder::open(&path).unwrap();
             let channels = decoder.channels();
             let left = 48;
@@ -509,6 +562,52 @@ mod tests {
             decoder.seek(decoder.frames()).unwrap();
             assert!(decoder.next_chunk().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn an_mp3_without_its_encoders_header_is_measured_by_its_frames() {
+        let file = std::fs::read(mp3()).unwrap();
+        // Everything from the first frame that holds sound: the tag and the
+        // frame with the header are what is before it.
+        let header = file.windows(4).position(|w| w == b"Info").unwrap();
+        let sync = &[0xff, 0xfb];
+        let first = header + file[header..].windows(2).position(|w| w == sync).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bare.mp3");
+        std::fs::write(&path, &file[first..]).unwrap();
+
+        let (mut decoder, samples) = decode_all(&path);
+        assert_eq!(decoder.frames() % 1152, 0);
+        // What the encoder put around the sound is heard, but no more.
+        let extra = decoder.frames() - SECONDS * u64::from(decoder.rate());
+        assert!(extra < 4 * 1152, "{extra} frames too long");
+        assert_eq!(samples.len(), decoder.frames() as usize);
+
+        decoder.seek(decoder.frames() - 100).unwrap();
+        assert_eq!(decode(&mut decoder, u64::MAX).len(), 100);
+    }
+
+    #[test]
+    fn an_mp3_with_a_large_cover_opens() {
+        let file = std::fs::read(mp3()).unwrap();
+        // An ID3v2.4 tag of one 4 MB picture, its sizes 7 bits to a byte.
+        let size = |n: usize| [n >> 21, n >> 14, n >> 7, n].map(|b| (b & 0x7f) as u8);
+        let mut picture = b"\0image/jpeg\0\x03\0".to_vec();
+        picture.resize(4 << 20, 0xff);
+        let mut tagged = b"ID3\x04\0\0".to_vec();
+        tagged.extend(size(picture.len() + 10));
+        tagged.extend(b"APIC");
+        tagged.extend(size(picture.len()));
+        tagged.extend([0, 0]);
+        tagged.extend(picture);
+        tagged.extend(file);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cover.mp3");
+        std::fs::write(&path, tagged).unwrap();
+
+        let (decoder, samples) = decode_all(&path);
+        assert_eq!(decoder.frames(), SECONDS * u64::from(decoder.rate()));
+        assert_eq!(samples.len(), decoder.frames() as usize);
     }
 
     #[test]
