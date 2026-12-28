@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end scenarios for the desktop app: the real window, a real server.
+"""End-to-end scenarios for the desktop client: the real window, a real server.
 
     scenario.py smoke|library|all --app PATH --api URL
         [--mode url|p2p] [--host URL] [--server-id ID] [--password PW]

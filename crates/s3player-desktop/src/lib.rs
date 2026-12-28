@@ -1,4 +1,4 @@
-//! The s3player desktop app: everything but the window.
+//! The s3player desktop client: everything but the window.
 //!
 //! The sign-in ([`auth`]) and the player ([`playback`]) live on one thread,
 //! the core's, and are not `Send`: their state is in cells, and what they

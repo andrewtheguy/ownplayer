@@ -9,7 +9,7 @@ members = ["crates/s3player-p2p", "crates/s3player-desktop"]
 # crate too.
 default-members = [".", "crates/s3player-p2p"]
 
-# The release's version: of the server and of the desktop app, which are
+# The release's version: of the server and of the desktop client, which are
 # released together (.github/workflows/release.yml reads it here).
 [workspace.package]
 version = "0.1.0"

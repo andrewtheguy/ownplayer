@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mac_runner:
-        description: "Runner for the macOS build: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        description: "Runner for the macOS and iOS builds: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
         type: choice
         options:
           - macvm
@@ -144,7 +144,7 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-            arch: x86_64
+            arch: amd64
           - runner: ubuntu-26.04-arm
             arch: arm64
 
@@ -176,66 +176,13 @@ jobs:
         run: cargo build --release --locked -p s3player
 
       - name: Rename binary
-        run: mv target/release/s3player target/release/s3player-linux-${{ matrix.arch }}
+        run: mv target/release/s3player target/release/s3player-server-linux-${{ matrix.arch }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-linux-${{ matrix.arch }}
-          path: target/release/s3player-linux-${{ matrix.arch }}
-
-  build-server-macos:
-    needs: [prepare, build-frontend]
-    strategy:
-      matrix:
-        include:
-          # The organization's macvm runner group takes only this file as it is
-          # on main: a prerelease from another branch picks macos-latest.
-          - runner: ${{ inputs.mac_runner }}
-            arch: arm64
-
-    runs-on: ${{ matrix.runner }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Download frontend
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-dist
-          path: tmp/frontend-dist
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
-
-      - name: Restore the cargo target dir (self-hosted runner, restic)
-        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
-        # runners cannot reach the LAN restic repository: devtools'
-        # claude/github-runners.md, "Build cache".
-        if: runner.environment == 'self-hosted'
-        run: gha-cargo-cache restore release-macos-${{ matrix.arch }}
-
-      - name: Build
-        env:
-          S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
-        # The server alone: the workspace's default members also hold the
-        # app's P2P core, which build-ios-core builds for its own targets.
-        run: cargo build --release --locked -p s3player
-
-      - name: Rename binary
-        run: mv target/release/s3player target/release/s3player-macos-${{ matrix.arch }}
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: s3player-macos-${{ matrix.arch }}
-          path: target/release/s3player-macos-${{ matrix.arch }}
-
-      - name: Save the cargo target dir (self-hosted runner, restic)
-        if: success() && runner.environment == 'self-hosted'
-        run: gha-cargo-cache save release-macos-${{ matrix.arch }}
+          name: s3player-server-linux-${{ matrix.arch }}
+          path: target/release/s3player-server-linux-${{ matrix.arch }}
 
   # The P2P client core the iOS app links (../s3player-apple pins this asset
   # by URL and checksum): crates/s3player-p2p for iOS and the iOS Simulator,
@@ -253,6 +200,9 @@ jobs:
         if: runner.environment == 'github-hosted'
 
       - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
         if: runner.environment == 'self-hosted'
         run: gha-cargo-cache restore release-apple
 
@@ -277,9 +227,9 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-apple
 
-  # The desktop app for macOS (crates/s3player-desktop): a disk image, signed
+  # The desktop client for macOS (crates/s3player-desktop): a disk image, signed
   # with Developer ID, notarized and stapled.
-  build-desktop-macos:
+  build-desktop-client-macos:
     needs: prepare
     runs-on: ${{ inputs.mac_runner }}
 
@@ -344,16 +294,16 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-desktop-macos-arm64
-          path: dist/macos/s3player-desktop-macos-arm64.dmg
+          name: s3player-desktop-client-macos-arm64
+          path: dist/macos/s3player-desktop-client-macos-arm64.dmg
 
       - name: Save the cargo target dir (self-hosted runner, restic)
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-desktop-macos-arm64
 
-  # The desktop app for Windows: an installer. Unsigned: SmartScreen says
+  # The desktop client for Windows: an installer. Unsigned: SmartScreen says
   # "unknown publisher" before it runs.
-  build-desktop-windows:
+  build-desktop-client-windows:
     needs: prepare
     runs-on: windows-latest
 
@@ -382,16 +332,16 @@ jobs:
           cargo binstall -y --force cargo-packager@0.11.8
           cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
           cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
-          Move-Item target/x86_64-pc-windows-msvc/release/*.msi s3player-desktop-windows-amd64.msi
+          Move-Item target/x86_64-pc-windows-msvc/release/*.msi s3player-desktop-client-windows-amd64.msi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-desktop-windows-amd64
-          path: s3player-desktop-windows-amd64.msi
+          name: s3player-desktop-client-windows-amd64
+          path: s3player-desktop-client-windows-amd64.msi
 
   release:
-    needs: [prepare, build-server-linux, build-server-macos, build-ios-core, build-desktop-macos, build-desktop-windows]
+    needs: [prepare, build-server-linux, build-ios-core, build-desktop-client-macos, build-desktop-client-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -400,6 +350,10 @@ jobs:
           path: artifacts
           pattern: s3player-*
           merge-multiple: true
+
+      - name: Compress the server binaries
+        # The installers and the xcframework's zip go up as built.
+        run: gzip artifacts/s3player-server-*
 
       - name: List artifacts
         run: ls -la artifacts/
@@ -427,7 +381,7 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-            arch: x86_64
+            arch: amd64
           - runner: ubuntu-26.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
@@ -440,13 +394,13 @@ jobs:
       - name: Download the release binary
         uses: actions/download-artifact@v8
         with:
-          name: s3player-linux-${{ matrix.arch }}
+          name: s3player-server-linux-${{ matrix.arch }}
           path: tmp/bin
 
       - name: Stage the binary in the build context
         run: |
           # The runtime-prebuilt stage copies ./s3player from the context root.
-          cp "tmp/bin/s3player-linux-${{ matrix.arch }}" s3player
+          cp "tmp/bin/s3player-server-linux-${{ matrix.arch }}" s3player
           chmod +x s3player
 
       - uses: docker/login-action@v4
@@ -492,7 +446,7 @@ jobs:
           # in containerd's store pushes one, the image beside its build
           # attestation.
           docker buildx imagetools create --tag "${GHCR_IMAGE}:${TAG}" \
-            "${GHCR_IMAGE}:${TAG}-x86_64" \
+            "${GHCR_IMAGE}:${TAG}-amd64" \
             "${GHCR_IMAGE}:${TAG}-arm64"
 
       # A prerelease is never `latest`: it is built off a non-main branch.
@@ -502,5 +456,5 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           docker buildx imagetools create --tag "${GHCR_IMAGE}:latest" \
-            "${GHCR_IMAGE}:${TAG}-x86_64" \
+            "${GHCR_IMAGE}:${TAG}-amd64" \
             "${GHCR_IMAGE}:${TAG}-arm64"

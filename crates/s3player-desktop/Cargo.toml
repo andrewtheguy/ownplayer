@@ -3,7 +3,7 @@ name = "s3player-desktop"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "The s3player desktop app (macOS, Windows, Linux)"
+description = "The s3player desktop client (macOS, Windows, Linux)"
 
 # What `cargo packager` makes of it: build-macos-dmg.sh, and the .msi of
 # .github/workflows/release.yml.

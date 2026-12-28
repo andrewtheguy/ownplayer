@@ -1,4 +1,4 @@
-# The desktop app
+# The desktop client
 
 `crates/s3player-desktop` is the player for macOS and Windows: one Rust app
 with a [Slint](https://slint.dev) window. It also runs on Linux, which is
@@ -132,8 +132,8 @@ dev stack only.
 
 ## Packages
 
-The release workflow publishes `s3player-desktop-macos-arm64.dmg` and
-`s3player-desktop-windows-amd64.msi` with the server, under the same version
+The release workflow publishes `s3player-desktop-client-macos-arm64.dmg` and
+`s3player-desktop-client-windows-amd64.msi` with the server, under the same version
 (`[workspace.package]` in the root `Cargo.toml`). Both are made with
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
 (`[package.metadata.packager]` in the crate's `Cargo.toml`).
@@ -173,7 +173,7 @@ xcrun notarytool store-credentials <profile> --key AuthKey_XXXX.p8 --key-id <KEY
 
 `--skip-notarize` signs only and `--unsigned` does neither; Gatekeeper blocks a
 downloaded copy of either. The result is
-`dist/macos/s3player-desktop-macos-arm64.dmg`.
+`dist/macos/s3player-desktop-client-macos-arm64.dmg`.
 
 The release workflow reads five organization secrets, shared with
 `s3player-apple`. Its first job imports the certificate and has Apple check the
@@ -195,6 +195,6 @@ compiled.
 To check an image:
 
 ```
-spctl -a -t open --context context:primary-signature -vv s3player-desktop-macos-arm64.dmg
-xcrun stapler validate s3player-desktop-macos-arm64.dmg
+spctl -a -t open --context context:primary-signature -vv s3player-desktop-client-macos-arm64.dmg
+xcrun stapler validate s3player-desktop-client-macos-arm64.dmg
 ```
