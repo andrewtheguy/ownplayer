@@ -13,10 +13,9 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 
-use anyhow::{Context, bail};
 pub use iroh;
 use iroh::address_lookup::{DnsAddressLookup, PkarrResolver};
-use iroh::endpoint::{BindOpts, default_relay_mode, presets};
+use iroh::endpoint::{BindError, BindOpts, InvalidSocketAddr, default_relay_mode, presets};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 
 pub mod client;
@@ -35,25 +34,40 @@ pub fn install_crypto_provider() {
     let _ = Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
 }
 
+/// Why [`parse_endpoint_id`] refused a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParseEndpointIdError {
+    /// It has another length than an endpoint ID's.
+    #[error("an endpoint ID is 64 hex characters, got {length}")]
+    Length { length: usize },
+    /// It has the length, but is not hex, or not a public key.
+    #[error("not a valid endpoint ID (64 hex characters)")]
+    Invalid,
+}
+
 /// Parse an endpoint ID as iroh prints it: 64 hex characters. iroh accepts
 /// only lowercase hex, so the input is lowercased first.
-pub fn parse_endpoint_id(text: &str) -> anyhow::Result<EndpointId> {
+pub fn parse_endpoint_id(text: &str) -> Result<EndpointId, ParseEndpointIdError> {
     let text = text.trim().to_ascii_lowercase();
     if text.len() != 64 {
-        bail!("an endpoint ID is 64 hex characters, got {}", text.len());
+        return Err(ParseEndpointIdError::Length { length: text.len() });
     }
-    text.parse()
-        .ok()
-        .context("not a valid endpoint ID (64 hex characters)")
+    text.parse().map_err(|_| ParseEndpointIdError::Invalid)
 }
+
+/// [`parse_secret_key`] was given something else than 64 hex characters. It
+/// says no more, so that nothing of a mistyped key ends up in a log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not a valid secret key (64 hex characters)")]
+#[non_exhaustive]
+pub struct ParseSecretKeyError;
 
 /// Parse a secret key from the 64 hex characters [`secret_key_to_string`]
 /// writes.
-pub fn parse_secret_key(text: &str) -> anyhow::Result<SecretKey> {
+pub fn parse_secret_key(text: &str) -> Result<SecretKey, ParseSecretKeyError> {
     let mut bytes = [0u8; 32];
-    hex::decode_to_slice(text.trim(), &mut bytes)
-        .ok()
-        .context("not a valid secret key (64 hex characters)")?;
+    hex::decode_to_slice(text.trim(), &mut bytes).map_err(|_| ParseSecretKeyError)?;
     Ok(SecretKey::from_bytes(&bytes))
 }
 
@@ -86,6 +100,8 @@ pub enum Role {
     Client,
 }
 
+/// What [`bind_endpoint`] makes an endpoint from.
+#[derive(Clone, Debug)]
 pub struct EndpointConfig {
     pub role: Role,
     /// The endpoint's identity: its public half is the endpoint ID.
@@ -98,7 +114,20 @@ pub struct EndpointConfig {
     pub bind_port: Option<u16>,
 }
 
-pub async fn bind_endpoint(config: EndpointConfig) -> anyhow::Result<Endpoint> {
+/// Why [`bind_endpoint`] made no endpoint.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum BindEndpointError {
+    /// iroh refused the address of [`EndpointConfig::bind_port`].
+    #[error("invalid bind address")]
+    Address(#[source] InvalidSocketAddr),
+    /// iroh could not bind the endpoint: the port is taken, for one.
+    #[error("failed to bind the endpoint")]
+    Bind(#[source] BindError),
+}
+
+/// Bind an iroh endpoint for `config`'s role. It contacts no peer.
+pub async fn bind_endpoint(config: EndpointConfig) -> Result<Endpoint, BindEndpointError> {
     let mut builder = match (config.role, config.relay) {
         (_, false) => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
         (Role::Server, true) => Endpoint::builder(presets::N0),
@@ -118,12 +147,12 @@ pub async fn bind_endpoint(config: EndpointConfig) -> anyhow::Result<Endpoint> {
         // stays optional, as it is in iroh's default, for hosts without it.
         builder = builder
             .bind_addr(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))
-            .context("invalid bind address")?
+            .map_err(BindEndpointError::Address)?
             .bind_addr_with_opts(
                 SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0),
                 BindOpts::default().set_is_required(false),
             )
-            .context("invalid bind address")?;
+            .map_err(BindEndpointError::Address)?;
     }
     #[cfg(not(target_os = "ios"))]
     if config.mdns != Mdns::Off {
@@ -132,7 +161,7 @@ pub async fn bind_endpoint(config: EndpointConfig) -> anyhow::Result<Endpoint> {
                 .advertise(config.mdns == Mdns::Advertise),
         );
     }
-    builder.bind().await.context("failed to bind the endpoint")
+    builder.bind().await.map_err(BindEndpointError::Bind)
 }
 
 #[cfg(test)]
@@ -147,9 +176,33 @@ mod tests {
         assert_eq!(parse_endpoint_id(&text).unwrap(), id);
         assert_eq!(parse_endpoint_id(&text.to_uppercase()).unwrap(), id);
         assert_eq!(parse_endpoint_id(&format!("  {text}\n")).unwrap(), id);
-        for bad in ["", "abc", &text[1..], &format!("{text}0"), &"z".repeat(64)] {
-            assert!(parse_endpoint_id(bad).is_err(), "{bad}");
+        for bad in ["", "abc", &text[1..], &format!("{text}0")] {
+            assert_eq!(
+                parse_endpoint_id(bad),
+                Err(ParseEndpointIdError::Length { length: bad.len() })
+            );
         }
+        assert_eq!(
+            parse_endpoint_id(&"z".repeat(64)),
+            Err(ParseEndpointIdError::Invalid)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_a_bind_error_that_keeps_its_cause() {
+        let taken = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let error = bind_endpoint(EndpointConfig {
+            role: Role::Client,
+            secret_key: SecretKey::generate(),
+            mdns: Mdns::Off,
+            relay: false,
+            bind_port: Some(taken.local_addr().unwrap().port()),
+        })
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, BindEndpointError::Bind(_)), "{error:?}");
+        assert!(std::error::Error::source(&error).is_some());
     }
 
     #[tokio::test]

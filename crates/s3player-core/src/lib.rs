@@ -4,6 +4,10 @@
 //! Every client links this crate, the iOS app included, so nothing only one
 //! side needs belongs here: no web server, database or S3 on the one hand, no
 //! window or audio on the other.
+//!
+//! Its errors are typed, each function's its own: `Display` says what failed,
+//! and what caused it is the error's `source`, so a caller that wants the
+//! whole story prints the chain.
 
 #[cfg(any(target_os = "ios", test))]
 pub mod ffi;

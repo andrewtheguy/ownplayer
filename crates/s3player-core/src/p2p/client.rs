@@ -15,14 +15,13 @@ use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use super::paths::{ConnPath, connection_paths};
-use super::{ALPN, EndpointConfig, Mdns, Role, bind_endpoint};
+use super::{ALPN, BindEndpointError, EndpointConfig, Mdns, Role, bind_endpoint};
 
 /// Dialing the server.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -30,6 +29,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// of each waiting out a dial of its own.
 const REDIAL_PAUSE: Duration = Duration::from_secs(2);
 
+/// What [`Session::start`] makes a session from.
+#[derive(Clone, Debug)]
 pub struct ClientConfig {
     /// The server's endpoint ID, with addresses only in tests: a real client
     /// finds the server through n0's address lookup, and mDNS when `mdns`
@@ -70,6 +71,21 @@ pub struct Snapshot {
     pub previous_connected_for: Option<Duration>,
 }
 
+/// Why [`Session::start`] started no session. That the server cannot be
+/// reached is not among them: see [`State::Unreachable`].
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// The loopback listener the app sends its requests to.
+    #[error("failed to bind the loopback listener")]
+    Listener(#[source] std::io::Error),
+    /// The iroh endpoint.
+    #[error(transparent)]
+    Endpoint(#[from] BindEndpointError),
+}
+
+/// A running bridge to one server. [`Session::stop`] ends it; dropping it
+/// does not.
 pub struct Session {
     inner: Arc<Inner>,
     port: u16,
@@ -113,11 +129,14 @@ struct Link {
 }
 
 impl Session {
-    pub async fn start(config: ClientConfig) -> anyhow::Result<Self> {
+    /// Bind the loopback listener and the iroh endpoint. The server is not
+    /// contacted yet: requests connect on demand, and
+    /// [`Self::wait_connected`] does it now.
+    pub async fn start(config: ClientConfig) -> Result<Self, StartError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
-            .context("failed to bind the loopback listener")?;
-        let port = listener.local_addr()?.port();
+            .map_err(StartError::Listener)?;
+        let port = listener.local_addr().map_err(StartError::Listener)?.port();
         let endpoint = bind_endpoint(EndpointConfig {
             role: Role::Client,
             secret_key: config.secret_key,
@@ -149,6 +168,7 @@ impl Session {
         self.port
     }
 
+    /// Where the connection stands, without waiting.
     pub fn state(&self) -> State {
         self.inner.state()
     }
