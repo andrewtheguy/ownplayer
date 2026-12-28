@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Visual C++ runtime (VCRUNTIME140.dll), which the app needs and Windows
+     does not have. Where it is missing, or older than the one carried here,
+     Microsoft's own installer for it opens once the user has pressed Install,
+     and asks them. Windows Installer runs one installation at a time, so this
+     comes before the app's own begins. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <Property Id="VCRUNTIME">
+            <!-- Such as v14.51.36247.00. -->
+            <RegistrySearch Id="VcRuntimeVersion" Root="HKLM" Win64="yes" Type="raw"
+                            Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Version" />
+        </Property>
+        <!-- vc_redist.x64.exe, and below its version (14.52): docs/desktop.md,
+             "Packages". The packager passes on only variables whose names begin
+             like these. -->
+        <Binary Id="VcRedist" SourceFile="$(env.CARGO_PACKAGER_VC_REDIST)" />
+        <CustomAction Id="InstallVcRuntime" BinaryKey="VcRedist" ExeCommand="/install /norestart" Return="check" />
+        <!-- Instead of "There is a problem with this Windows Installer package". -->
+        <UI>
+            <Error Id="1722">s3player needs the Visual C++ runtime. If you cancelled its setup, run this installer again. If it asked for a restart, restart first.</Error>
+        </UI>
+        <InstallUISequence>
+            <Custom Action="InstallVcRuntime" Before="ExecuteAction"><![CDATA[NOT (VCRUNTIME >= "v$(env.CARGO_PACKAGER_VC_VERSION)") AND NOT Installed]]></Custom>
+        </InstallUISequence>
+    </Fragment>
+</Wix>

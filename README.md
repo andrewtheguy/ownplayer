@@ -65,7 +65,7 @@ its command is `s3player server`, overridable at run time (e.g. `s3player index`
 
 Besides the web UI the server embeds, there are two native players:
 
-- The **desktop app** for macOS and Windows, in this repository
+- The **desktop client** for macOS and Windows, in this repository
   (`crates/s3player-desktop`, Rust with a [Slint](https://slint.dev) window).
   Each release has its `.dmg` (signed and notarized) and its `.msi`. See
   [docs/desktop.md](docs/desktop.md).
@@ -98,7 +98,7 @@ still what protects the server.
 
 The server needs outbound internet access, to register with n0's public relays
 and address lookup. It also announces itself over mDNS, for a client on the
-same network to find it with no relay, as the desktop app does; iOS does not
+same network to find it with no relay, as the desktop client does; iOS does not
 allow an app mDNS without a special entitlement, so the iOS app always uses
 the address lookup.
 In a container, mDNS only works with host networking.
@@ -146,14 +146,15 @@ UI, run it with `DEV_STACK_PORT=8000`, where `bun run dev` expects the backend.
 ## Releases
 
 Releases are cut manually: bump `version` under `[workspace.package]` in
-`Cargo.toml` (the server's and the desktop app's), run `cargo check`
+`Cargo.toml` (the server's and the desktop client's), run `cargo check`
 so `Cargo.lock` picks it up, commit both, merge to `main`,
 then run the **Release** workflow (`.github/workflows/release.yml`) from the
 Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
-the frontend once, builds Linux (x86_64, arm64) and macOS (arm64) binaries,
-publishes them as a GitHub release together with the desktop app
-(`s3player-desktop-macos-arm64.dmg`, signed and notarized, and
-`s3player-desktop-windows-amd64.msi`; see [docs/desktop.md](docs/desktop.md))
+the frontend once, builds the server for Linux
+(`s3player-server-linux-amd64.gz` and `s3player-server-linux-arm64.gz`; after
+`gunzip`, `chmod +x`), publishes it as a GitHub release together with the desktop client
+(`s3player-desktop-client-macos-arm64.dmg`, signed and notarized, and
+`s3player-desktop-client-windows-amd64.msi`; see [docs/desktop.md](docs/desktop.md))
 and the iOS app's P2P core
 (`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
 multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
@@ -162,7 +163,7 @@ marks the release as a prerelease and skips the `latest` image tag.
 The run starts by checking the macOS signing certificate and notarization key
 with Apple, so a bad one stops it before anything is built.
 
-The macOS and Apple-core builds run on the organization's self-hosted `macvm` runners by
+The macOS desktop and iOS core builds run on the organization's self-hosted `macvm` runners by
 default. Pick `mac_runner` = `macos-latest` when starting the run to use
 GitHub's Macs instead: when the self-hosted runners are down, and for a run
 from a branch other than `main`, which the `macvm` runner group does not serve.

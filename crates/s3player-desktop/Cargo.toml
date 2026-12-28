@@ -3,7 +3,7 @@ name = "s3player-desktop"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "The s3player desktop app (macOS, Windows, Linux)"
+description = "The s3player desktop client (macOS, Windows, Linux)"
 
 # What `cargo packager` makes of it: build-macos-dmg.sh, and the .msi of
 # .github/workflows/release.yml.
@@ -11,6 +11,10 @@ description = "The s3player desktop app (macOS, Windows, Linux)"
 product-name = "s3player"
 identifier = "andrewtheguy.s3player.desktop"
 icons = ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
+
+[package.metadata.packager.wix]
+fragment-paths = ["windows/vc-runtime.wxs"]
+custom-action-refs = ["InstallVcRuntime"]
 
 [features]
 # Lets the end-to-end scenario scripts (scripts/desktop) drive the window:

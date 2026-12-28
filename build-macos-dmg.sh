@@ -6,7 +6,7 @@ usage() {
 Usage:
   ./build-macos-dmg.sh [options] [TARGET]
 
-Builds the desktop app's drag-to-Applications disk image into dist/macos, signed
+Builds the desktop client's drag-to-Applications disk image into dist/macos, signed
 with Developer ID, notarized by Apple and stapled, so that it opens on any Mac
 without a Gatekeeper warning. TARGET is a Rust target triple
 (aarch64-apple-darwin); the host's by default.
@@ -182,7 +182,7 @@ if [[ "$NOTARIZE" -eq 1 ]]; then
 fi
 
 OUT_DIR="dist/macos"
-DMG="$OUT_DIR/s3player-desktop-macos-$ARCH.dmg"
+DMG="$OUT_DIR/s3player-desktop-client-macos-$ARCH.dmg"
 mkdir -p "$OUT_DIR"
 rm -f "$DMG"
 

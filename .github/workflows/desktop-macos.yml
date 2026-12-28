@@ -1,13 +1,10 @@
-name: Desktop macOS
+name: Desktop client macOS
 
-# The desktop app's lint and tests on a Mac, as ci.yml's `desktop` job runs
-# them on Linux and Windows. Apart from it because this runs on the
-# organization's own Macs (`macvm`), which a workflow that runs on pull
-# requests must never do in a public repository. So: after a merge to main, or
-# by hand.
+# The desktop client's lint and tests on a Mac, as ci.yml's `desktop` job runs
+# them on Linux and Windows. By hand only, and apart from ci.yml because this
+# runs on the organization's own Macs (`macvm`), which take only workflows as
+# they are on main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       mac_runner:
@@ -23,8 +20,7 @@ permissions:
 
 jobs:
   desktop:
-    # A push has no inputs.
-    runs-on: ${{ inputs.mac_runner || 'macvm' }}
+    runs-on: ${{ inputs.mac_runner }}
     steps:
       - uses: actions/checkout@v7
 

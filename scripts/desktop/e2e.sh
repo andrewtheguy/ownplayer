@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# The desktop app's end-to-end scenarios (scripts/desktop/scenario.py) on this
+# The desktop client's end-to-end scenarios (scripts/desktop/scenario.py) on this
 # machine, Linux or macOS: the app's real window against the dev stack
 # (scripts/dev-stack.sh), signing in by URL and over P2P.
 #
