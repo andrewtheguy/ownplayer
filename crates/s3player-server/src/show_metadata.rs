@@ -1,5 +1,6 @@
-//! Parsing of the `{audio_key}.metadata.json` sidecar written upstream by
-//! `extract_shows_rthk`: the `show` object and the `chapters` array.
+//! Parsing of the `{audio_key}.metadata.json` sidecar an importer writes beside
+//! the audio: the `show` object and the `chapters` array. What it must hold is
+//! in `docs/architecture.md`, under "Sidecar requirements".
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
