@@ -14,7 +14,7 @@
 //! has none. What such a run seals, the next such run can open, and so can
 //! anyone. Testing only.
 
-use std::cell::Cell;
+use std::cell::OnceCell;
 
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit};
@@ -111,7 +111,8 @@ fn open(master: &[u8; 32], stored: &str) -> Option<String> {
 
 /// Seals secrets under the keychain's master key.
 pub struct KeychainProtector {
-    master: Cell<Option<[u8; 32]>>,
+    /// Set once the keychain has answered; `None` when it refused.
+    master: OnceCell<Option<[u8; 32]>>,
     source: fn() -> anyhow::Result<[u8; 32]>,
 }
 
@@ -119,21 +120,22 @@ impl KeychainProtector {
     /// [`init_keychain`] must have run.
     pub fn new() -> Self {
         Self {
-            master: Cell::new(None),
+            master: OnceCell::new(),
             source: safe_storage_key,
         }
     }
 
-    /// The master key, asked for once. A keychain that refuses is asked
-    /// again the next time: it may only have been locked.
+    /// The master key, asked for once. A refusal stands until the app is
+    /// started again: the settings are written every few seconds while
+    /// playing, and each write would bring the system's prompt back.
     fn master(&self) -> Option<[u8; 32]> {
-        if self.master.get().is_none() {
-            match (self.source)() {
-                Ok(key) => self.master.set(Some(key)),
-                Err(error) => log::error!("The secrets cannot be stored or read: {error:#}"),
-            }
-        }
-        self.master.get()
+        *self.master.get_or_init(|| {
+            (self.source)()
+                .inspect_err(|error| {
+                    log::error!("The secrets cannot be stored or read: {error:#}");
+                })
+                .ok()
+        })
     }
 }
 
@@ -155,11 +157,13 @@ impl SecretProtector for KeychainProtector {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     fn protector(source: fn() -> anyhow::Result<[u8; 32]>) -> KeychainProtector {
         KeychainProtector {
-            master: Cell::new(None),
+            master: OnceCell::new(),
             source,
         }
     }
@@ -200,10 +204,16 @@ mod tests {
 
     #[test]
     fn without_a_keychain_nothing_is_sealed_or_opened() {
-        let protector = protector(|| Err(anyhow!("locked")));
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        let protector = protector(|| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Err(anyhow!("denied"))
+        });
 
         assert_eq!(protector.protect("secret-token"), None);
         assert_eq!(protector.unprotect(&seal(&[3; 32], "x").unwrap()), None);
+        // The user has said no: they are not asked again.
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1);
     }
 
     #[test]

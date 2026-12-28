@@ -1,6 +1,7 @@
 //! The window (`ui/*.slint`), and how a [`ViewState`] is put into it.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
@@ -46,6 +47,9 @@ pub struct Presenter {
     last: ViewState,
     /// How many edits of the sign-in fields the window has sent.
     edits_sent: Rc<Cell<u64>>,
+    /// How far the pages under the one shown are scrolled, by their
+    /// [`ViewState::page_id`].
+    offsets: BTreeMap<u64, f32>,
     rows: List<RowState>,
     favorites: List<CardState>,
     in_progress: List<CardState>,
@@ -83,6 +87,7 @@ impl Presenter {
             window: window.as_weak(),
             last: ViewState::default(),
             edits_sent,
+            offsets: BTreeMap::new(),
             rows: List::new(|model| state.set_rows(model)),
             favorites: List::new(|model| state.set_favorites(model)),
             in_progress: List::new(|model| state.set_in_progress(model)),
@@ -149,6 +154,25 @@ impl Presenter {
             if fields.get_password() != view.fields.password.as_str() {
                 fields.set_password(view.fields.password.as_str().into());
             }
+        }
+        // A page comes back scrolled to where it was left.
+        if view.screen != Screen::Main {
+            self.offsets.clear();
+            fields.set_page_offset(0.0);
+        } else if view.page_id != last.page_id {
+            self.offsets.insert(last.page_id, fields.get_page_offset());
+            // Those above it are gone from the stack.
+            let mut above = self.offsets.split_off(&view.page_id);
+            fields.set_page_offset(above.remove(&view.page_id).unwrap_or_default());
+        }
+        // A slider that goes away while it is held never says that it was let
+        // go.
+        let scrubber = view.screen == Screen::Main && view.player.expanded && view.player.live;
+        if !(scrubber && view.player.chapter_mode) {
+            fields.set_scrubbing_chapter(false);
+        }
+        if !scrubber || view.player.chapter_mode {
+            fields.set_scrubbing_timeline(false);
         }
         // A slider that is held is the user's.
         if !fields.get_scrubbing_chapter()

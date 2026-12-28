@@ -315,6 +315,8 @@ export global Fields {
     in-out property <bool> scrubbing-timeline;
     // The row the keyboard is on; -1 for none.
     in-out property <int> selected-row: -1;
+    // How far the page is scrolled.
+    in-out property <length> page-offset;
 
     public pure function clock(seconds: float) -> string {
         Fields.clock-of(Math.floor(Math.max(0, seconds)))

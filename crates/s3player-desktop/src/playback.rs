@@ -805,16 +805,19 @@ impl Playback {
             // A completed episode keeps its completion, one still being
             // saved included: this write carries completed=false and would
             // put it back in Continue listening.
+            // Not waited for: with the network gone it takes a minute to
+            // fail, and the new episode is shown now.
             if !self.replay_confirm_needed.get() && self.completing_episode_id.get() != Some(prior)
             {
-                self.save_progress(position_ms, duration_ms, false).await;
-            }
-            if cancel.is_cancelled() {
-                return;
+                let playback = self.rc();
+                start(async move {
+                    playback
+                        .save_progress(position_ms, duration_ms, false)
+                        .await;
+                });
             }
         }
 
-        let prior_episode_id = self.current_episode_id();
         let same_episode = prior_episode_id == Some(episode.id);
         self.changes
             .replace(&self.current_episode, Some(episode.clone()));
@@ -869,7 +872,12 @@ impl Playback {
         // snapshot's progress for this episode stands in, so that resuming
         // works offline.
         //
-        // What this app could not send goes first.
+        // What this app is sending goes first (this may be the episode it was
+        // playing a moment ago), and then what it could not send.
+        match unless_cancelled(cancel, self.progress_writes.lock()).await {
+            None => return,
+            Some(writing) => drop(writing),
+        }
         self.send_queued_progress(&client).await;
         if cancel.is_cancelled() {
             return;
@@ -923,6 +931,12 @@ impl Playback {
         if self.replaying_episode_id.get() == Some(episode.id) {
             self.set_replay_confirm_needed(false);
             self.resume_position_ms.set(0);
+        } else if !progress_fetched && snapshot_of_episode.is_none() {
+            // Where the episode was left is not known. Played from its
+            // beginning, it would lose the position the server has.
+            self.set_load_error(Some("Couldn't read where you left off. Try again."));
+            self.set_phase(PlaybackPhase::Idle);
+            return;
         }
 
         // Saved now, before the file is there: the mini bar should show the
@@ -1454,14 +1468,13 @@ impl Playback {
             return;
         };
         let existing = self.snapshot_of(Some(episode.id));
-        let progress = progress_override
-            .or_else(|| existing.as_ref().map(|s| s.progress.clone()))
-            .unwrap_or_else(|| Progress {
-                position_ms: self.resume_position_ms.get(),
-                duration_ms: None,
-                completed: self.replay_confirm_needed.get(),
-                last_played_at: None,
-            });
+        // Nothing is written before the position is known: the next start
+        // offline would take it for where the episode was left.
+        let Some(progress) =
+            progress_override.or_else(|| existing.as_ref().map(|s| s.progress.clone()))
+        else {
+            return;
+        };
         let extension = downloaded_file_extension_override
             .or_else(|| existing.and_then(|s| s.downloaded_file_extension));
         let snapshot = PlaybackSnapshot {

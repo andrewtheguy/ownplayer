@@ -344,6 +344,77 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             ]
         );
 
+        // ---- A long list ----
+        let in_view = |window: &AppWindow, id: &str| {
+            // One that is scrolled out of view may not be found at all.
+            let Some(row) = probe::find(window, id) else {
+                return false;
+            };
+            let (top, bottom) = (
+                row.absolute_position().y,
+                row.absolute_position().y + row.size().height,
+            );
+            let header = probe::find(window, "PageTitle").unwrap();
+            let mini_bar = probe::find(window, "MiniPlayPause").unwrap();
+            top > header.absolute_position().y + header.size().height
+                && bottom < mini_bar.absolute_position().y
+        };
+        let mut long = home_view();
+        long.page = Page::Shows;
+        long.page_id = 1;
+        long.rows = (0..60)
+            .map(|i| row(&format!("Show_{i}"), &format!("Show {i}")))
+            .collect();
+        presenter.show(long.clone());
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        assert!(!in_view(&window, "Show_49"));
+
+        // The page follows the row the keyboard is on, both ways.
+        for _ in 0..50 {
+            press_key(&window, "down", &["control"]).unwrap();
+            settle().await;
+        }
+        assert!(in_view(&window, "Show_49"));
+        assert!(!in_view(&window, "Show_0"));
+        let row_49 = |window: &AppWindow| {
+            let row = probe::find(window, "Show_49").unwrap();
+            row.absolute_position().y
+        };
+        let scrolled_to = row_49(&window);
+
+        // The next page starts at its top, and back on the list it is where
+        // it was, with the player opened over it in between too.
+        let mut next = long.clone();
+        next.page = Page::Months;
+        next.page_id = 2;
+        next.rows.truncate(30);
+        presenter.show(next.clone());
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        presenter.show(long.clone());
+        settle().await;
+        assert_eq!(row_49(&window), scrolled_to);
+        let mut player_open = long.clone();
+        player_open.player = player_view().player;
+        presenter.show(player_open);
+        settle().await;
+        presenter.show(long.clone());
+        settle().await;
+        assert_eq!(row_49(&window), scrolled_to);
+
+        for _ in 0..60 {
+            press_key(&window, "down", &["control"]).unwrap();
+        }
+        settle().await;
+        assert!(in_view(&window, "Show_59"));
+        for _ in 0..60 {
+            press_key(&window, "up", &["control"]).unwrap();
+        }
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        take(&sent);
+
         // ---- A dialog takes the keyboard ----
         let mut asking = home_view();
         asking.dialog = DialogState {
@@ -392,6 +463,19 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(got.last().unwrap().0, Action::ScrubCommit);
         assert_eq!(got.last().unwrap().3, 45.0);
         assert!(!window.global::<Fields>().get_scrubbing_chapter());
+
+        // Held while another device takes over: the slider that comes back
+        // shows the app's position again.
+        let fields = window.global::<Fields>();
+        fields.set_scrubbing_chapter(true);
+        fields.set_chapter_value(55.0);
+        let mut displaced = player_view();
+        displaced.player.live = false;
+        presenter.show(displaced);
+        settle().await;
+        presenter.show(player_view());
+        settle().await;
+        assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
 
         invoke(&window, "PlayerChapter_1");
         press_key(&window, "]", &["control"]).unwrap();

@@ -248,9 +248,11 @@ fn run_core(
         .timeout(API_TIMEOUT)
         .build()
         .context("cannot make the HTTP client")?;
-    // An episode takes as long as it takes.
+    // An episode takes as long as it takes, but a connection that has gone
+    // silent is given up.
     let download_http = reqwest::Client::builder()
         .no_proxy()
+        .read_timeout(API_TIMEOUT)
         .build()
         .context("cannot make the HTTP client")?;
     let output = match std::env::var_os(AUDIO_OUT_ENV).filter(|path| !path.is_empty()) {

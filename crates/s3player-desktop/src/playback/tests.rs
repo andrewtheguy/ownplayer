@@ -43,6 +43,7 @@ fn episode_b() -> Episode {
 /// What the fake server answers, changed by the tests as they go.
 struct Script {
     progress_post_status: Cell<u16>,
+    progress_get_status: Cell<u16>,
     validate_status: Cell<u16>,
     offline: Cell<bool>,
     claim_offline: Cell<bool>,
@@ -77,6 +78,9 @@ impl Script {
         }
         if call.path.ends_with("/progress") {
             if call.method == "GET" {
+                if self.progress_get_status.get() != 200 {
+                    return Reply::Status(self.progress_get_status.get());
+                }
                 return Reply::Json(self.saved_progress.borrow().clone());
             }
             if self.progress_post_status.get() != 200 {
@@ -111,6 +115,7 @@ impl Fixture {
     fn new() -> Self {
         let script = Rc::new(Script {
             progress_post_status: Cell::new(200),
+            progress_get_status: Cell::new(200),
             validate_status: Cell::new(200),
             offline: Cell::new(false),
             claim_offline: Cell::new(false),
@@ -590,6 +595,61 @@ fn switching_episodes_saves_the_outgoing_position() {
         assert!(f.progress_posts(8).is_empty());
         assert_eq!(f.player.prepared_file_name().as_deref(), Some("8.m4a"));
         assert!(!f.file("episodes").join("7.m4a").exists());
+    });
+}
+
+#[test]
+fn another_episode_shows_at_once_while_the_old_ones_position_is_still_being_saved() {
+    run(async {
+        let f = Fixture::new();
+        f.script.server_keeps_progress.set(true);
+        let controller = f.controller(true);
+        controller.play(episode_a(), show());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        f.player.elapsed.set(75.0);
+
+        let gate = f.hold(Some("POST"), "/progress");
+        controller.play(episode_b(), show());
+        assert_eq!(controller.current_episode(), Some(episode_b()));
+        assert_eq!(controller.phase(), PlaybackPhase::Preparing);
+        controller.cancel_download();
+        assert_eq!(controller.phase(), PlaybackPhase::Idle);
+
+        // Back to the first one: it is not asked for before its own save is
+        // through.
+        controller.play(episode_a(), show());
+        pause(100).await;
+        assert!(!f.player.is_playing());
+        gate.open();
+        wait_until(|| f.player.is_playing(), "the first episode").await;
+        assert_eq!(f.player.elapsed.get(), 75.0);
+        assert_eq!(f.posted_positions(7), [75000]);
+        assert!(f.progress_posts(8).is_empty());
+    });
+}
+
+#[test]
+fn an_episode_whose_position_cannot_be_read_does_not_start_from_its_beginning() {
+    run(async {
+        let f = Fixture::new();
+        f.script.progress_get_status.set(500);
+        let controller = f.controller(true);
+        controller.play(episode_a(), show());
+        // Its chapters may come meanwhile.
+        controller.update_cached_chapters(Vec::new());
+
+        wait_until(|| controller.load_error().is_some(), "the error").await;
+        assert_eq!(controller.phase(), PlaybackPhase::Idle);
+        assert!(!f.player.has_loaded_audio());
+        assert_eq!(controller.snapshot_resume_seconds(), None);
+        // The player offers to try again.
+        assert!(controller.needs_resume_from_snapshot());
+
+        f.script.progress_get_status.set(200);
+        controller.resume_from_snapshot();
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 30.0);
+        assert_eq!(controller.load_error(), None);
     });
 }
 

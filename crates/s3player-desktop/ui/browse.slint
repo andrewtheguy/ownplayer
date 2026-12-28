@@ -147,9 +147,16 @@ export component SectionBody inherits VerticalLayout {
 component ListRow inherits Tappable {
     in property <RowState> entry;
     in property <int> index;
+    // The keyboard has come to this row: where it is in the window.
+    callback reached(top: length, height: length);
     label: entry.label;
     accessible-id: entry.id;
     selected: root.index == Fields.selected-row;
+    changed selected => {
+        if (self.selected) {
+            root.reached(self.absolute-position.y, self.height);
+        }
+    }
     min-height: 44px;
     clicked => {
         Bridge.act(Action.open-row, root.index, "", 0);
@@ -220,6 +227,7 @@ component ListRow inherits Tappable {
 
 // The rows of the page, each under its heading where it has one.
 component Rows inherits VerticalLayout {
+    callback reached(top: length, height: length);
     spacing: 6px;
     for row[index] in State.rows: VerticalLayout {
         spacing: 6px;
@@ -229,6 +237,9 @@ component Rows inherits VerticalLayout {
         ListRow {
             entry: row;
             index: index;
+            reached(top, height) => {
+                root.reached(top, height);
+            }
         }
     }
 }
@@ -328,6 +339,7 @@ component Rail inherits ScrollView {
 }
 
 component HomePage inherits VerticalLayout {
+    callback reached(top: length, height: length);
     spacing: 10px;
     if State.has-favorites: SectionTitle {
         text: "Favorites";
@@ -374,7 +386,11 @@ component HomePage inherits VerticalLayout {
         retry-id: "StationsRetry";
         message-id: "StationsEmpty";
     }
-    Rows { }
+    Rows {
+        reached(top, height) => {
+            root.reached(top, height);
+        }
+    }
 
     Muted {
         text: State.version;
@@ -598,13 +614,28 @@ export component PageHost inherits ScrollView {
     horizontal-scrollbar-policy: always-off;
     content-width: self.visible-width;
     content-height: column.preferred-height + 28px;
+    content-y <=> Fields.page-offset;
+
+    // Scroll no further than it takes to show what lies there in the window.
+    function reveal(top: length, height: length) {
+        if (top < root.absolute-position.y + 14px) {
+            root.content-y = Math.min(0px, root.content-y + root.absolute-position.y + 14px - top);
+        } else if (top + height > root.absolute-position.y + root.visible-height - 14px) {
+            root.content-y += root.absolute-position.y + root.visible-height - 14px - top - height;
+        }
+    }
+
     column := VerticalLayout {
         x: Math.max(14px, (root.visible-width - self.width) / 2);
         y: 14px;
         width: Math.min(792px, root.visible-width - 28px);
         height: self.preferred-height;
         spacing: 6px;
-        if State.page == Page.home: HomePage { }
+        if State.page == Page.home: HomePage {
+            reached(top, height) => {
+                root.reveal(top, height);
+            }
+        }
         if State.page == Page.episode: EpisodePage { }
         if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.loading: HorizontalLayout {
             alignment: center;
@@ -649,6 +680,10 @@ export component PageHost inherits ScrollView {
                 accessible-id: "PageEmpty";
             }
         }
-        if State.page != Page.home && State.page != Page.episode: Rows { }
+        if State.page != Page.home && State.page != Page.episode: Rows {
+            reached(top, height) => {
+                root.reveal(top, height);
+            }
+        }
     }
 }

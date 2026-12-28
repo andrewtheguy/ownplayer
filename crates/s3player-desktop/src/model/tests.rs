@@ -106,7 +106,9 @@ impl Script {
             ("POST", "/player/session/validate") => Reply::ok(),
             ("GET", "/player/episodes/10/progress") => {
                 if self.completed.borrow().is_empty() {
-                    Reply::Status(404)
+                    Reply::json(
+                        r#"{"position_ms":0,"duration_ms":null,"completed":false,"last_played_at":null}"#,
+                    )
                 } else {
                     Reply::json(
                         r#"{"position_ms":120000,"duration_ms":120000,"completed":true,"last_played_at":"2026-12-21T08:00:00Z"}"#,
@@ -531,6 +533,15 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         // A chapter of the list is gone to at once.
         f.act_on(Action::SeekChapter, 0);
         assert_eq!(f.player.elapsed.get(), 0.0);
+
+        // A slider that went away while it was held holds nothing any more.
+        f.act(Action::NextChapter);
+        f.act(Action::ScrubStart);
+        f.act(Action::ToggleSeekMode);
+        f.view();
+        f.act(Action::ToggleSeekMode);
+        let view = f.view();
+        assert!(view.player.chapter_label.starts_with("Chapter 1 of 2"));
 
         f.act(Action::Collapse);
         let view = f.view();

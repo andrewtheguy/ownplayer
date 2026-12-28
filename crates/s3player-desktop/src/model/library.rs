@@ -1083,6 +1083,7 @@ impl Library {
 
     pub fn view(&self, view: &mut ViewState, now: DateTime<Utc>) {
         let stack = self.stack.borrow();
+        view.page_id = stack.last().map_or(0, |entry| entry.id);
         match stack.last().map(|entry| &entry.kind) {
             None => self.view_home(view, now),
             Some(Kind::Shows { shows, .. }) => {

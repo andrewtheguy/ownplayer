@@ -27,6 +27,9 @@ pub struct ViewState {
     pub gate: GateState,
     pub header: HeaderState,
     pub page: Page,
+    /// Which page of the stack it is; 0 is the home page. A page above
+    /// another has the higher number, and none is used twice.
+    pub page_id: u64,
     pub list: SectionState,
     pub rows: Vec<RowState>,
     pub version: String,

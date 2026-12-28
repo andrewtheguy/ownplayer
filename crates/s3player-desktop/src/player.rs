@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
-use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source};
+use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::EpisodeDecoder;
@@ -34,6 +34,10 @@ const BUFFERED: Duration = Duration::from_secs(2);
 /// How often a playing player looks for the end of the file, and tells the
 /// window that the playhead has moved.
 const WATCH_INTERVAL: Duration = Duration::from_millis(200);
+
+/// How long the output stays open with nothing playing. An open sound device
+/// keeps the computer from going to sleep.
+const OUTPUT_KEPT: Duration = Duration::from_secs(60);
 
 /// Where the audio goes.
 #[derive(Clone, Debug)]
@@ -242,47 +246,37 @@ impl Source for EpisodeSource {
     }
 }
 
-enum Output {
+enum Sink {
     Device(#[allow(dead_code)] MixerDeviceSink),
     File(Arc<AtomicBool>),
 }
 
-impl Drop for Output {
+impl Drop for Sink {
     fn drop(&mut self) {
-        if let Output::File(stop) = self {
+        if let Sink::File(stop) = self {
             stop.store(true, Ordering::Relaxed);
         }
     }
 }
 
-struct Loaded {
-    shared: Arc<Shared>,
-    rate: u32,
-    frames: u64,
-    generation: u64,
-    /// Where the last seek went, or where the file was loaded at.
-    target_frame: u64,
-}
-
-impl Drop for Loaded {
-    fn drop(&mut self) {
-        self.shared.queue.lock().expect("queue lock").stop = true;
-        self.shared.wake.notify_all();
-    }
-}
-
-/// The output and what is loaded into it.
-struct Engine {
+/// The open output. A sound device's runs, and keeps the computer awake, for
+/// as long as this lives, playing or not.
+struct Output {
     rodio: rodio::Player,
-    _output: Output,
-    loaded: Option<Loaded>,
+    /// The sound device went away: nothing is played any more.
+    lost: Arc<AtomicBool>,
+    _sink: Sink,
 }
 
-impl Engine {
+impl Output {
     fn open(target: &OutputTarget) -> anyhow::Result<Self> {
-        let (output, rodio) = match target {
+        let lost = Arc::new(AtomicBool::new(false));
+        let (sink, rodio) = match target {
             OutputTarget::File(path) => {
-                let file = File::create(path)
+                let file = File::options()
+                    .create(true)
+                    .append(true)
+                    .open(path)
                     .with_context(|| format!("cannot write {}", path.display()))?;
                 let (mixer, source) = rodio::mixer::mixer(
                     NonZero::new(FILE_CHANNELS).expect("not zero"),
@@ -295,22 +289,90 @@ impl Engine {
                     .name("audio-file".to_owned())
                     .spawn(move || write_in_real_time(source, file, &stopped))
                     .context("cannot start the audio file writer")?;
-                (Output::File(stop), rodio)
+                (Sink::File(stop), rodio)
             }
             OutputTarget::Device => {
-                let mut sink = DeviceSinkBuilder::open_default_sink()
+                let losing = Arc::clone(&lost);
+                let mut sink = DeviceSinkBuilder::from_default_device()
+                    .and_then(|builder| {
+                        builder
+                            .with_error_callback(move |error: cpal::Error| {
+                                log::warn!("The sound device: {error}");
+                                // After these the stream plays nothing more.
+                                if matches!(
+                                    error.kind(),
+                                    cpal::ErrorKind::DeviceNotAvailable
+                                        | cpal::ErrorKind::StreamInvalidated
+                                ) {
+                                    losing.store(true, Ordering::Relaxed);
+                                }
+                            })
+                            .open_sink_or_fallback()
+                    })
                     .map_err(|e| anyhow!("cannot open the sound device: {e}"))?;
                 sink.log_on_drop(false);
                 let rodio = rodio::Player::connect_new(sink.mixer());
-                (Output::Device(sink), rodio)
+                (Sink::Device(sink), rodio)
             }
         };
         rodio.pause();
         Ok(Self {
             rodio,
-            _output: output,
-            loaded: None,
+            lost,
+            _sink: sink,
         })
+    }
+}
+
+struct Loaded {
+    shared: Arc<Shared>,
+    channels: ChannelCount,
+    rate: SampleRate,
+    frames: u64,
+    generation: u64,
+    /// Where the last seek went, or where the file was loaded at.
+    target_frame: u64,
+}
+
+impl Loaded {
+    /// What an output plays of it, from where it is.
+    fn source(&self) -> EpisodeSource {
+        EpisodeSource {
+            shared: Arc::clone(&self.shared),
+            channels: self.channels,
+            rate: self.rate,
+            total: frame_to_duration(self.frames, self.rate.get()),
+            samples: Vec::new(),
+            next: 0,
+            generation: 0,
+            frame: self.target_frame,
+            idle: 0,
+        }
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        self.shared.queue.lock().expect("queue lock").stop = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+/// The output and what is loaded into it.
+struct Engine {
+    target: OutputTarget,
+    /// Opened to play, and closed again by [`Self::close_output`].
+    output: Option<Output>,
+    loaded: Option<Loaded>,
+}
+
+impl Engine {
+    fn new(target: OutputTarget) -> Self {
+        Self {
+            target,
+            output: None,
+            loaded: None,
+        }
     }
 
     /// Replace what is loaded with the file at `path`, paused at `position`.
@@ -335,52 +397,81 @@ impl Engine {
             ended: AtomicBool::new(false),
             failed: AtomicBool::new(false),
         });
-        let source = EpisodeSource {
-            shared: Arc::clone(&shared),
-            channels,
-            rate: NonZero::new(rate).context("no sample rate")?,
-            total: frame_to_duration(frames, rate),
-            samples: Vec::new(),
-            next: 0,
-            generation: 0,
-            frame,
-            idle: 0,
-        };
         let decoding = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("audio-decode".to_owned())
             .spawn(move || decode(decoder, &decoding))
             .context("cannot start the audio decoder")?;
-        self.rodio.append(source);
-        self.loaded = Some(Loaded {
+        let loaded = Loaded {
             shared,
-            rate,
+            channels,
+            rate: NonZero::new(rate).context("no sample rate")?,
             frames,
             generation: 0,
             target_frame: frame,
-        });
+        };
+        if let Some(output) = &self.output {
+            output.rodio.append(loaded.source());
+        }
+        self.loaded = Some(loaded);
         Ok(())
     }
 
     fn unload(&mut self) {
-        // `clear` leaves the output paused, with nothing queued.
-        self.rodio.clear();
+        // `clear` waits for the output, and one that is lost never answers.
+        if self.output_lost() {
+            self.output = None;
+        }
+        if let Some(output) = &self.output {
+            // Leaves the output paused, with nothing queued.
+            output.rodio.clear();
+        }
         self.loaded = None;
     }
 
-    fn play(&self) {
-        self.rodio.play();
+    /// Fails when there is no sound device to play on.
+    fn play(&mut self) -> anyhow::Result<()> {
+        if self.output_lost() {
+            self.close_output();
+        }
+        if self.output.is_none() {
+            let output = Output::open(&self.target)?;
+            if let Some(loaded) = &self.loaded {
+                output.rodio.append(loaded.source());
+            }
+            self.output = Some(output);
+        }
+        if let Some(output) = &self.output {
+            output.rodio.play();
+        }
+        Ok(())
     }
 
     fn pause(&self) {
-        self.rodio.pause();
+        if let Some(output) = &self.output {
+            output.rodio.pause();
+        }
+    }
+
+    fn output_lost(&self) -> bool {
+        self.output
+            .as_ref()
+            .is_some_and(|output| output.lost.load(Ordering::Relaxed))
+    }
+
+    /// Let go of the sound device. What is loaded stays, at its position.
+    fn close_output(&mut self) {
+        if self.output.take().is_some() {
+            // What the output had taken and not played is decoded again.
+            self.seek(self.position());
+        }
     }
 
     fn seek(&mut self, position: Duration) {
         let Some(loaded) = &mut self.loaded else {
             return;
         };
-        let frame = duration_to_frame(position, loaded.rate).min(loaded.frames);
+        let frame = duration_to_frame(position, loaded.rate.get()).min(loaded.frames);
         loaded.generation += 1;
         loaded.target_frame = frame;
         {
@@ -410,12 +501,12 @@ impl Engine {
         } else {
             loaded.target_frame
         };
-        frame_to_duration(frame, loaded.rate)
+        frame_to_duration(frame, loaded.rate.get())
     }
 
     fn duration(&self) -> Duration {
         match &self.loaded {
-            Some(loaded) => frame_to_duration(loaded.frames, loaded.rate),
+            Some(loaded) => frame_to_duration(loaded.frames, loaded.rate.get()),
             None => Duration::ZERO,
         }
     }
@@ -474,12 +565,12 @@ fn write_in_real_time(mut source: impl Iterator<Item = f32>, file: File, stop: &
 /// Used on the core thread.
 pub struct DevicePlayer {
     me: Weak<DevicePlayer>,
-    target: OutputTarget,
     now_playing: Rc<dyn NowPlaying>,
     changes: Changes,
-    /// Opened with the first file, and kept: `None` before that, and when the
-    /// output could not be opened.
-    engine: RefCell<Option<Engine>>,
+    engine: RefCell<Engine>,
+    output_kept: Cell<Duration>,
+    /// Closes the output, unless something plays before that.
+    closing: RefCell<Option<CancellationToken>>,
     listener: RefCell<Option<PlayerListener>>,
     watching: RefCell<Option<CancellationToken>>,
     playing: Cell<bool>,
@@ -494,12 +585,18 @@ impl DevicePlayer {
         now_playing: Rc<dyn NowPlaying>,
         changes: Changes,
     ) -> Rc<Self> {
+        if let OutputTarget::File(path) = &target {
+            // Each run is a recording of its own. A path that cannot be
+            // written is reported when the output is opened.
+            let _ = File::create(path);
+        }
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
-            target,
             now_playing,
             changes,
-            engine: RefCell::new(None),
+            engine: RefCell::new(Engine::new(target)),
+            output_kept: Cell::new(OUTPUT_KEPT),
+            closing: RefCell::new(None),
             listener: RefCell::new(None),
             watching: RefCell::new(None),
             playing: Cell::new(false),
@@ -523,13 +620,38 @@ impl DevicePlayer {
         }
     }
 
-    fn with_engine<T>(&self, read: impl FnOnce(&mut Engine) -> T) -> Option<T> {
-        self.engine.borrow_mut().as_mut().map(read)
+    fn with_engine<T>(&self, read: impl FnOnce(&mut Engine) -> T) -> T {
+        read(&mut self.engine.borrow_mut())
+    }
+
+    /// Nothing plays now: close the output in a while.
+    fn close_output_later(&self) {
+        self.keep_output();
+        let cancel = CancellationToken::new();
+        *self.closing.borrow_mut() = Some(cancel.clone());
+        let weak = self.me.clone();
+        let kept = self.output_kept.get();
+        start(async move {
+            if unless_cancelled(&cancel, tokio::time::sleep(kept))
+                .await
+                .is_some()
+                && let Some(player) = weak.upgrade()
+            {
+                player.with_engine(Engine::close_output);
+            }
+        });
+    }
+
+    fn keep_output(&self) {
+        if let Some(closing) = self.closing.take() {
+            closing.cancel();
+        }
     }
 
     fn mark_unsupported(&self) {
         self.stop_watching();
         self.with_engine(|engine| engine.pause());
+        self.close_output_later();
         self.set(&self.unsupported, true, PlayerEvent::UnsupportedChanged);
         self.set(&self.playing, false, PlayerEvent::PlayingChanged);
         self.tell_now_playing();
@@ -538,10 +660,6 @@ impl DevicePlayer {
     /// Open the file at `path` in the output, paused at `position`.
     fn load(&self, path: &Path, position: Duration) -> anyhow::Result<()> {
         let mut engine = self.engine.borrow_mut();
-        let engine = match &mut *engine {
-            Some(engine) => engine,
-            None => engine.insert(Engine::open(&self.target)?),
-        };
         engine.load(path, position)?;
         // Without a duration, progress and completion cannot be tracked.
         if engine.duration().is_zero() {
@@ -575,16 +693,28 @@ impl DevicePlayer {
         }
     }
 
-    /// While playing: has the file ended, or broken?
+    fn pause(&self) {
+        self.stop_watching();
+        self.with_engine(|engine| engine.pause());
+        self.close_output_later();
+        self.set(&self.playing, false, PlayerEvent::PlayingChanged);
+        self.tell_now_playing();
+    }
+
+    /// While playing: has the file ended, or broken, or the sound device gone?
     fn watch(&self) {
-        let (ended, failed) = self
-            .with_engine(|engine| (engine.ended(), engine.failed()))
-            .unwrap_or_default();
+        let (ended, failed, lost) =
+            self.with_engine(|engine| (engine.ended(), engine.failed(), engine.output_lost()));
         if failed {
             self.mark_unsupported();
+        } else if lost {
+            // Paused where it was, and not moved to another device by itself:
+            // Play opens the one there is then.
+            self.pause();
         } else if ended {
             self.stop_watching();
             self.with_engine(|engine| engine.pause());
+            self.close_output_later();
             // The end before the pause: what listens for the pause must
             // already see that this was the end.
             self.set(&self.finished, true, PlayerEvent::FinishedChanged);
@@ -635,15 +765,11 @@ impl AudioPlayer for DevicePlayer {
         if self.finished.get() {
             return self.duration_seconds();
         }
-        self.with_engine(|engine| engine.position())
-            .unwrap_or_default()
-            .as_secs_f64()
+        self.with_engine(|engine| engine.position()).as_secs_f64()
     }
 
     fn duration_seconds(&self) -> f64 {
-        self.with_engine(|engine| engine.duration())
-            .unwrap_or_default()
-            .as_secs_f64()
+        self.with_engine(|engine| engine.duration()).as_secs_f64()
     }
 
     fn has_finished_playback(&self) -> bool {
@@ -680,18 +806,21 @@ impl AudioPlayer for DevicePlayer {
             return;
         }
         if self.playing.get() {
-            self.stop_watching();
-            self.with_engine(|engine| engine.pause());
-            self.set(&self.playing, false, PlayerEvent::PlayingChanged);
-        } else {
-            // Play at the end of the file is play from its beginning.
-            if self.finished.get() {
-                self.seek_to_seconds(0.0);
-            }
-            self.with_engine(|engine| engine.play());
-            self.start_watching();
-            self.set(&self.playing, true, PlayerEvent::PlayingChanged);
+            self.pause();
+            return;
         }
+        // Play at the end of the file is play from its beginning.
+        if self.finished.get() {
+            self.seek_to_seconds(0.0);
+        }
+        if let Err(error) = self.with_engine(Engine::play) {
+            log::error!("Cannot play: {error:#}");
+            self.mark_unsupported();
+            return;
+        }
+        self.keep_output();
+        self.start_watching();
+        self.set(&self.playing, true, PlayerEvent::PlayingChanged);
         self.tell_now_playing();
     }
 
@@ -699,6 +828,7 @@ impl AudioPlayer for DevicePlayer {
         self.stop_watching();
         // Unloading is what lets go of the file.
         self.with_engine(Engine::unload);
+        self.close_output_later();
         self.changes.set(&self.loaded, false);
         self.set(&self.playing, false, PlayerEvent::PlayingChanged);
         self.set(&self.finished, false, PlayerEvent::FinishedChanged);
@@ -926,6 +1056,85 @@ mod tests {
             f.player.prepare(&opus(), 0.0, "title", "artist");
             assert!(!f.player.playback_unsupported());
             assert_eq!(f.player.duration_seconds(), 3.0);
+        });
+    }
+
+    #[test]
+    fn the_output_is_closed_a_while_after_a_pause_and_opened_again_to_play_on() {
+        run(async {
+            let f = Fixture::new();
+            let open = || f.player.with_engine(|engine| engine.output.is_some());
+            f.player.output_kept.set(Duration::from_millis(100));
+            f.player.prepare(&aac(), 1.2, "title", "artist");
+            assert!(!open());
+
+            f.player.toggle_playback();
+            pause(300).await;
+            // Not while it plays.
+            assert!(open());
+            f.player.toggle_playback();
+            assert!(open());
+            pause(50).await;
+            let paused_at = f.player.elapsed_seconds();
+            wait_until(|| !open(), "the output to close").await;
+            assert_eq!(f.player.elapsed_seconds(), paused_at);
+
+            let recorded = f.output().len();
+            f.player.toggle_playback();
+            pause(500).await;
+            let played = f.player.elapsed_seconds() - paused_at;
+            assert!((0.3..0.65).contains(&played), "played {played} s");
+            assert!(level(&f.output()[recorded..]) > 0.05);
+        });
+    }
+
+    #[test]
+    fn a_lost_sound_device_pauses_and_play_opens_the_output_again() {
+        run(async {
+            let f = Fixture::new();
+            f.player.prepare(&aac(), 0.0, "title", "artist");
+            f.player.toggle_playback();
+            pause(200).await;
+
+            let lose = || {
+                f.player.with_engine(|engine| {
+                    let output = engine.output.as_ref().unwrap();
+                    output.lost.store(true, Ordering::Relaxed);
+                });
+            };
+            lose();
+            wait_until(|| !f.player.is_playing(), "the pause").await;
+            assert!(!f.player.playback_unsupported());
+            let paused_at = f.player.elapsed_seconds();
+
+            f.player.toggle_playback();
+            pause(400).await;
+            assert!(f.player.is_playing());
+            assert!(f.player.elapsed_seconds() > paused_at + 0.2);
+
+            // Another file does not wait for the lost output.
+            lose();
+            f.player.stop();
+            assert!(f.player.with_engine(|engine| engine.output.is_none()));
+        });
+    }
+
+    #[test]
+    fn without_a_sound_device_play_says_the_episode_cannot_be_played() {
+        run(async {
+            let f = Fixture::new();
+            let player = DevicePlayer::new(
+                OutputTarget::File(f.dir.path().join("missing").join("out.f32")),
+                Rc::new(NoNowPlaying),
+                Changes::new(),
+            );
+            player.prepare(&aac(), 0.0, "title", "artist");
+            assert!(!player.playback_unsupported());
+
+            player.toggle_playback();
+
+            assert!(!player.is_playing());
+            assert!(player.playback_unsupported());
         });
     }
 

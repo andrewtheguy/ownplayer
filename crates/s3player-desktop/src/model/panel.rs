@@ -86,6 +86,12 @@ impl Panel {
         if expanded && (opened || other_episode || activated) {
             start(self.me.upgrade().expect("alive").load_extras());
         }
+        // A slider that goes away while it is held never says that it was let
+        // go.
+        if self.pinned.get().is_some() && !(expanded && self.live() && self.chapter_mode()) {
+            self.scrubber.borrow_mut().follow();
+            self.pinned.set(None);
+        }
         let chapters = self.playback.cached_chapters();
         if *self.seen_chapters.borrow() != chapters {
             self.scrubber.borrow_mut().set_chapters(chapters.clone());
@@ -157,6 +163,13 @@ impl Panel {
             (Some(resume), Some(duration)) if duration > 0.0 => (resume / duration).clamp(0.0, 1.0),
             _ => 0.0,
         }
+    }
+
+    /// Whether the player offers the scrubber.
+    fn live(&self) -> bool {
+        self.playback.session_state() == SessionState::Active
+            && !self.playback.replay_confirm_needed()
+            && !self.player.playback_unsupported()
     }
 
     fn chapter_mode(&self) -> bool {
@@ -410,7 +423,7 @@ impl Panel {
         p.replay = !unplayable && replay;
         p.can_replay = state == SessionState::Active;
 
-        let live = state == SessionState::Active && !replay && !unplayable;
+        let live = self.live();
         p.live = live;
         let elapsed_ms = self.display_elapsed_ms();
         if self.pinned.get().is_none() {
