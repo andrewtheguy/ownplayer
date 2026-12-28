@@ -11,6 +11,10 @@ Strict no backward compatibility or legacy code path because it is a private and
 - Architectural doc is in `docs/architecture.md`.
 - What is planned but not started is in `docs/roadmap.md`.
 
+## Client priority
+
+The desktop client (`crates/s3player-desktop`) comes before the web frontend (`frontend/`). Client features and improvements go to the desktop client first, and the web frontend does not need to be in sync with it: do not port a desktop change to the web frontend, or hold one back because the web frontend lacks it, unless asked to.
+
 ## Validation commands
 
 Run these before reporting a task complete. All must exit clean.
