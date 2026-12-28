@@ -34,7 +34,8 @@ cargo run -p s3player-desktop
 ```
 
 against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
-`libasound2-dev`, `libfontconfig1-dev` and `libxkbcommon-dev` to build.
+`libasound2-dev`, `libclang-dev`, `libfontconfig1-dev`, `libpipewire-0.3-dev` and
+`libxkbcommon-dev` to build.
 
 | Environment | |
 |---|---|
@@ -159,8 +160,16 @@ s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
   there because the app cannot make an HTTPS client without them.
 - **Recommends**, which apt installs too unless told not to, is what the app
   uses of the desktop: a Secret Service (`gnome-keyring`), without which the
-  sign-in is not kept from one run to the next; a font for the shows' Chinese
-  names; and `pipewire-alsa`, since the app plays through ALSA.
+  sign-in is not kept from one run to the next; and a font for the shows'
+  Chinese names.
+
+It plays to PipeWire, else to PulseAudio, and straight to ALSA where neither
+runs. It needs no ALSA bridge such as `pipewire-alsa`.
+
+Known limit: a PipeWire that has an input device but no output is still the one
+it plays to, not PulseAudio or ALSA, so Play pauses again at once, and picking
+another episode in that moment freezes the app. A desktop with `pipewire-pulse`
+always has an output, if only a dummy one.
 
 It needs no GPU: without one, OpenGL is Mesa's, in software, which comes with the
 package's dependencies. Where OpenGL does not work at all, the app does not start
