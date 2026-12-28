@@ -24,7 +24,8 @@ test-driver = ["dep:i-slint-backend-testing"]
 [dependencies]
 anyhow.workspace = true
 # Exact: src/ui.rs asks the window what has the focus, which is not public API,
-# and the testing backend below is pinned to the same version.
+# and the testing backend below is pinned to the same version. It decides the
+# version of vendor/parley too: see vendor/README.md before changing it.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "raw-window-handle-06"] }
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "net"] }
