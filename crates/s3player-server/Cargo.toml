@@ -10,7 +10,9 @@ name = "s3player"
 path = "src/main.rs"
 
 [dependencies]
-s3player-core.workspace = true
+# aws-lc is the crypto library of the AWS SDK: iroh and sqlx use it too, or the
+# binary would hold ring as well.
+s3player-core = { workspace = true, features = ["tls-aws-lc-rs"] }
 axum = { version = "0.8", features = ["macros"] }
 tokio = { workspace = true, features = ["signal"] }
 tokio-util = { workspace = true, features = ["io"] }
@@ -19,7 +21,7 @@ futures = "0.3"
 # (hyper 0.14, rustls 0.21) beside the one of `default-https-client`, and
 # `sigv4a` is for multi-region access points.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "http-1x", "rt-tokio"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "json", "derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "chrono", "json", "derive"] }
 serde.workspace = true
 serde_json.workspace = true
 # Only used when build.rs sets cfg(embed_frontend): `debug-embed` so a forced

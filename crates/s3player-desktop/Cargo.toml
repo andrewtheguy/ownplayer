@@ -50,7 +50,7 @@ interprocess = "2.4"
 # keychain master key (see secrets.rs).
 aes-gcm = "0.11"
 keyring-core = "1"
-s3player-core.workspace = true
+s3player-core = { workspace = true, features = ["tls-ring"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "ogg"] }
 # libopus, prebuilt and linked statically: nothing of Opus is compiled here.
 opus = { package = "opus-prebuilt", git = "https://github.com/andrewtheguy/libopus-prebuilt", tag = "v1.6.1-20261106175320-d681e6f" }
