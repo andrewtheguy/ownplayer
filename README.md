@@ -69,7 +69,7 @@ Besides the web UI the server embeds, there are two native players:
   (`crates/s3player-desktop`, Rust with a [Slint](https://slint.dev) window).
   Each release has its `.dmg` (signed and notarized) and its `.msi`. See
   [docs/desktop.md](docs/desktop.md).
-- The [iOS app](https://github.com/andrewtheguy/s3player-apple).
+- The [iOS app](https://github.com/andrewtheguy/s3player-ios).
 
 ## P2P (experimental)
 

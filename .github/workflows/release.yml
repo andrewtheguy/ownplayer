@@ -237,7 +237,7 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-macos-${{ matrix.arch }}
 
-  # The P2P client core the iOS app links (../s3player-apple pins this asset
+  # The P2P client core the iOS app links (../s3player-ios pins this asset
   # by URL and checksum): crates/s3player-p2p for iOS and the iOS Simulator,
   # as one xcframework.
   build-ios-core:
@@ -270,7 +270,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-apple
+          name: s3player-ios
           path: dist/apple/libs3player-apple.xcframework.zip
 
       - name: Save the cargo target dir (self-hosted runner, restic)
