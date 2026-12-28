@@ -166,6 +166,10 @@ s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
 It plays to PipeWire, else to PulseAudio, and straight to ALSA where neither
 runs. It needs no ALSA bridge such as `pipewire-alsa`.
 
+Known limit: a PipeWire that has an input device but no output is still the one
+it plays to, not PulseAudio or ALSA, so Play pauses again at once. A desktop with
+`pipewire-pulse` always has an output, if only a dummy one.
+
 It needs no GPU: without one, OpenGL is Mesa's, in software, which comes with the
 package's dependencies. Where OpenGL does not work at all, the app does not start
 unless `SLINT_BACKEND=winit-software` has Slint draw the window without it.
