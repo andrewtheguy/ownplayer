@@ -140,7 +140,15 @@ The release workflow publishes `s3player-desktop-macos-arm64.dmg` and
 
 The `.msi` is unsigned: SmartScreen says "unknown publisher" before it runs.
 
+The app needs the Visual C++ runtime, which is not part of Windows. The `.msi`
+carries Microsoft's installer for it and, on a PC without the runtime, opens it
+after Install is pressed (`windows/vc-runtime.wxs`); cancelling it cancels the
+installation. A silent installation (`msiexec /qn`) skips that step: install
+the runtime first. To build the `.msi`, on Windows, download
+[vc_redist.x64.exe](https://aka.ms/vc14/vc_redist.x64.exe) and say where it is:
+
 ```
+$env:CARGO_PACKAGER_VC_REDIST = "C:\path\to\vc_redist.x64.exe"
 cargo packager --release -p s3player-desktop --formats wix
 ```
 

@@ -12,6 +12,10 @@ product-name = "s3player"
 identifier = "andrewtheguy.s3player.desktop"
 icons = ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
 
+[package.metadata.packager.wix]
+fragment-paths = ["windows/vc-runtime.wxs"]
+custom-action-refs = ["InstallVcRuntime"]
+
 [features]
 # Lets the end-to-end scenario scripts (scripts/desktop) drive the window:
 # src/test_driver.rs. Never in a release.

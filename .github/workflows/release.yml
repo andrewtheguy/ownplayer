@@ -138,7 +138,7 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
-  build-linux:
+  build-server-linux:
     needs: [prepare, build-frontend]
     strategy:
       matrix:
@@ -172,7 +172,7 @@ jobs:
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
-        # app's P2P core, which build-apple builds for its own targets.
+        # app's P2P core, which build-ios-core builds for its own targets.
         run: cargo build --release --locked -p s3player
 
       - name: Rename binary
@@ -184,7 +184,7 @@ jobs:
           name: s3player-linux-${{ matrix.arch }}
           path: target/release/s3player-linux-${{ matrix.arch }}
 
-  build-macos:
+  build-server-macos:
     needs: [prepare, build-frontend]
     strategy:
       matrix:
@@ -221,7 +221,7 @@ jobs:
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
-        # app's P2P core, which build-apple builds for its own targets.
+        # app's P2P core, which build-ios-core builds for its own targets.
         run: cargo build --release --locked -p s3player
 
       - name: Rename binary
@@ -240,7 +240,7 @@ jobs:
   # The P2P client core the iOS app links (../s3player-apple pins this asset
   # by URL and checksum): crates/s3player-p2p for iOS and the iOS Simulator,
   # as one xcframework.
-  build-apple:
+  build-ios-core:
     needs: prepare
     runs-on: ${{ inputs.mac_runner }}
 
@@ -368,7 +368,15 @@ jobs:
 
       - name: Build and package the app (.msi)
         # cargo-packager downloads the WiX toolset itself.
+        # CARGO_PACKAGER_VC_REDIST is Microsoft's installer of the Visual C++
+        # runtime, which the .msi carries (windows/vc-runtime.wxs).
         run: |
+          $env:CARGO_PACKAGER_VC_REDIST = "$env:RUNNER_TEMP\vc_redist.x64.exe"
+          Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile $env:CARGO_PACKAGER_VC_REDIST
+          $signature = Get-AuthenticodeSignature $env:CARGO_PACKAGER_VC_REDIST
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "vc_redist.x64.exe is not signed by Microsoft: $($signature.Status)"
+          }
           cargo binstall -y --force cargo-packager@0.11.8
           cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
           cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
@@ -381,7 +389,7 @@ jobs:
           path: s3player-desktop-windows-amd64.msi
 
   release:
-    needs: [prepare, build-linux, build-macos, build-apple, build-desktop-macos, build-desktop-windows]
+    needs: [prepare, build-server-linux, build-server-macos, build-ios-core, build-desktop-macos, build-desktop-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
