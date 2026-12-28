@@ -16,7 +16,7 @@ use axum::body::{Body, HttpBody};
 use axum::extract::State;
 use axum::http::{HeaderMap, header};
 use axum::response::Response;
-use chrono::{DateTime, NaiveDateTime, SubsecRound, Utc};
+use chrono::{DateTime, NaiveDateTime, SubsecRound, TimeDelta, Utc};
 use futures::TryStreamExt;
 use http_body_util::StreamBody;
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,11 @@ const MAX_FILENAME_BYTES: usize = 200;
 
 /// How long an upload may stand still before it is given up.
 const UPLOAD_STALL_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long to wait to hear whether a file exists. A save holds a database
+/// connection meanwhile, and the player saves every 10 seconds, so with the
+/// client's own timeouts a store that hangs would use them all up.
+const LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 const PROGRESS_UPSERT_SQL: &str = "
 INSERT INTO upload_play_state (upload_key, position_ms, duration_ms, last_played_at, completed)
@@ -72,24 +77,29 @@ impl Uploads {
         format!("{}{}", self.prefix, upload.key)
     }
 
-    /// 404 if the upload's file is not in the bucket.
-    async fn require_object(&self, upload: &Upload) -> Result<(), AppError> {
+    /// Whether the upload's file is in the bucket.
+    async fn exists(&self, upload: &Upload) -> Result<bool, AppError> {
         let key = self.object_key(upload);
-        self.s3
+        let head = self
+            .s3
             .client
             .head_object()
             .bucket(&self.s3.bucket)
             .key(&key)
-            .send()
+            .send();
+        let result = tokio::time::timeout(LOOKUP_LIMIT, head)
             .await
-            .map(|_| ())
-            .map_err(|e| match error_code(&e).as_deref() {
-                Some("NoSuchKey" | "NotFound" | "404") => AppError::NotFound("upload not found"),
-                _ => AppError::BadGateway(anyhow::anyhow!(
+            .map_err(|_| AppError::BadGateway(anyhow::anyhow!("HeadObject {key}: timed out")))?;
+        match result {
+            Ok(_) => Ok(true),
+            Err(e) => match error_code(&e).as_deref() {
+                Some("NoSuchKey" | "NotFound" | "404") => Ok(false),
+                _ => Err(AppError::BadGateway(anyhow::anyhow!(
                     "HeadObject {key}: {}",
                     DisplayErrorContext(e)
-                )),
-            })
+                ))),
+            },
+        }
     }
 }
 
@@ -229,7 +239,11 @@ pub async fn create_upload(
             AppError::unprocessable("the file must not be empty and needs a Content-Length")
         })?;
     // To the second, which is what the key keeps.
-    let upload = Upload::new(filename.to_string(), Utc::now().trunc_subsecs(0));
+    let mut upload = Upload::new(filename.to_string(), Utc::now().trunc_subsecs(0));
+    // One of the same name in the same second would be overwritten.
+    while uploads.exists(&upload).await? {
+        upload = Upload::new(upload.filename, upload.uploaded_at + TimeDelta::seconds(1));
+    }
     let key = uploads.object_key(&upload);
     let body = SyncStream::new(body.into_data_stream()).map_ok(http_body::Frame::data);
     uploads
@@ -346,7 +360,9 @@ pub async fn save_progress(
     let token = session_token(&headers)?;
     let mut tx = state.pool.begin().await?;
     lock_position(&mut tx, &upload).await?;
-    uploads.require_object(&upload).await?;
+    if !uploads.exists(&upload).await? {
+        return Err(AppError::NotFound("upload not found"));
+    }
     // Its update holds the session row, so no claim comes in between.
     touch_session(&mut tx, token).await?;
     sqlx::query(PROGRESS_UPSERT_SQL)

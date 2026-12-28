@@ -261,9 +261,13 @@ impl Fixture {
     /// A server that takes uploads, under `up/` of the fixture's own bucket:
     /// nothing else is in it, and `cleanup` empties it.
     fn uploads_server(&self) -> Server {
+        self.uploads_server_at(&self.services.s3_endpoint)
+    }
+
+    fn uploads_server_at(&self, s3_endpoint: &str) -> Server {
         let mut command = self.command(&["server"]);
         command
-            .env("UPLOADS_S3_ENDPOINT", &self.services.s3_endpoint)
+            .env("UPLOADS_S3_ENDPOINT", s3_endpoint)
             .env("UPLOADS_S3_BUCKET", &self.bucket)
             .env("UPLOADS_S3_REGION", &self.services.s3_region)
             .env("UPLOADS_S3_ACCESS_KEY_ID", &self.services.s3_access_key_id)
@@ -1723,6 +1727,54 @@ async fn uploads_refused_or_broken_off_leave_nothing() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fx.keys("").await.len(), 1);
+
+    drop(server);
+    fx.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn uploads_of_one_name_do_not_overwrite_each_other() {
+    let fx = Fixture::new().await;
+    let server = fx.uploads_server().ready().await;
+    // Faster than one a second.
+    for body in ["1", "22", "333", "4444"] {
+        let (status, upload) = send_json(
+            server
+                .post("/api/v1/uploads")
+                .query(&[("filename", "memo.mp3")])
+                .body(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(upload["filename"], "memo.mp3");
+    }
+    assert_eq!(fx.keys("").await.len(), 4);
+
+    drop(server);
+    fx.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn a_hanging_uploads_store_does_not_hold_a_save() {
+    let fx = Fixture::new().await;
+    // Takes connections, and never answers.
+    let store = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", store.local_addr().unwrap());
+    let server = fx.uploads_server_at(&endpoint).ready().await;
+    let started = Instant::now();
+    let (status, _) = send_json(
+        server
+            .post("/api/v1/uploads/progress")
+            .query(&[("key", "2026/12/28/153000-a.mp3")])
+            .header("x-player-session", "00000000-0000-0000-0000-000000000000")
+            .json(&json!({ "position_ms": 1, "duration_ms": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    // The player's save interval.
+    assert!(started.elapsed() < Duration::from_secs(10));
 
     drop(server);
     fx.cleanup().await;
