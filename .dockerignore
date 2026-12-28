@@ -3,6 +3,8 @@ tmp/
 dist/
 .git
 .github
+# Its worktrees are whole checkouts, build output included.
+.claude/
 .env
 .env.local
 frontend/node_modules/

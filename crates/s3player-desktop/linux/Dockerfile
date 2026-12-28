@@ -24,9 +24,14 @@ COPY . .
 
 # cargo-deb writes the version as <version>-1, a prerelease's hyphen a tilde, so
 # that 0.2.0~alpha.1 sorts before 0.2.0.
+#
+# The target directory is one for every checkout built on this machine, and cargo
+# compiles again only what is newer than its last build. A checkout's files can be
+# older than another's build, so they are touched: else its program goes out.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=desktop-deb-registry-${TARGETARCH} \
     --mount=type=cache,target=/build/target,id=desktop-deb-target-${BASE_IMAGE}-${TARGETARCH} \
     suite="$(. /etc/os-release; echo "${VERSION_CODENAME}")"; \
+    find crates -type f -exec touch {} +; \
     cargo build --release --locked -p s3player-desktop; \
     mkdir /out; \
     cargo deb -p s3player-desktop --no-build --locked \
