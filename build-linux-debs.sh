@@ -53,6 +53,7 @@ for suite in "${SUITES[@]}"; do
     docker buildx build \
       --platform "linux/$arch" \
       --build-arg "BASE_IMAGE=$image" \
+      --build-arg "SUITE=$suite" \
       --file crates/s3player-desktop/linux/Dockerfile \
       --output "type=local,dest=$OUT_DIR" \
       .
