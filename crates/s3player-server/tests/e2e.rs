@@ -557,7 +557,7 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     )
     .await;
     // Skipped: sidecar without audio, invalid JSON, non-object JSON, no
-    // show.date, bad date, no show object, not a show, a NUL; plus audio/other files
+    // show.date, bad date, no show object, no type, not a show, a NUL; plus audio/other files
     // that are not sidecars at all.
     fx.put_json(
         &format!("{}.metadata.json", key(STATION, "2026-03-24", "orphan.m4a")),
@@ -569,16 +569,23 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
         ("array.m4a", b"[1, 2]".to_vec()),
         (
             "nodate.m4a",
-            serde_json::to_vec(&json!({ "show": { "name": "Show" } })).unwrap(),
+            serde_json::to_vec(&json!({ "type": "show", "show": { "name": "Show" } })).unwrap(),
         ),
         (
             "baddate.m4a",
-            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026/03/25" } }))
-                .unwrap(),
+            serde_json::to_vec(
+                &json!({ "type": "show", "show": { "name": "Show", "date": "2026/03/25" } }),
+            )
+            .unwrap(),
         ),
         (
             "noshow.m4a",
-            serde_json::to_vec(&json!({ "chapters": [] })).unwrap(),
+            serde_json::to_vec(&json!({ "type": "show", "chapters": [] })).unwrap(),
+        ),
+        (
+            "notype.m4a",
+            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026-03-25" } }))
+                .unwrap(),
         ),
         (
             "othertype.m4a",
@@ -620,10 +627,10 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
 
     let stats = fx.index(false);
     stats.assert(&[
-        ("scanned", 24),
-        ("skipped_non_metadata", 12),
+        ("scanned", 26),
+        ("skipped_non_metadata", 13),
         ("skipped_missing_audio", 1),
-        ("skipped_invalid_metadata", 8),
+        ("skipped_invalid_metadata", 9),
         ("skipped_missing_show_date", 1),
         ("inserted", 2),
         ("chapters_filled", 1),

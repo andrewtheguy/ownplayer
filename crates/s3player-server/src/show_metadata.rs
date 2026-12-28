@@ -6,9 +6,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The sidecar's `type` for a show, the only one there is so far, and what a
-/// sidecar without a `type` is. It is for the indexer alone: neither stored
-/// nor served.
+/// The sidecar's `type` for a show, the only one there is so far. It is for
+/// the indexer alone: neither stored nor served.
 const SHOW_TYPE: &str = "show";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,6 +22,8 @@ pub struct ShowMetadata {
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, thiserror::Error)]
 pub enum ShowMetadataError {
+    #[error("missing_type")]
+    MissingType,
     #[error("unsupported_type")]
     UnsupportedType,
     #[error("missing_show_object")]
@@ -76,7 +77,7 @@ fn has_nul_in_chapter_title(chapters: Option<&Value>) -> bool {
 }
 
 pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataError> {
-    if meta.get("type").is_some_and(|t| t != SHOW_TYPE) {
+    if meta.get("type").ok_or(ShowMetadataError::MissingType)? != SHOW_TYPE {
         return Err(ShowMetadataError::UnsupportedType);
     }
 
@@ -176,28 +177,32 @@ mod tests {
     fn structural_errors() {
         use ShowMetadataError::*;
         let cases = [
-            (json!({}), MissingShowObject),
-            (json!({"show": "nope"}), MissingShowObject),
-            (json!({"show": {"date": "2026-04-05"}}), MissingName),
+            (json!({}), MissingType),
+            (json!({"type": "show"}), MissingShowObject),
+            (json!({"type": "show", "show": "nope"}), MissingShowObject),
             (
-                json!({"show": {"name": "", "date": "2026-04-05"}}),
+                json!({"type": "show", "show": {"date": "2026-04-05"}}),
                 MissingName,
             ),
             (
-                json!({"show": {"name": 123, "date": "2026-04-05"}}),
+                json!({"type": "show", "show": {"name": "", "date": "2026-04-05"}}),
                 MissingName,
             ),
-            (json!({"show": {"name": "X"}}), MissingDate),
             (
-                json!({"show": {"name": "X", "date": "2026/04/05"}}),
+                json!({"type": "show", "show": {"name": 123, "date": "2026-04-05"}}),
+                MissingName,
+            ),
+            (json!({"type": "show", "show": {"name": "X"}}), MissingDate),
+            (
+                json!({"type": "show", "show": {"name": "X", "date": "2026/04/05"}}),
                 InvalidDate,
             ),
             (
-                json!({"show": {"name": "X", "date": "04-05-2026"}}),
+                json!({"type": "show", "show": {"name": "X", "date": "04-05-2026"}}),
                 InvalidDate,
             ),
             (
-                json!({"show": {"name": "X", "date": "2026-02-30"}}),
+                json!({"type": "show", "show": {"name": "X", "date": "2026-02-30"}}),
                 InvalidDate,
             ),
         ];
@@ -216,8 +221,7 @@ mod tests {
             (json!("14:0"), json!("16:00")),
             (json!(1400), json!(1600)),
         ] {
-            let meta =
-                json!({"show": {"name": "X", "date": "2026-04-05", "start": start, "end": end}});
+            let meta = json!({"type": "show", "show": {"name": "X", "date": "2026-04-05", "start": start, "end": end}});
             assert_eq!(
                 extract_show_metadata(&meta).unwrap().time_slot,
                 None,
@@ -227,9 +231,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_show_or_no_type_is_read() {
+    fn only_the_type_show_is_read() {
         let show = json!({"name": "X", "date": "2026-04-05"});
-        assert!(extract_show_metadata(&json!({"show": show})).is_ok());
+        assert_eq!(
+            extract_show_metadata(&json!({ "show": show })),
+            Err(ShowMetadataError::MissingType)
+        );
         assert!(extract_show_metadata(&json!({"type": "show", "show": show})).is_ok());
         for other in [
             json!("upload"),
@@ -256,14 +263,14 @@ mod tests {
             (json!(null), None),
             (json!(42), None),
         ] {
-            let meta = json!({"show": {"name": "X", "date": "2026-04-05", "title": title}});
+            let meta = json!({"type": "show", "show": {"name": "X", "date": "2026-04-05", "title": title}});
             assert_eq!(
                 extract_show_metadata(&meta).unwrap().title.as_deref(),
                 expected,
                 "{meta}"
             );
         }
-        let meta = json!({"show": {"name": "X", "date": "2026-04-05"}});
+        let meta = json!({"type": "show", "show": {"name": "X", "date": "2026-04-05"}});
         assert_eq!(extract_show_metadata(&meta).unwrap().title, None);
     }
 
@@ -282,7 +289,7 @@ mod tests {
                 json!({"name": text, "date": "2026-04-05"}),
                 json!({"name": "X", "title": text, "date": "2026-04-05"}),
             ] {
-                let meta = json!({"show": show});
+                let meta = json!({"type": "show", "show": show});
                 assert_eq!(
                     extract_show_metadata(&meta),
                     Err(ShowMetadataError::NonPrintableCharacter),
@@ -295,7 +302,7 @@ mod tests {
             "Café – “live” №1",
             "👨\u{200d}👩\u{200d}👧 family",
         ] {
-            let meta = json!({"show": {"name": text, "title": text, "date": "2026-04-05"}});
+            let meta = json!({"type": "show", "show": {"name": text, "title": text, "date": "2026-04-05"}});
             let show = extract_show_metadata(&meta).unwrap();
             assert_eq!(
                 (show.name.as_str(), show.title.as_deref()),
@@ -308,7 +315,9 @@ mod tests {
     fn a_nul_in_a_chapter_title_is_an_error() {
         let with_chapter = |chapter: Value| {
             let show = json!({"name": "X", "date": "2026-04-05"});
-            extract_show_metadata(&json!({"show": show, "chapters": [{"title": "ok"}, chapter]}))
+            extract_show_metadata(
+                &json!({"type": "show", "show": show, "chapters": [{"title": "ok"}, chapter]}),
+            )
         };
         assert_eq!(
             with_chapter(json!({"title": "A\u{0}B"})),
@@ -320,8 +329,7 @@ mod tests {
 
     #[test]
     fn midnight_boundary() {
-        let meta =
-            json!({"show": {"name": "X", "date": "2026-04-05", "start": "00:00", "end": "02:00"}});
+        let meta = json!({"type": "show", "show": {"name": "X", "date": "2026-04-05", "start": "00:00", "end": "02:00"}});
         assert_eq!(
             extract_show_metadata(&meta).unwrap().time_slot.as_deref(),
             Some("0000_0200")
