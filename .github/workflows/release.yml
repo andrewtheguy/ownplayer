@@ -368,17 +368,12 @@ jobs:
 
       - name: Build and package the app (.msi)
         # cargo-packager downloads the WiX toolset itself.
-        # CARGO_PACKAGER_VC_REDIST is Microsoft's installer of the Visual C++
-        # runtime, which the .msi carries (windows/vc-runtime.wxs).
+        # CARGO_PACKAGER_VC_VERSION is the oldest Visual C++ runtime that will do
+        # (windows/vc-runtime.wxs): that of the toolset which links the app.
         run: |
-          $env:CARGO_PACKAGER_VC_REDIST = "$env:RUNNER_TEMP\vc_redist.x64.exe"
-          Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile $env:CARGO_PACKAGER_VC_REDIST
-          $signature = Get-AuthenticodeSignature $env:CARGO_PACKAGER_VC_REDIST
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
-            throw "vc_redist.x64.exe is not signed by Microsoft: $($signature.Status)"
-          }
-          $version = (Get-Item $env:CARGO_PACKAGER_VC_REDIST).VersionInfo
-          $env:CARGO_PACKAGER_VC_VERSION = "$($version.FileMajorPart).$($version.FileMinorPart)"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $version = [version](Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -Raw).Trim()
+          $env:CARGO_PACKAGER_VC_VERSION = "$($version.Major).$($version.Minor)"
           cargo binstall -y --force cargo-packager@0.11.8
           cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
           cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
