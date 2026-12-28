@@ -33,6 +33,10 @@ pub enum ShowMetadataError {
     MissingDate,
     #[error("invalid_date")]
     InvalidDate,
+    #[error("non_printable_character")]
+    NonPrintableCharacter,
+    #[error("nul_in_chapter_title")]
+    NulInChapterTitle,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +64,17 @@ fn format_time_slot(start: Option<&Value>, end: Option<&Value>) -> Option<String
     ))
 }
 
+/// Whether a chapter's title has a NUL: JSON may hold one, Postgres does not
+/// take it in `JSONB`.
+fn has_nul_in_chapter_title(chapters: Option<&Value>) -> bool {
+    chapters
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("title")?.as_str())
+        .any(|title| title.contains('\0'))
+}
+
 pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataError> {
     if meta.get("type").is_some_and(|t| t != SHOW_TYPE) {
         return Err(ShowMetadataError::UnsupportedType);
@@ -84,16 +99,26 @@ pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataE
     let aired_on = NaiveDate::parse_from_str(date_raw, "%Y-%m-%d")
         .map_err(|_| ShowMetadataError::InvalidDate)?;
 
-    let title = show
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
+    let title = show.get("title").and_then(Value::as_str);
+
+    // One line of text each, and never a NUL, which Postgres does not take.
+    if [name]
+        .into_iter()
+        .chain(title)
+        .any(|text| text.contains(char::is_control))
+    {
+        return Err(ShowMetadataError::NonPrintableCharacter);
+    }
+    if has_nul_in_chapter_title(meta.get("chapters")) {
+        return Err(ShowMetadataError::NulInChapterTitle);
+    }
 
     Ok(ShowMetadata {
         name: name.to_string(),
-        title,
+        title: title
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
         aired_on,
         time_slot: format_time_slot(show.get("start"), show.get("end")),
     })
@@ -240,6 +265,57 @@ mod tests {
         }
         let meta = json!({"show": {"name": "X", "date": "2026-04-05"}});
         assert_eq!(extract_show_metadata(&meta).unwrap().title, None);
+    }
+
+    #[test]
+    fn name_and_title_hold_only_printable_characters() {
+        for text in [
+            "A\u{0}B",
+            "A\tB",
+            "A\nB",
+            "A\r",
+            "\u{1b}[1mA",
+            "A\u{7f}",
+            "\u{85}A",
+        ] {
+            for show in [
+                json!({"name": text, "date": "2026-04-05"}),
+                json!({"name": "X", "title": text, "date": "2026-04-05"}),
+            ] {
+                let meta = json!({"show": show});
+                assert_eq!(
+                    extract_show_metadata(&meta),
+                    Err(ShowMetadataError::NonPrintableCharacter),
+                    "{meta}"
+                );
+            }
+        }
+        for text in [
+            "戲曲天地（重溫）",
+            "Café – “live” №1",
+            "👨\u{200d}👩\u{200d}👧 family",
+        ] {
+            let meta = json!({"show": {"name": text, "title": text, "date": "2026-04-05"}});
+            let show = extract_show_metadata(&meta).unwrap();
+            assert_eq!(
+                (show.name.as_str(), show.title.as_deref()),
+                (text, Some(text))
+            );
+        }
+    }
+
+    #[test]
+    fn a_nul_in_a_chapter_title_is_an_error() {
+        let with_chapter = |chapter: Value| {
+            let show = json!({"name": "X", "date": "2026-04-05"});
+            extract_show_metadata(&json!({"show": show, "chapters": [{"title": "ok"}, chapter]}))
+        };
+        assert_eq!(
+            with_chapter(json!({"title": "A\u{0}B"})),
+            Err(ShowMetadataError::NulInChapterTitle)
+        );
+        // One in a field that is not stored does no harm.
+        assert!(with_chapter(json!({"source": "\u{0}"})).is_ok());
     }
 
     #[test]

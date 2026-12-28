@@ -119,7 +119,7 @@ Schema is created at startup by `db::connect` using `IF NOT EXISTS` statements:
 1. List `shows/` with delimiter `/` to discover station prefixes.
 2. For each station prefix, list every key and split the listing into the set of audio keys (`.m4a` and `.ogg`) and the list of `.metadata.json` sidecar keys.
 3. For each sidecar, derive `audio_key` by stripping `.metadata.json`. Skip if the audio key is not in the listed set (sidecar without audio file).
-4. Fetch the sidecar and parse it as a JSON object. `show_metadata::extract_show_metadata` reads `show.{name, title, date, start, end}` into a `ShowMetadata` (name, title, `aired_on`, `time_slot`) or a `ShowMetadataError`. Sidecars whose `show.date` is missing are skipped at INFO; sidecars of another `type` than `show`, and structurally invalid ones (missing `show` object, missing/empty name, malformed date) are skipped at WARN. `time_slot` is `HHMM_HHMM` when both `show.start` and `show.end` are `HH:MM`, otherwise NULL.
+4. Fetch the sidecar and parse it as a JSON object. `show_metadata::extract_show_metadata` reads `show.{name, title, date, start, end}` into a `ShowMetadata` (name, title, `aired_on`, `time_slot`) or a `ShowMetadataError`. Sidecars whose `show.date` is missing are skipped at INFO; sidecars of another `type` than `show`, and structurally invalid ones (missing `show` object, missing/empty name, malformed date, a non-printable character in the name or title, a NUL in a chapter's title) are skipped at WARN. `time_slot` is `HHMM_HHMM` when both `show.start` and `show.end` are `HH:MM`, otherwise NULL.
 5. Upsert `shows` (keyed on station + name, cached per run), then `INSERT … ON CONFLICT (s3_key) DO NOTHING` into `episodes` (`--overwrite`: `DO UPDATE` of show, date, time slot, and title).
 6. For each written episode, `normalize_chapters` runs over the same sidecar's `chapters` array (`start_ms_in_show` / `end_ms_in_show` / `title`) and sets `episodes.chapters` — no second S3 fetch. An overwritten episode whose sidecar has no chapter list gets its chapters cleared.
 7. Soft-delete any `episodes.s3_key` not seen in this run — skipped if any sidecar fetch failed or no station was found; restore any previously-deleted key that reappeared.
@@ -142,6 +142,8 @@ Any importer can feed s3player: it uploads the audio to `shows/<station>/…/<na
 | `chapters` | no, an array | Episode without chapters (WARN) |
 | `chapters[*].start_ms_in_show`, `end_ms_in_show` | yes, for each chapter | That chapter is dropped, as it is unless both are integers with 0 ≤ start < end |
 | `chapters[*].title` | no, a string | Empty title |
+
+`show.name` and `show.title` may hold only printable characters: a control character in either, such as a tab, a line break, or a NUL, skips the episode (WARN). So does a NUL in a chapter's title, which Postgres cannot store.
 
 `type` says what kind of audio the sidecar describes. `"show"` is the only kind so far; others, such as uploaded files, may follow. It is for the indexer alone: it is not stored, and the API and the clients do not have it.
 
