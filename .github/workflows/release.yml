@@ -377,6 +377,8 @@ jobs:
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
             throw "vc_redist.x64.exe is not signed by Microsoft: $($signature.Status)"
           }
+          $version = (Get-Item $env:CARGO_PACKAGER_VC_REDIST).VersionInfo
+          $env:CARGO_PACKAGER_VC_VERSION = "$($version.FileMajorPart).$($version.FileMinorPart)"
           cargo binstall -y --force cargo-packager@0.11.8
           cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
           cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
