@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub use iroh;
 use iroh::address_lookup::{DnsAddressLookup, PkarrResolver};
 use iroh::endpoint::{BindError, BindOpts, InvalidSocketAddr, default_relay_mode, presets};
-use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
+use iroh::{Endpoint, EndpointId, KeyParsingError, RelayMode, SecretKey};
 
 pub mod client;
 pub mod paths;
@@ -35,15 +35,16 @@ pub fn install_crypto_provider() {
 }
 
 /// Why [`parse_endpoint_id`] refused a text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ParseEndpointIdError {
     /// It has another length than an endpoint ID's.
     #[error("an endpoint ID is 64 hex characters, got {length}")]
     Length { length: usize },
-    /// It has the length, but is not hex, or not a public key.
+    /// It has the length, but is not hex, or not a public key: iroh's error
+    /// says which.
     #[error("not a valid endpoint ID (64 hex characters)")]
-    Invalid,
+    Invalid(#[source] KeyParsingError),
 }
 
 /// Parse an endpoint ID as iroh prints it: 64 hex characters. iroh accepts
@@ -53,7 +54,7 @@ pub fn parse_endpoint_id(text: &str) -> Result<EndpointId, ParseEndpointIdError>
     if text.len() != 64 {
         return Err(ParseEndpointIdError::Length { length: text.len() });
     }
-    text.parse().map_err(|_| ParseEndpointIdError::Invalid)
+    text.parse().map_err(ParseEndpointIdError::Invalid)
 }
 
 /// [`parse_secret_key`] was given something else than 64 hex characters. It
@@ -177,14 +178,30 @@ mod tests {
         assert_eq!(parse_endpoint_id(&text.to_uppercase()).unwrap(), id);
         assert_eq!(parse_endpoint_id(&format!("  {text}\n")).unwrap(), id);
         for bad in ["", "abc", &text[1..], &format!("{text}0")] {
-            assert_eq!(
-                parse_endpoint_id(bad),
-                Err(ParseEndpointIdError::Length { length: bad.len() })
+            let error = parse_endpoint_id(bad).unwrap_err();
+            assert!(
+                matches!(error, ParseEndpointIdError::Length { length } if length == bad.len()),
+                "{bad}: {error:?}"
             );
         }
-        assert_eq!(
-            parse_endpoint_id(&"z".repeat(64)),
-            Err(ParseEndpointIdError::Invalid)
+    }
+
+    #[test]
+    fn an_invalid_endpoint_id_keeps_iroh_s_word_for_why() {
+        let cause = |text: &str| match parse_endpoint_id(text).unwrap_err() {
+            ParseEndpointIdError::Invalid(cause) => cause,
+            error => panic!("{text}: {error:?}"),
+        };
+        let not_hex = cause(&"z".repeat(64));
+        assert!(
+            matches!(not_hex, KeyParsingError::FailedToDecodeHex { .. }),
+            "{not_hex:?}"
+        );
+        // Hex, but no point of the curve.
+        let no_key = cause(&format!("02{}", "0".repeat(62)));
+        assert!(
+            matches!(no_key, KeyParsingError::InvalidKeyData { .. }),
+            "{no_key:?}"
         );
     }
 

@@ -319,6 +319,11 @@ mod tests {
             start_error(Some(c"abc"), None),
             "an endpoint ID is 64 hex characters, got 3"
         );
+        let not_hex = CString::new("z".repeat(64)).unwrap();
+        assert_eq!(
+            start_error(Some(&not_hex), None),
+            "not a valid endpoint ID (64 hex characters): failed to decode hex string"
+        );
         assert_eq!(
             start_error(Some(&id), Some(c"abc")),
             "not a valid secret key (64 hex characters)"
