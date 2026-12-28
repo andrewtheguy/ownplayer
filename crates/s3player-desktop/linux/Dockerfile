@@ -3,7 +3,7 @@
 # build-linux-debs.sh runs this, from the repository's root.
 ARG BASE_IMAGE=debian:trixie
 FROM ${BASE_IMAGE} AS build
-ARG BASE_IMAGE
+ARG SUITE
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -31,13 +31,12 @@ COPY . .
 # compiles again only what is newer than its last build. A checkout's files can be
 # older than another's build, so they are touched: else its program goes out.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=desktop-deb-registry-${TARGETARCH} \
-    --mount=type=cache,target=/build/target,id=desktop-deb-target-${BASE_IMAGE}-${TARGETARCH} \
-    suite="$(. /etc/os-release; echo "${VERSION_CODENAME}")"; \
+    --mount=type=cache,target=/build/target,id=desktop-deb-target-${SUITE}-${TARGETARCH} \
     find crates -type f -exec touch {} +; \
     cargo build --release --locked -p s3player-desktop; \
     mkdir /out; \
     cargo deb -p s3player-desktop --no-build --locked \
-        -o "/out/s3player-desktop-client-${suite}-$(dpkg --print-architecture).deb"
+        -o "/out/s3player-desktop-client-${SUITE}-$(dpkg --print-architecture).deb"
 
 # The package on a machine that has nothing else: it installs, and what it
 # depends on, without what it only recommends, is every library the app links
