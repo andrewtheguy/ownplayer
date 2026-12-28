@@ -14,7 +14,7 @@ icons = ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
 
 [package.metadata.packager.wix]
 fragment-paths = ["windows/vc-runtime.wxs"]
-custom-action-refs = ["InstallVcRuntime"]
+custom-action-refs = ["OpenVcRuntimeDownload"]
 
 [features]
 # Lets the end-to-end scenario scripts (scripts/desktop) drive the window:

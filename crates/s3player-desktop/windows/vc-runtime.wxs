@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Visual C++ runtime (VCRUNTIME140.dll), which the app needs and Windows
-     does not have. Where it is missing, or older than the one carried here,
-     Microsoft's own installer for it opens once the user has pressed Install,
-     and asks them. Windows Installer runs one installation at a time, so this
-     comes before the app's own begins. -->
+     does not have. Where it is missing, or older than the toolset the app was
+     built with, a page after the welcome asks the user to download it from
+     Microsoft and install it. Its Next goes on either way: Windows Installer
+     looks only once, so it cannot tell whether they have. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
     <Fragment>
         <Property Id="VCRUNTIME">
@@ -11,17 +11,43 @@
             <RegistrySearch Id="VcRuntimeVersion" Root="HKLM" Win64="yes" Type="raw"
                             Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Version" />
         </Property>
-        <!-- vc_redist.x64.exe, and below its version (14.52): docs/desktop.md,
-             "Packages". The packager passes on only variables whose names begin
-             like these. -->
-        <Binary Id="VcRedist" SourceFile="$(env.CARGO_PACKAGER_VC_REDIST)" />
-        <CustomAction Id="InstallVcRuntime" BinaryKey="VcRedist" ExeCommand="/install /norestart" Return="check" />
-        <!-- Instead of "There is a problem with this Windows Installer package". -->
+        <?define VcRuntimeUrl = "https://aka.ms/vc14/vc_redist.x64.exe" ?>
+
+        <!-- Opens WixShellExecTarget, in the browser. -->
+        <CustomAction Id="OpenVcRuntimeDownload" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
+
         <UI>
-            <Error Id="1722">s3player needs the Visual C++ runtime. If you cancelled its setup, run this installer again. If it asked for a restart, restart first.</Error>
+            <Dialog Id="VcRuntimeDlg" Width="370" Height="270" Title="[ProductName] Setup">
+                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+                    <Publish Event="NewDialog" Value="InstallDirDlg">1</Publish>
+                </Control>
+                <Control Id="Download" Type="PushButton" X="25" Y="112" Width="130" Height="17" Text="&amp;Download from Microsoft">
+                    <Publish Property="WixShellExecTarget" Value="$(var.VcRuntimeUrl)">1</Publish>
+                    <Publish Event="DoAction" Value="OpenVcRuntimeDownload">1</Publish>
+                </Control>
+                <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+                    <Publish Event="NewDialog" Value="WelcomeDlg">1</Publish>
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+                    <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+                </Control>
+                <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+                <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Microsoft Visual C++ runtime" />
+                <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="[ProductName] needs it to run." />
+                <Control Id="Explanation" Type="Text" X="25" Y="60" Width="320" Height="42" NoPrefix="yes"
+                         Text="The Microsoft Visual C++ runtime (x64) is missing on this PC, or is too old. Download it from Microsoft and install it, then come back here and press Next. [ProductName] does not start without it." />
+                <Control Id="Address" Type="Text" X="25" Y="138" Width="320" Height="15" NoPrefix="yes" Text="$(var.VcRuntimeUrl)" />
+            </Dialog>
+
+            <!-- After the packager's own, which goes to InstallDirDlg: the last one wins.
+                 CARGO_PACKAGER_VC_VERSION is the oldest that will do, such as 14.51:
+                 docs/desktop.md, "Packages". The packager passes on only variables
+                 whose names begin like this. -->
+            <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VcRuntimeDlg" Order="3"><![CDATA[NOT Installed AND NOT (VCRUNTIME >= "v$(env.CARGO_PACKAGER_VC_VERSION)")]]></Publish>
+            <!-- The last page opens WixShellExecTarget too, to start the app: the app again, not the download. -->
+            <Publish Dialog="ExitDialog" Control="Finish" Property="WixShellExecTarget" Value="[!Path]" Order="0">1</Publish>
         </UI>
-        <InstallUISequence>
-            <Custom Action="InstallVcRuntime" Before="ExecuteAction"><![CDATA[NOT (VCRUNTIME >= "v$(env.CARGO_PACKAGER_VC_VERSION)") AND NOT Installed]]></Custom>
-        </InstallUISequence>
     </Fragment>
 </Wix>
