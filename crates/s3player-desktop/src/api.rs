@@ -4,21 +4,30 @@
 //! progress), never on browse, audio or sign-in.
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use reqwest::header::{ACCEPT, CONTENT_TYPE};
-use reqwest::{Method, Url};
+use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE};
+use reqwest::{Body, Method, RequestBuilder, Url};
 use s3player_core::API_PREFIX;
 use s3player_core::p2p::install_crypto_provider;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::io::AsyncReadExt;
+use tokio_util::io::{InspectReader, ReaderStream};
 
 use crate::catalog::{
     ChapterSummary, EpisodeDetail, Episodes, FavoriteShow, Months, Progress, ProgressRequest,
-    RecentEpisode, RecentShowEpisodes, ServerStatus, Show, Station,
+    RecentEpisode, RecentShowEpisodes, ServerStatus, Show, Station, TrackId, Upload, Uploads,
 };
 
 pub const UNSUPPORTED_API_VERSION_MESSAGE: &str =
     "This app and the server use different API versions. Update the app or the server.";
+
+/// How long sending a file may take, in place of the client's own limit: one
+/// that no longer moves is given up by whoever sends it.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApiErrorKind {
@@ -226,14 +235,53 @@ impl Api {
         Ok(response.summaries)
     }
 
-    /// The episode's audio file, downloaded whole before playback.
-    pub fn audio_url(&self, episode_id: i64) -> String {
-        api_url(&self.host, &format!("shows/episodes/{episode_id}/audio"))
+    /// The track's audio file, downloaded whole before playback.
+    pub fn audio_url(&self, track: &TrackId) -> String {
+        let path = match track {
+            TrackId::Episode(id) => format!("shows/episodes/{id}/audio"),
+            TrackId::Upload(key) => format!("uploads/audio?key={}", urlencoding::encode(key)),
+        };
+        api_url(&self.host, &path)
     }
 
-    pub async fn progress(&self, episode_id: i64) -> Result<Progress, ApiError> {
-        self.get(&format!("player/episodes/{episode_id}/progress"))
-            .await
+    pub async fn progress(&self, track: &TrackId) -> Result<Progress, ApiError> {
+        self.get(&progress_path(track)).await
+    }
+
+    pub async fn uploads(&self) -> Result<Uploads, ApiError> {
+        self.get("uploads").await
+    }
+
+    /// Send `length` bytes of `file` as an upload called `filename`. `sent`
+    /// counts them as they go.
+    pub async fn upload(
+        &self,
+        filename: &str,
+        file: tokio::fs::File,
+        length: u64,
+        sent: Arc<AtomicU64>,
+    ) -> Result<Upload, ApiError> {
+        let path = format!("uploads?filename={}", urlencoding::encode(filename));
+        let counted = InspectReader::new(file.take(length), move |bytes: &[u8]| {
+            sent.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        });
+        let request = self
+            .start(Method::POST, &path)
+            .timeout(UPLOAD_TIMEOUT)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .header(CONTENT_LENGTH, length)
+            .body(Body::wrap_stream(ReaderStream::with_capacity(
+                counted,
+                64 * 1024,
+            )));
+        decode(&self.send(request).await?)
+    }
+
+    /// Delete an upload and its saved position; one already gone is no error.
+    pub async fn delete_upload(&self, key: &str) -> Result<(), ApiError> {
+        let path = format!("uploads?key={}", urlencoding::encode(key));
+        self.request(Method::DELETE, &path, None, None).await?;
+        Ok(())
     }
 
     pub async fn recent_completed(&self, limit: u32) -> Result<Vec<RecentEpisode>, ApiError> {
@@ -251,7 +299,7 @@ impl Api {
         episode_id: i64,
         player_token: &str,
     ) -> Result<(), ApiError> {
-        let path = format!("player/episodes/{episode_id}/progress");
+        let path = progress_path(&TrackId::Episode(episode_id));
         self.request(Method::DELETE, &path, None, Some(player_token))
             .await?;
         Ok(())
@@ -283,11 +331,11 @@ impl Api {
 
     pub async fn save_progress(
         &self,
-        episode_id: i64,
+        track: &TrackId,
         player_token: &str,
         progress: &ProgressRequest,
     ) -> Result<(), ApiError> {
-        let path = format!("player/episodes/{episode_id}/progress");
+        let path = progress_path(track);
         self.request(Method::POST, &path, Some(progress), Some(player_token))
             .await?;
         Ok(())
@@ -306,6 +354,14 @@ impl Api {
         decode(&self.request(Method::GET, path, None, None).await?)
     }
 
+    /// A request with what every one carries.
+    fn start(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(method, api_url(&self.host, path))
+            .bearer_auth(&self.token)
+            .header(ACCEPT, "application/json")
+    }
+
     /// Send one request and return the body of a successful answer.
     async fn request(
         &self,
@@ -314,11 +370,7 @@ impl Api {
         body: Option<&ProgressRequest>,
         player_token: Option<&str>,
     ) -> Result<Vec<u8>, ApiError> {
-        let mut request = self
-            .http
-            .request(method, api_url(&self.host, path))
-            .bearer_auth(&self.token)
-            .header(ACCEPT, "application/json");
+        let mut request = self.start(method, path);
         if let Some(player_token) = player_token {
             request = request.header("X-Player-Session", player_token);
         }
@@ -326,7 +378,10 @@ impl Api {
             let json = serde_json::to_vec(body).map_err(|_| ApiError::decoding())?;
             request = request.header(CONTENT_TYPE, "application/json").body(json);
         }
+        self.send(request).await
+    }
 
+    async fn send(&self, request: RequestBuilder) -> Result<Vec<u8>, ApiError> {
         let response = request
             .send()
             .await
@@ -351,7 +406,27 @@ impl Api {
             502 => ApiErrorKind::UpstreamFailure,
             _ => ApiErrorKind::Http,
         };
-        Err(ApiError::status(kind, status.as_u16()))
+        let mut error = ApiError::status(kind, status.as_u16());
+        // What the server will not take, it gives a reason for.
+        if status.as_u16() == 422
+            && let Ok(refusal) = serde_json::from_slice::<Refusal>(&data)
+        {
+            error.message = refusal.detail;
+        }
+        Err(error)
+    }
+}
+
+/// The body of the server's errors.
+#[derive(Deserialize)]
+struct Refusal {
+    detail: String,
+}
+
+fn progress_path(track: &TrackId) -> String {
+    match track {
+        TrackId::Episode(id) => format!("player/episodes/{id}/progress"),
+        TrackId::Upload(key) => format!("uploads/progress?key={}", urlencoding::encode(key)),
     }
 }
 
@@ -424,7 +499,10 @@ mod tests {
 
             assert_eq!(client.claim_session().await.unwrap(), "p1");
             client.validate_session("p1").await.unwrap();
-            client.save_progress(7, "p1", &progress).await.unwrap();
+            client
+                .save_progress(&TrackId::Episode(7), "p1", &progress)
+                .await
+                .unwrap();
             client.delete_progress(7, "p1").await.unwrap();
             client.add_favorite(3).await.unwrap();
 
@@ -511,6 +589,89 @@ mod tests {
             let calls = server.calls();
             assert_eq!(calls.len(), 1);
             assert_eq!(calls[0].path, "/api/v1/shows/stations/a%20b%2Fc/shows");
+        });
+    }
+
+    async fn upload_of(server: &FakeServer, contents: &[u8]) -> (Result<Upload, ApiError>, u64) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mp3");
+        std::fs::write(&path, contents).unwrap();
+        let file = tokio::fs::File::open(&path).await.unwrap();
+        let sent = Arc::new(AtomicU64::new(0));
+        let result = client(server)
+            .upload("戲曲 & 1.mp3", file, contents.len() as u64, sent.clone())
+            .await;
+        (result, sent.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_file_is_sent_whole_and_counted() {
+        run(async {
+            let server = FakeServer::new(|_| {
+                Reply::json(
+                    r#"{"key":"2026/12/28/153000-a.mp3","filename":"a.mp3","uploaded_at":"2026-12-28T15:30:00Z"}"#,
+                )
+            });
+            // More than one read of the file.
+            let contents = "0123456789".repeat(30_000);
+
+            let (upload, sent) = upload_of(&server, contents.as_bytes()).await;
+
+            assert_eq!(upload.unwrap().key, "2026/12/28/153000-a.mp3");
+            assert_eq!(sent, contents.len() as u64);
+            let calls = server.calls();
+            assert_eq!(calls[0].method, "POST");
+            assert_eq!(
+                calls[0].path,
+                "/api/v1/uploads?filename=%E6%88%B2%E6%9B%B2%20%26%201.mp3"
+            );
+            assert_eq!(calls[0].body, contents);
+            assert_eq!(calls[0].player_session, None);
+        });
+    }
+
+    #[test]
+    fn a_refused_upload_says_why() {
+        run(async {
+            let server = FakeServer::new(|_| Reply::Refused("file name is too long"));
+
+            let (upload, _) = upload_of(&server, b"x").await;
+
+            assert_eq!(upload.unwrap_err().to_string(), "file name is too long");
+        });
+    }
+
+    #[test]
+    fn an_upload_is_named_by_its_key_in_the_query() {
+        run(async {
+            let server = FakeServer::new(|_| {
+                Reply::json(
+                    r#"{"position_ms":0,"duration_ms":null,"completed":false,"last_played_at":null}"#,
+                )
+            });
+            let client = client(&server);
+            let track = TrackId::Upload("2026/12/28/153000-a b.mp3".to_owned());
+            let key = "2026%2F12%2F28%2F153000-a%20b.mp3";
+
+            client.progress(&track).await.unwrap();
+            client
+                .delete_upload("2026/12/28/153000-a b.mp3")
+                .await
+                .unwrap();
+
+            let paths: Vec<_> = server.calls().iter().map(|c| c.path.clone()).collect();
+            assert_eq!(
+                paths,
+                [
+                    format!("/api/v1/uploads/progress?key={key}"),
+                    format!("/api/v1/uploads?key={key}"),
+                ]
+            );
+            assert!(
+                client
+                    .audio_url(&track)
+                    .ends_with(&format!("/api/v1/uploads/audio?key={key}"))
+            );
         });
     }
 }

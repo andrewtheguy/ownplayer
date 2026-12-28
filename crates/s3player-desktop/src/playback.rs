@@ -1,4 +1,4 @@
-//! The player, as one object for the whole app. Owns the current episode, the
+//! The player, as one object for the whole app. Owns the current track, the
 //! session state machine, the download-then-play sequence, the progress
 //! lifecycle, and the on-disk snapshot and pending-progress queue that back
 //! offline use.
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{Api, ApiError, ApiErrorKind};
 use crate::audio_player::{AudioPlayer, PlayerEvent};
 use crate::auth::{Auth, AuthEvent, PlayerSessionCheck};
-use crate::catalog::{self, Chapter, Episode, Progress, ProgressRequest, ShowDetail};
+use crate::catalog::{Chapter, Progress, ProgressRequest, Track, TrackId};
 use crate::changes::Changes;
 use crate::downloader::{AudioDownloader, DownloadError};
 use crate::settings::SettingsStore;
@@ -42,7 +42,7 @@ pub enum PlaybackPhase {
     Preparing,
     Downloading,
     Ready,
-    /// The episode could not be downloaded and there is no copy of it.
+    /// The track could not be downloaded and there is no copy of it.
     Offline,
 }
 
@@ -57,8 +57,7 @@ pub struct Playback {
     progress_save_interval: Duration,
     changes: Changes,
 
-    current_episode: RefCell<Option<Episode>>,
-    current_show: RefCell<Option<ShowDetail>>,
+    current_track: RefCell<Option<Track>>,
     session_state: Cell<SessionState>,
     load_error: RefCell<Option<String>>,
     replay_confirm_needed: Cell<bool>,
@@ -69,32 +68,32 @@ pub struct Playback {
     current_audio_format: RefCell<Option<String>>,
     is_expanded: Cell<bool>,
     completion_tick: Cell<u32>,
-    current_episode_tick: Cell<u32>,
+    current_track_tick: Cell<u32>,
     last_progress_synced_at: Cell<Option<DateTime<Utc>>>,
     is_confirming_session: Cell<bool>,
 
     progress_timer: RefCell<Option<CancellationToken>>,
     inflight_play: RefCell<Option<CancellationToken>>,
     last_saved_position_ms: Cell<i64>,
-    last_ticked_episode_id: Cell<Option<i64>>,
+    last_ticked: RefCell<Option<TrackId>>,
     resume_position_ms: Cell<i64>,
-    /// The episode the user chose to replay while its audio was not loaded.
+    /// The track the user chose to replay while its audio was not loaded.
     /// What the server says of it on the way to loading it, that it is
     /// completed and where it stopped, is not what it starts from.
-    replaying_episode_id: Cell<Option<i64>>,
+    replaying: RefCell<Option<TrackId>>,
     suppress_next_pause_progress_save: Cell<bool>,
-    /// The episode whose completion, manual or at its natural end, is being
-    /// saved. Until it is, the episode does not start again, and nothing
-    /// writes it as incomplete behind its completion: not the pause a manual
-    /// one causes, and not another episode opened meanwhile.
-    completing_episode_id: Cell<Option<i64>>,
+    /// The track whose completion, manual or at its natural end, is being
+    /// saved. Until it is, the track does not start again, and nothing writes
+    /// it as incomplete behind its completion: not the pause a manual one
+    /// causes, and not another track opened meanwhile.
+    completing: RefCell<Option<TrackId>>,
     /// Held while progress writes are sent, so that they reach the server one
     /// at a time and in order: it keeps the last one that arrives, and an
     /// older one arriving late would undo a completion.
     progress_writes: tokio::sync::Mutex<()>,
-    /// The latest write [`Self::save_progress`] asked for: its episode and
-    /// its number. An older one of that episode still waiting is not sent.
-    latest_write: Cell<(i64, u64)>,
+    /// The latest write [`Self::save_progress`] asked for: its track and its
+    /// number. An older one of that track still waiting is not sent.
+    latest_write: RefCell<(Option<TrackId>, u64)>,
     /// Counts sign-outs. A session claim answered after one belongs to a
     /// sign-in that is over, and must leave nothing behind for the next.
     sign_outs: Cell<u32>,
@@ -133,7 +132,7 @@ impl Playback {
         } else {
             SessionState::Inactive
         };
-        // Show the last episode before any request. The mini bar is there at
+        // Show the last track before any request. The mini bar is there at
         // once, also offline; playing still takes a tap, which claims the
         // session.
         let snapshot = snapshot_store.load();
@@ -142,8 +141,7 @@ impl Playback {
 
         let playback = Rc::new_cyclic(|me| Self {
             me: me.clone(),
-            current_episode: RefCell::new(snapshot.as_ref().map(|s| s.episode.clone())),
-            current_show: RefCell::new(snapshot.as_ref().map(|s| s.show.clone())),
+            current_track: RefCell::new(snapshot.as_ref().map(|s| s.track.clone())),
             session_state: Cell::new(session_state),
             load_error: RefCell::new(None),
             replay_confirm_needed: Cell::new(progress.is_some_and(|p| p.completed)),
@@ -163,19 +161,19 @@ impl Playback {
             ),
             is_expanded: Cell::new(false),
             completion_tick: Cell::new(0),
-            current_episode_tick: Cell::new(0),
+            current_track_tick: Cell::new(0),
             last_progress_synced_at: Cell::new(last_progress_synced_at),
             is_confirming_session: Cell::new(false),
             progress_timer: RefCell::new(None),
             inflight_play: RefCell::new(None),
             last_saved_position_ms: Cell::new(-1),
-            last_ticked_episode_id: Cell::new(None),
+            last_ticked: RefCell::new(None),
             resume_position_ms: Cell::new(progress.map_or(0, |p| p.position_ms)),
-            replaying_episode_id: Cell::new(None),
+            replaying: RefCell::new(None),
             suppress_next_pause_progress_save: Cell::new(false),
-            completing_episode_id: Cell::new(None),
+            completing: RefCell::new(None),
             progress_writes: tokio::sync::Mutex::new(()),
-            latest_write: Cell::new((0, 0)),
+            latest_write: RefCell::new((None, 0)),
             sign_outs: Cell::new(0),
             pending_start: Cell::new(None),
             starts: Cell::new(0),
@@ -224,16 +222,20 @@ impl Playback {
         &self.player
     }
 
-    pub fn current_episode(&self) -> Option<Episode> {
-        self.current_episode.borrow().clone()
+    pub fn current_track(&self) -> Option<Track> {
+        self.current_track.borrow().clone()
     }
 
-    fn current_episode_id(&self) -> Option<i64> {
-        self.current_episode.borrow().as_ref().map(|e| e.id)
+    pub fn current_track_id(&self) -> Option<TrackId> {
+        self.current_track.borrow().as_ref().map(Track::id)
     }
 
-    pub fn current_show(&self) -> Option<ShowDetail> {
-        self.current_show.borrow().clone()
+    /// What messages call the current track.
+    fn noun(&self) -> &'static str {
+        self.current_track
+            .borrow()
+            .as_ref()
+            .map_or("track", Track::noun)
     }
 
     pub fn session_state(&self) -> SessionState {
@@ -255,7 +257,7 @@ impl Playback {
             .replace(&self.load_error, error.map(str::to_owned));
     }
 
-    /// The episode is completed: playing it again starts from the beginning,
+    /// The track is completed: playing it again starts from the beginning,
     /// and only once the user says so.
     pub fn replay_confirm_needed(&self) -> bool {
         self.replay_confirm_needed.get()
@@ -275,7 +277,7 @@ impl Playback {
         self.changes.set(&self.phase, phase);
     }
 
-    /// How much of the episode is downloaded, 0 to 1, while the phase is
+    /// How much of the track is downloaded, 0 to 1, while the phase is
     /// Downloading.
     pub fn download_fraction(&self) -> f64 {
         self.download_fraction.get()
@@ -306,7 +308,7 @@ impl Playback {
         self.cached_chapters.borrow().clone()
     }
 
-    /// The file extension of the current episode's audio file ("m4a", "ogg").
+    /// The file extension of the current track's audio file ("m4a", "ogg").
     pub fn current_audio_format(&self) -> Option<String> {
         self.current_audio_format.borrow().clone()
     }
@@ -334,8 +336,8 @@ impl Playback {
     /// Bumped on the first progress save the server accepts for a newly
     /// chosen episode, so that it shows at the top of Continue listening
     /// right away, and not on every save after that.
-    pub fn current_episode_tick(&self) -> u32 {
-        self.current_episode_tick.get()
+    pub fn current_track_tick(&self) -> u32 {
+        self.current_track_tick.get()
     }
 
     /// When the server last accepted a progress write from this app, for the
@@ -349,33 +351,35 @@ impl Playback {
         self.pending_progress.len()
     }
 
-    /// The snapshot has put an episode on screen but the player has not been
+    /// The snapshot has put a track on screen but the player has not been
     /// given its file yet: the state right after launch.
     pub fn needs_resume_from_snapshot(&self) -> bool {
-        self.current_episode.borrow().is_some()
-            && !self.player.has_loaded_audio()
-            && !self.is_busy()
+        self.current_track.borrow().is_some() && !self.player.has_loaded_audio() && !self.is_busy()
     }
 
-    fn snapshot_of(&self, episode_id: Option<i64>) -> Option<PlaybackSnapshot> {
+    fn snapshot_of(&self, track: Option<&TrackId>) -> Option<PlaybackSnapshot> {
         let snapshot = self.cached_snapshot.borrow();
         snapshot
             .as_ref()
-            .filter(|s| Some(s.episode.id) == episode_id)
+            .filter(|s| Some(&s.track.id()) == track)
             .cloned()
     }
 
-    /// The saved playhead of the current episode, for showing before the
-    /// file is loaded.
-    pub fn snapshot_resume_seconds(&self) -> Option<f64> {
-        let snapshot = self.snapshot_of(self.current_episode_id())?;
-        Some(snapshot.progress.position_ms as f64 / 1000.0)
+    /// Where the current track is, as last saved from here.
+    pub fn current_progress(&self) -> Option<Progress> {
+        let snapshot = self.snapshot_of(self.current_track_id().as_ref())?;
+        Some(snapshot.progress)
     }
 
-    /// The saved duration of the current episode, when the snapshot has one.
+    /// The saved playhead of the current track, for showing before the
+    /// file is loaded.
+    pub fn snapshot_resume_seconds(&self) -> Option<f64> {
+        Some(self.current_progress()?.position_ms as f64 / 1000.0)
+    }
+
+    /// The saved duration of the current track, when the snapshot has one.
     pub fn snapshot_duration_seconds(&self) -> Option<f64> {
-        let snapshot = self.snapshot_of(self.current_episode_id())?;
-        let duration_ms = snapshot.progress.duration_ms.filter(|ms| *ms > 0)?;
+        let duration_ms = self.current_progress()?.duration_ms.filter(|ms| *ms > 0)?;
         Some(duration_ms as f64 / 1000.0)
     }
 
@@ -437,9 +441,10 @@ impl Playback {
             }
             PlayerEvent::UnsupportedChanged => {
                 if self.player.playback_unsupported() {
-                    self.set_load_error(Some(
-                        "This episode can't be played: its audio could not be opened or reports no duration.",
-                    ));
+                    self.set_load_error(Some(&format!(
+                        "This {} can't be played: its audio could not be opened or reports no duration.",
+                        self.noun()
+                    )));
                 }
                 self.update_remote_play_command();
             }
@@ -450,7 +455,7 @@ impl Playback {
         }
     }
 
-    pub fn play(&self, episode: Episode, show: ShowDetail) {
+    pub fn play(&self, track: Track) {
         // A new choice replaces one still downloading or preparing.
         if let Some(previous) = self.inflight_play.take() {
             previous.cancel();
@@ -458,7 +463,7 @@ impl Playback {
         let cancel = CancellationToken::new();
         *self.inflight_play.borrow_mut() = Some(cancel.clone());
         let playback = self.rc();
-        start(async move { playback.begin_play(episode, show, cancel).await });
+        start(async move { playback.begin_play(track, cancel).await });
     }
 
     pub fn cancel_download(&self) {
@@ -476,10 +481,10 @@ impl Playback {
         self.persist_snapshot(None, None);
     }
 
-    /// Download and prepare the episode the snapshot put on screen.
+    /// Download and prepare the track the snapshot put on screen.
     pub fn resume_from_snapshot(&self) {
-        if let (Some(episode), Some(show)) = (self.current_episode(), self.current_show()) {
-            self.play(episode, show);
+        if let Some(track) = self.current_track() {
+            self.play(track);
         }
     }
 
@@ -541,13 +546,13 @@ impl Playback {
     /// next progress write that gets through settles it.
     ///
     /// One start waits at a time. Withdrawn while it waits, by a Pause,
-    /// another episode, a completion or sign-out, it starts nothing:
+    /// another track, a completion or sign-out, it starts nothing:
     /// otherwise the answer would start audio after the user had moved on.
     async fn start_if_session_held(&self, start_id: u64, cancel: Option<&CancellationToken>) {
         if self.pending_start.get() != Some(start_id) {
             return;
         }
-        let episode_id = self.current_episode_id();
+        let track = self.current_track_id();
         // Shown only when the answer takes a moment.
         let indicator = CancellationToken::new();
         let playback = self.rc();
@@ -573,7 +578,7 @@ impl Playback {
         // cancelled, a completion being saved.
         if check == PlayerSessionCheck::Displaced
             || cancel.is_some_and(CancellationToken::is_cancelled)
-            || self.current_episode_id() != episode_id
+            || self.current_track_id() != track
             || !self.can_control_playback()
             || self.is_completing_current()
             || self.player.is_playing()
@@ -622,21 +627,20 @@ impl Playback {
             self.request_start();
             return;
         }
-        // Nothing to start yet: the episode a launch put on screen, or one
+        // Nothing to start yet: the track a launch put on screen, or one
         // still on its way. It is loaded as for any start, which plays it.
-        self.replaying_episode_id.set(self.current_episode_id());
+        *self.replaying.borrow_mut() = self.current_track_id();
         if !self.is_busy() {
             self.resume_from_snapshot();
         }
     }
 
     fn is_completing_current(&self) -> bool {
-        self.completing_episode_id
-            .get()
-            .is_some_and(|id| self.current_episode_id() == Some(id))
+        let completing = self.completing.borrow();
+        completing.is_some() && *completing == self.current_track_id()
     }
 
-    /// Whether the current episode can be marked completed as the one that
+    /// Whether the current track can be marked completed as the one that
     /// is playing: with its position read from the player.
     fn can_complete_current(&self) -> bool {
         self.session_state.get() == SessionState::Active
@@ -646,51 +650,53 @@ impl Playback {
     }
 
     pub fn mark_completed(&self) {
-        if self.current_episode.borrow().is_none() || !self.can_complete_current() {
+        if self.current_track.borrow().is_none() || !self.can_complete_current() {
             return;
         }
         let playback = self.rc();
         start(async move {
-            playback.complete_current_episode().await;
+            playback.complete_current_track().await;
         });
     }
 
-    /// Pause, and save the current episode as completed. Whether the
+    /// Pause, and save the current track as completed. Whether the
     /// completion was recorded: by the server, or offline in the snapshot and
     /// the queue.
-    async fn complete_current_episode(&self) -> bool {
-        self.completing_episode_id.set(self.current_episode_id());
+    async fn complete_current_track(&self) -> bool {
+        *self.completing.borrow_mut() = self.current_track_id();
         self.withdraw_pending_start();
         if self.player.is_playing() {
             self.player.toggle_playback();
         }
-        self.save_completion_of_current_episode("Couldn't mark this episode complete. Try again.")
-            .await
+        self.save_completion_of_current_track("Try again.").await
     }
 
-    /// Save the current episode as completed, and show its replay gate, or
-    /// `failure_message` when the server refused while it could be reached.
-    /// The gate and the message are for that episode: when another one was
-    /// opened while the write was out, neither is shown.
-    async fn save_completion_of_current_episode(&self, failure_message: &str) -> bool {
-        let episode_id = self.current_episode_id();
-        self.completing_episode_id.set(episode_id);
+    /// Save the current track as completed, and show its replay gate, or
+    /// a message ending in `what_to_do` when the server refused while it could
+    /// be reached. The gate and the message are for that track: when another
+    /// one was opened while the write was out, neither is shown.
+    async fn save_completion_of_current_track(&self, what_to_do: &str) -> bool {
+        let track = self.current_track_id();
+        self.completing.borrow_mut().clone_from(&track);
         // What an earlier try said.
         self.set_load_error(None);
         let succeeded = self
             .save_progress(self.player_position_ms(), self.player_duration_ms(), true)
             .await;
         let recorded = succeeded || self.is_offline.get();
-        if self.completing_episode_id.get() == episode_id {
-            self.completing_episode_id.set(None);
+        if *self.completing.borrow() == track {
+            *self.completing.borrow_mut() = None;
         }
-        if self.current_episode_id() != episode_id {
+        if self.current_track_id() != track {
             return recorded;
         }
         if recorded {
             self.set_replay_confirm_needed(true);
         } else if self.session_state.get() == SessionState::Active {
-            self.set_load_error(Some(failure_message));
+            self.set_load_error(Some(&format!(
+                "Couldn't mark this {} complete. {what_to_do}",
+                self.noun()
+            )));
         }
         recorded
     }
@@ -704,8 +710,9 @@ impl Playback {
         position_ms: i64,
         duration_ms: Option<i64>,
     ) -> bool {
-        if self.current_episode_id() == Some(episode_id) && self.can_complete_current() {
-            return self.complete_current_episode().await;
+        let track = TrackId::Episode(episode_id);
+        if self.current_track_id().as_ref() == Some(&track) && self.can_complete_current() {
+            return self.complete_current_track().await;
         }
 
         let (Some(client), Some(token)) =
@@ -724,9 +731,9 @@ impl Playback {
             duration_ms,
             completed: true,
         };
-        match client.save_progress(episode_id, &token, &request).await {
+        match client.save_progress(&track, &token, &request).await {
             Ok(()) => {
-                self.forget_queued(episode_id, sent_at);
+                self.forget_queued(&track, sent_at);
                 self.note_progress_synced(&client);
                 self.bump_completion_tick();
                 true
@@ -759,14 +766,37 @@ impl Playback {
         }
         let result = client.delete_progress(episode_id, player_token).await;
         if result.is_ok() {
-            self.forget_queued(episode_id, Utc::now());
+            self.forget_queued(&TrackId::Episode(episode_id), Utc::now());
         }
         Some(result)
     }
 
-    fn forget_queued(&self, episode_id: i64, recorded_at_or_before: DateTime<Utc>) {
-        self.pending_progress
-            .remove(episode_id, recorded_at_or_before);
+    /// Delete an upload on the server because the user asked, with its saved
+    /// position. In order with the writes, as [`Self::delete_progress`]. When
+    /// it is the current track the player lets go of it. `None` when signed
+    /// out meanwhile.
+    pub async fn delete_upload(&self, key: &str, client: &Api) -> Option<Result<(), ApiError>> {
+        let sign_outs = self.sign_outs.get();
+        let _writing = self.progress_writes.lock().await;
+        if sign_outs != self.sign_outs.get() {
+            return None;
+        }
+        let result = client.delete_upload(key).await;
+        if sign_outs != self.sign_outs.get() {
+            return None;
+        }
+        if result.is_ok() {
+            let track = TrackId::Upload(key.to_owned());
+            self.forget_queued(&track, Utc::now());
+            if self.current_track_id() == Some(track) {
+                self.unload();
+            }
+        }
+        Some(result)
+    }
+
+    fn forget_queued(&self, track: &TrackId, recorded_at_or_before: DateTime<Utc>) {
+        self.pending_progress.remove(track, recorded_at_or_before);
         self.changes.touch();
     }
 
@@ -801,28 +831,29 @@ impl Playback {
             .then(|| (self.player.duration_seconds() * 1000.0) as i64)
     }
 
-    async fn begin_play(&self, episode: Episode, show: ShowDetail, cancel: CancellationToken) {
+    async fn begin_play(&self, track: Track, cancel: CancellationToken) {
         // A start still waiting was for what is loaded now. This one asks
         // again once its own audio is.
         self.withdraw_pending_start();
-        let prior_episode_id = self.current_episode_id();
-        if let Some(prior) = prior_episode_id
-            && prior != episode.id
+        let track_id = track.id();
+        let prior = self.current_track_id();
+        if let Some(prior) = &prior
+            && *prior != track_id
             && self.player.has_loaded_audio()
         {
-            // The outgoing episode's position, read before its player is
+            // The outgoing track's position, read before its player is
             // cleared. It is saved here, so the save the pause would start is
             // suppressed. With no file loaded there is no position to read,
-            // and writing one would put the episode back at its beginning.
+            // and writing one would put the track back at its beginning.
             let position_ms = self.player_position_ms();
             let duration_ms = self.player_duration_ms();
             self.stop_player_without_saving();
-            // A completed episode keeps its completion, one still being
+            // A completed track keeps its completion, one still being
             // saved included: this write carries completed=false and would
             // put it back in Continue listening.
             // Not waited for: with the network gone it takes a minute to
-            // fail, and the new episode is shown now.
-            if !self.replay_confirm_needed.get() && self.completing_episode_id.get() != Some(prior)
+            // fail, and the new track is shown now.
+            if !self.replay_confirm_needed.get() && self.completing.borrow().as_ref() != Some(prior)
             {
                 let playback = self.rc();
                 start(async move {
@@ -833,17 +864,14 @@ impl Playback {
             }
         }
 
-        let same_episode = prior_episode_id == Some(episode.id);
+        let same_track = prior == Some(track_id);
         self.changes
-            .replace(&self.current_episode, Some(episode.clone()));
-        self.changes.replace(&self.current_show, Some(show.clone()));
-        if !same_episode {
-            self.changes.replace(
-                &self.cached_chapters,
-                episode.chapters.clone().unwrap_or_default(),
-            );
+            .replace(&self.current_track, Some(track.clone()));
+        if !same_track {
+            self.changes
+                .replace(&self.cached_chapters, track.chapters());
             self.changes.replace(&self.current_audio_format, None);
-            self.replaying_episode_id.set(None);
+            *self.replaying.borrow_mut() = None;
         }
         self.set_load_error(None);
         self.set_replay_confirm_needed(false);
@@ -852,12 +880,11 @@ impl Playback {
         self.set_phase(PlaybackPhase::Preparing);
         // An offline start is Active without a token (see
         // `claim_session_and_play`), and prepares its audio through here: it
-        // stays Active. Only for that episode: another one may be picked with
+        // stays Active. Only for that track: another one may be picked with
         // the network back, and would then play and queue its progress
         // without ever claiming.
-        let active_offline = self.session_state.get() == SessionState::Active
-            && self.is_offline.get()
-            && same_episode;
+        let active_offline =
+            self.session_state.get() == SessionState::Active && self.is_offline.get() && same_track;
         if self.session_state.get() != SessionState::Displaced && !active_offline {
             self.set_session_state(if self.auth.player_session_token().is_some() {
                 SessionState::Active
@@ -867,16 +894,11 @@ impl Playback {
         }
         self.set_is_expanded(true);
 
-        self.fetch_resume_and_prepare(&episode, &show, &cancel)
-            .await;
+        self.fetch_resume_and_prepare(&track, &cancel).await;
     }
 
-    async fn fetch_resume_and_prepare(
-        &self,
-        episode: &Episode,
-        show: &ShowDetail,
-        cancel: &CancellationToken,
-    ) {
+    async fn fetch_resume_and_prepare(&self, track: &Track, cancel: &CancellationToken) {
+        let track_id = track.id();
         let Some(client) = self.auth.create_client() else {
             self.set_load_error(Some("Not signed in."));
             self.set_phase(PlaybackPhase::Idle);
@@ -884,10 +906,10 @@ impl Playback {
         };
 
         // Step 1: the saved progress. When the server cannot be reached, the
-        // snapshot's progress for this episode stands in, so that resuming
+        // snapshot's progress for this track stands in, so that resuming
         // works offline.
         //
-        // What this app is sending goes first (this may be the episode it was
+        // What this app is sending goes first (this may be the track it was
         // playing a moment ago), and then what it could not send.
         match unless_cancelled(cancel, self.progress_writes.lock()).await {
             None => return,
@@ -898,7 +920,7 @@ impl Playback {
             return;
         }
         let mut progress_fetched = false;
-        match unless_cancelled(cancel, self.latest_progress(&client, episode.id)).await {
+        match unless_cancelled(cancel, self.latest_progress(&client, &track_id)).await {
             None => return,
             Some(Ok(progress)) => {
                 self.set_replay_confirm_needed(progress.completed);
@@ -938,16 +960,16 @@ impl Playback {
             return;
         }
 
-        let snapshot_of_episode = self.snapshot_of(Some(episode.id));
-        if !progress_fetched && let Some(snapshot) = &snapshot_of_episode {
+        let snapshot_of_track = self.snapshot_of(Some(&track_id));
+        if !progress_fetched && let Some(snapshot) = &snapshot_of_track {
             self.set_replay_confirm_needed(snapshot.progress.completed);
             self.resume_position_ms.set(snapshot.progress.position_ms);
         }
-        if self.replaying_episode_id.get() == Some(episode.id) {
+        if self.replaying.borrow().as_ref() == Some(&track_id) {
             self.set_replay_confirm_needed(false);
             self.resume_position_ms.set(0);
-        } else if !progress_fetched && snapshot_of_episode.is_none() {
-            // Where the episode was left is not known. Played from its
+        } else if !progress_fetched && snapshot_of_track.is_none() {
+            // Where the track was left is not known. Played from its
             // beginning, it would lose the position the server has.
             self.set_load_error(Some("Couldn't read where you left off. Try again."));
             self.set_phase(PlaybackPhase::Idle);
@@ -959,7 +981,7 @@ impl Playback {
         self.persist_snapshot(
             Some(Progress {
                 position_ms: self.resume_position_ms.get(),
-                duration_ms: snapshot_of_episode.and_then(|s| s.progress.duration_ms),
+                duration_ms: snapshot_of_track.and_then(|s| s.progress.duration_ms),
                 completed: self.replay_confirm_needed.get(),
                 last_played_at: None,
             }),
@@ -969,14 +991,14 @@ impl Playback {
         // Step 2: the audio file. A copy already on disk is used as it is,
         // with no request: it says nothing about whether the server can be
         // reached.
-        let already_on_disk = self.downloader.cached_file_path(episode.id).is_some();
+        let already_on_disk = self.downloader.cached_file_path(&track_id).is_some();
         self.changes.set(&self.download_fraction, 0.0);
         self.set_phase(PlaybackPhase::Downloading);
         let downloaded = self
             .downloader
             .ensure_downloaded(
-                episode.id,
-                &client.audio_url(episode.id),
+                &track_id,
+                &client.audio_url(&track_id),
                 client.token(),
                 |fraction| {
                     self.changes.set(&self.download_fraction, fraction);
@@ -997,9 +1019,10 @@ impl Playback {
                     self.set_is_offline(true);
                 }
                 self.set_phase(PlaybackPhase::Offline);
-                self.set_load_error(Some(
-                    "Couldn't download episode and no cached copy is available.",
-                ));
+                self.set_load_error(Some(&format!(
+                    "Couldn't download this {} and no cached copy is available.",
+                    track.noun()
+                )));
                 return;
             }
         };
@@ -1017,11 +1040,11 @@ impl Playback {
         self.player.prepare(
             &local_path,
             resume_position_ms as f64 / 1000.0,
-            &now_playing_title(episode),
-            &show.name,
+            &now_playing_title(track),
+            track.name(),
         );
         self.last_saved_position_ms.set(resume_position_ms);
-        self.replaying_episode_id.set(None);
+        *self.replaying.borrow_mut() = None;
 
         let extension = local_path
             .extension()
@@ -1057,7 +1080,7 @@ impl Playback {
                 self.auth.set_player_session_token(Some(&session_token));
                 self.set_session_state(SessionState::Active);
                 self.set_is_offline(false);
-                if self.current_episode.borrow().is_some() {
+                if self.current_track.borrow().is_some() {
                     self.sync_resume_position_from_server(&client).await;
                 }
             }
@@ -1088,28 +1111,27 @@ impl Playback {
                 self.auth.set_player_session_token(Some(&session_token));
                 self.set_session_state(SessionState::Active);
                 self.set_is_offline(false);
-                // Right after launch the snapshot has put an episode on
+                // Right after launch the snapshot has put a track on
                 // screen but the player has no file: go through the download
                 // and prepare, which fetches the progress and starts playing.
                 if !self.player.has_loaded_audio()
-                    && let (Some(episode), Some(show)) =
-                        (self.current_episode(), self.current_show())
+                    && let Some(track) = self.current_track()
                 {
-                    self.play(episode, show);
+                    self.play(track);
                     return;
                 }
                 // With a file loaded: move to the server's latest position
                 // first, so that a take-over resumes from where the other
                 // device left off. A replay gate or an unplayable file needs
                 // the user.
-                let claimed_for = self.current_episode_id();
+                let claimed_for = self.current_track_id();
                 self.sync_resume_position_from_server(&client).await;
                 // The claim is what allows this start, so it is not checked
                 // again. It may be gone by now all the same, lost to another
                 // device or to sign-out while the position was fetched, and
-                // another episode may have been opened.
+                // another track may have been opened.
                 if sign_outs == self.sign_outs.get()
-                    && self.current_episode_id() == claimed_for
+                    && self.current_track_id() == claimed_for
                     && self.can_control_playback()
                     && !self.player.is_playing()
                 {
@@ -1123,12 +1145,12 @@ impl Playback {
                 // No network: with the audio on disk, play it without the
                 // server's session, and queue the progress. Nothing claims
                 // the session when the network comes back while this plays:
-                // that waits for the next claim (another episode, a takeover,
+                // that waits for the next claim (another track, a takeover,
                 // a restart), which also sends the queue.
                 ApiErrorKind::Transport
-                    if self.current_episode_id().is_some_and(|episode_id| {
-                        self.downloader.cached_file_path(episode_id).is_some()
-                    }) && self.current_show.borrow().is_some() =>
+                    if self.current_track_id().is_some_and(|track| {
+                        self.downloader.cached_file_path(&track).is_some()
+                    }) =>
                 {
                     self.set_session_state(SessionState::Active);
                     self.set_is_offline(true);
@@ -1153,12 +1175,12 @@ impl Playback {
     async fn sync_resume_position_from_server(&self, client: &Api) {
         // What was queued while there was no session goes first.
         self.send_queued_progress(client).await;
-        let Some(episode_id) = self.current_episode_id() else {
+        let Some(track) = self.current_track_id() else {
             return;
         };
-        match self.latest_progress(client, episode_id).await {
+        match self.latest_progress(client, &track).await {
             Ok(progress) => {
-                if self.current_episode_id() != Some(episode_id) {
+                if self.current_track_id().as_ref() != Some(&track) {
                     return;
                 }
                 self.set_replay_confirm_needed(progress.completed);
@@ -1243,7 +1265,7 @@ impl Playback {
         if self.session_state.get() != SessionState::Active || self.player.playback_unsupported() {
             return false;
         }
-        let Some(episode_id) = self.current_episode_id() else {
+        let Some(track) = self.current_track_id() else {
             return false;
         };
         // A completion always goes through, even from the position the last
@@ -1273,16 +1295,18 @@ impl Playback {
         let (Some(token), Some(client)) =
             (self.auth.player_session_token(), self.auth.create_client())
         else {
-            self.enqueue_pending_progress(episode_id, position_ms, duration_ms, completed);
+            self.enqueue_pending_progress(track, position_ms, duration_ms, completed);
             return false;
         };
 
-        let write = (episode_id, self.latest_write.get().1 + 1);
-        self.latest_write.set(write);
+        let number = self.latest_write.borrow().1 + 1;
+        *self.latest_write.borrow_mut() = (Some(track.clone()), number);
         let sign_outs = self.sign_outs.get();
         let _writing = self.progress_writes.lock().await;
-        let latest = self.latest_write.get();
-        let superseded = latest != write && latest.0 == episode_id && !completed;
+        let superseded = {
+            let latest = self.latest_write.borrow();
+            latest.1 != number && latest.0.as_ref() == Some(&track) && !completed
+        };
         if superseded || sign_outs != self.sign_outs.get() {
             return false;
         }
@@ -1293,14 +1317,15 @@ impl Playback {
             duration_ms,
             completed,
         };
-        match client.save_progress(episode_id, &token, &request).await {
+        match client.save_progress(&track, &token, &request).await {
             Ok(()) => {
                 // What the server accepted replaces anything queued for the
-                // episode before it was sent: flushing that later would move
+                // track before it was sent: flushing that later would move
                 // the server back, or undo a completion.
-                self.forget_queued(episode_id, sent_at);
+                self.forget_queued(&track, sent_at);
                 self.note_progress_synced(&client);
-                if self.current_episode_id() == Some(episode_id) && self.latest_write.get() == write
+                if self.current_track_id().as_ref() == Some(&track)
+                    && self.latest_write.borrow().1 == number
                 {
                     self.last_saved_position_ms.set(position_ms);
                 }
@@ -1308,11 +1333,9 @@ impl Playback {
                 if completed {
                     self.bump_completion_tick();
                 }
-                if self.last_ticked_episode_id.replace(Some(episode_id)) != Some(episode_id) {
-                    self.changes.set(
-                        &self.current_episode_tick,
-                        self.current_episode_tick.get() + 1,
-                    );
+                if self.last_ticked.replace(Some(track.clone())) != Some(track) {
+                    self.changes
+                        .set(&self.current_track_tick, self.current_track_tick.get() + 1);
                 }
                 self.flush_pending_progress(&client, &token).await;
                 true
@@ -1327,12 +1350,7 @@ impl Playback {
                         if self.auth.token().as_deref() == Some(client.token()) =>
                     {
                         self.set_is_offline(true);
-                        self.enqueue_pending_progress(
-                            episode_id,
-                            position_ms,
-                            duration_ms,
-                            completed,
-                        );
+                        self.enqueue_pending_progress(track, position_ms, duration_ms, completed);
                     }
                     // Transient: keep playing; the next save retries.
                     _ => {}
@@ -1362,13 +1380,13 @@ impl Playback {
 
     fn enqueue_pending_progress(
         &self,
-        episode_id: i64,
+        track: TrackId,
         position_ms: i64,
         duration_ms: Option<i64>,
         completed: bool,
     ) {
         self.pending_progress.append(PendingProgressEntry {
-            episode_id,
+            track,
             position_ms,
             duration_ms,
             completed,
@@ -1380,7 +1398,7 @@ impl Playback {
     /// Send what is queued, before the server is asked where to resume. Asked
     /// first, it would answer with the position it had then, playback would
     /// resume there, and the next write it accepted would drop the queued
-    /// one. (When another device has played the episode since, the queued
+    /// one. (When another device has played the track since, the queued
     /// position is the one that stands.)
     async fn send_queued_progress(&self, client: &Api) {
         if let Some(player_token) = self.auth.player_session_token()
@@ -1391,23 +1409,21 @@ impl Playback {
         }
     }
 
-    /// Where an episode was left: what the server says, unless a position is
+    /// Where a track was left: what the server says, unless a position is
     /// still queued here because sending it failed. The server's is then the
     /// older one, and playing from it would lose the queued one.
-    async fn latest_progress(&self, client: &Api, episode_id: i64) -> Result<Progress, ApiError> {
-        let progress = client.progress(episode_id).await?;
+    async fn latest_progress(&self, client: &Api, track: &TrackId) -> Result<Progress, ApiError> {
+        let progress = client.progress(track).await?;
         let queued = self.pending_progress.entries();
-        Ok(
-            match queued.iter().find(|entry| entry.episode_id == episode_id) {
-                Some(entry) => Progress {
-                    position_ms: entry.position_ms,
-                    duration_ms: entry.duration_ms,
-                    completed: entry.completed,
-                    last_played_at: None,
-                },
-                None => progress,
+        Ok(match queued.iter().find(|entry| entry.track == *track) {
+            Some(entry) => Progress {
+                position_ms: entry.position_ms,
+                duration_ms: entry.duration_ms,
+                completed: entry.completed,
+                last_played_at: None,
             },
-        )
+            None => progress,
+        })
     }
 
     /// The caller holds [`Self::progress_writes`].
@@ -1419,21 +1435,21 @@ impl Playback {
                 completed: entry.completed,
             };
             match client
-                .save_progress(entry.episode_id, player_token, &request)
+                .save_progress(&entry.track, player_token, &request)
                 .await
             {
                 Ok(()) => {
-                    self.forget_queued(entry.episode_id, entry.recorded_at);
+                    self.forget_queued(&entry.track, entry.recorded_at);
                     self.note_progress_synced(client);
                     if entry.completed {
                         self.bump_completion_tick();
                     }
                 }
-                // The server will never take this one: the episode is gone
+                // The server will never take this one: the track is gone
                 // from it, or it refuses the values. Kept, it would be sent
                 // again with every save and hold back the entries behind it.
                 Err(error) if error.kind == ApiErrorKind::NotFound || error.status == 422 => {
-                    self.forget_queued(entry.episode_id, entry.recorded_at);
+                    self.forget_queued(&entry.track, entry.recorded_at);
                 }
                 // Anything else may pass (no network, a session to claim
                 // again): stop here, and the next save tries again.
@@ -1444,7 +1460,7 @@ impl Playback {
 
     async fn save_completion(&self) {
         if self.session_state.get() != SessionState::Active
-            || self.current_episode.borrow().is_none()
+            || self.current_track.borrow().is_none()
             || self.player.playback_unsupported()
         {
             return;
@@ -1453,14 +1469,25 @@ impl Playback {
         // Active without one, and `save_progress` then writes the snapshot
         // and queues the entry. The gate shows once the completion is
         // recorded; a failure while online shows the retry message instead.
-        self.save_completion_of_current_episode(
-            "Couldn't mark this episode complete. Press play to retry.",
-        )
-        .await;
+        self.save_completion_of_current_track("Press play to retry.")
+            .await;
     }
 
     fn reset_for_logout(&self) {
         self.sign_outs.set(self.sign_outs.get() + 1);
+        self.unload();
+        self.pending_progress.clear();
+        self.last_progress_synced_at.set(None);
+        self.settings.set(LAST_PROGRESS_SYNCED_AT_KEY, None);
+        self.set_session_state(SessionState::Inactive);
+        *self.last_ticked.borrow_mut() = None;
+        self.set_is_offline(false);
+        self.changes.touch();
+    }
+
+    /// Let go of the current track, whatever is being done with it, and of
+    /// its file: nothing of it is saved.
+    fn unload(&self) {
         self.stop_progress_timer();
         self.withdraw_pending_start();
         if let Some(inflight) = self.inflight_play.take() {
@@ -1473,23 +1500,15 @@ impl Playback {
         self.snapshot_store.clear();
         *self.cached_snapshot.borrow_mut() = None;
         self.changes.replace(&self.current_audio_format, None);
-        self.pending_progress.clear();
-        self.last_progress_synced_at.set(None);
-        self.settings.set(LAST_PROGRESS_SYNCED_AT_KEY, None);
-        self.changes.replace(&self.current_episode, None);
-        self.changes.replace(&self.current_show, None);
+        self.changes.replace(&self.current_track, None);
         self.changes.replace(&self.cached_chapters, Vec::new());
-        self.set_session_state(SessionState::Inactive);
         self.set_load_error(None);
         self.set_replay_confirm_needed(false);
         self.set_is_expanded(false);
         self.resume_position_ms.set(0);
-        self.replaying_episode_id.set(None);
+        *self.replaying.borrow_mut() = None;
         self.last_saved_position_ms.set(-1);
-        self.last_ticked_episode_id.set(None);
         self.set_phase(PlaybackPhase::Idle);
-        self.set_is_offline(false);
-        self.changes.touch();
     }
 
     /// Write Now Playing's state to disk, for the next launch to show before
@@ -1499,12 +1518,12 @@ impl Playback {
         progress_override: Option<Progress>,
         downloaded_file_extension_override: Option<String>,
     ) {
-        let (Some(episode), Some(show)) = (self.current_episode(), self.current_show()) else {
+        let Some(track) = self.current_track() else {
             return;
         };
-        let existing = self.snapshot_of(Some(episode.id));
+        let existing = self.snapshot_of(Some(&track.id()));
         // Nothing is written before the position is known: the next start
-        // offline would take it for where the episode was left.
+        // offline would take it for where the track was left.
         let Some(progress) =
             progress_override.or_else(|| existing.as_ref().map(|s| s.progress.clone()))
         else {
@@ -1513,8 +1532,7 @@ impl Playback {
         let extension = downloaded_file_extension_override
             .or_else(|| existing.and_then(|s| s.downloaded_file_extension));
         let snapshot = PlaybackSnapshot {
-            episode,
-            show,
+            track,
             chapters: self.cached_chapters(),
             progress,
             downloaded_file_extension: extension.clone(),
@@ -1530,7 +1548,7 @@ impl Playback {
         self.changes.touch();
     }
 
-    /// The pause this causes saves nothing: the episode's position is saved
+    /// The pause this causes saves nothing: the track's position is saved
     /// by whoever stops it, or not at all.
     fn stop_player_without_saving(&self) {
         if self.player.is_playing() {
@@ -1541,24 +1559,13 @@ impl Playback {
     }
 }
 
-/// When an episode aired: "2026-05-01 · 09:00–10:00".
-pub fn aired_line(episode: &Episode) -> String {
-    let date = catalog::day(episode.aired_on);
-    let slot = catalog::time_slot(episode.time_slot.as_deref());
-    if slot.is_empty() {
-        date
-    } else {
-        format!("{date} · {slot}")
-    }
-}
-
 /// What the system's media controls show as the title: when the episode
-/// aired, and its own title where it has one.
-fn now_playing_title(episode: &Episode) -> String {
-    let aired = aired_line(episode);
-    match &episode.title {
-        Some(title) => format!("{aired} · {title}"),
-        None => aired,
+/// aired, and its own title where it has one, or when the file was uploaded.
+fn now_playing_title(track: &Track) -> String {
+    let line = track.line();
+    match track.title() {
+        Some(title) => format!("{line} · {title}"),
+        None => line,
     }
 }
 

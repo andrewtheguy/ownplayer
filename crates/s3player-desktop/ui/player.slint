@@ -503,11 +503,11 @@ export component NowPlaying inherits Rectangle {
                     HorizontalLayout {
                         alignment: start;
                         AppButton {
-                            text: "Show Episode Details";
+                            text: State.player.details-text;
                             plain: true;
                             accessible-id: "PlayerEpisodeDetails";
                             clicked => {
-                                Bridge.act(Action.show-episode-details, 0, "", 0);
+                                Bridge.act(Action.show-track-details, 0, "", 0);
                             }
                         }
                     }
@@ -517,7 +517,7 @@ export component NowPlaying inherits Rectangle {
                 if State.player.unplayable: VerticalLayout {
                     spacing: 4px;
                     Text {
-                        text: "Cannot play this episode";
+                        text: State.player.unplayable-title;
                         font-weight: 600;
                         color: Colors.error;
                         accessible-role: AccessibleRole.text;
@@ -526,13 +526,14 @@ export component NowPlaying inherits Rectangle {
 
                     Banner {
                         level: Level.error;
-                        text: "The audio file could not be opened or does not report a finite duration, so progress and completion can't be tracked. Playback is disabled.";
+                        text: State.player.unplayable-text;
+                        accessible-id: "PlayerUnplayableText";
                     }
                 }
                 if State.player.replay: VerticalLayout {
                     spacing: 6px;
                     Text {
-                        text: "Episode already completed";
+                        text: State.player.replay-title;
                         font-weight: 600;
                         color: Colors.warning;
                         accessible-role: AccessibleRole.text;
@@ -541,7 +542,7 @@ export component NowPlaying inherits Rectangle {
 
                     Banner {
                         level: Level.warning;
-                        text: "You've finished this episode. Replay from the beginning to listen again — this resets the saved position and moves it back to Continue listening.";
+                        text: State.player.replay-text;
                     }
 
                     HorizontalLayout {

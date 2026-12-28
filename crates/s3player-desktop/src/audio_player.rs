@@ -37,6 +37,9 @@ pub trait AudioPlayer {
     /// The file cannot be played: it failed to open, or reports no duration.
     fn playback_unsupported(&self) -> bool;
 
+    /// Why it cannot, for the user, where there is more to say than that.
+    fn unsupported_reason(&self) -> Option<String>;
+
     /// A file has been handed over since the last [`Self::stop`].
     fn has_loaded_audio(&self) -> bool;
 

@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use crate::catalog::RecentEpisode;
+use crate::catalog::{RecentEpisode, Upload};
 use crate::changes::Changes;
 
 /// What a dialog is for: what its buttons do.
@@ -13,6 +13,9 @@ pub enum Purpose {
     SignOut,
     /// Take an episode off Continue listening.
     RemoveInProgress(RecentEpisode),
+    DeleteUpload(Upload),
+    /// Close the app while files are being uploaded.
+    Quit,
     /// The Status dialog, which has its own content.
     Status,
 }

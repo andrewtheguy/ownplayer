@@ -1,10 +1,11 @@
-//! Audio uploaded from the web UI. `/api/v1/uploads*`.
+//! Audio uploaded by the user. `/api/v1/uploads*`.
 //!
 //! Uploads live in a bucket of their own, which the server reads and writes,
 //! under one folder. The key is all there is to an upload: it holds when the
 //! file was uploaded and what it was called, so there is no sidecar and no
 //! table. Only the playback position is in Postgres.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use aws_sdk_s3::config::StalledStreamProtectionConfig;
@@ -20,7 +21,7 @@ use chrono::{DateTime, NaiveDateTime, SubsecRound, TimeDelta, Utc};
 use futures::TryStreamExt;
 use http_body_util::StreamBody;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{FromRow, PgConnection};
 use sync_wrapper::SyncStream;
 
 use crate::audio::{audio_type, proxy_object};
@@ -75,6 +76,19 @@ impl Uploads {
 
     fn object_key(&self, upload: &Upload) -> String {
         format!("{}{}", self.prefix, upload.key)
+    }
+
+    /// The uploads of one list request, oldest first, and whether there are
+    /// more. Objects that are not named as uploads are left out.
+    async fn first_page(&self) -> Result<(Vec<Upload>, bool), AppError> {
+        let (keys, truncated) = self.s3.list_first_page(&self.prefix).await.map_err(|e| {
+            AppError::BadGateway(anyhow::anyhow!("list uploads: {}", DisplayErrorContext(e)))
+        })?;
+        let uploads = keys
+            .iter()
+            .filter_map(|key| Upload::parse(key.strip_prefix(&self.prefix)?))
+            .collect();
+        Ok((uploads, truncated))
     }
 
     /// Whether the upload's file is in the bucket.
@@ -190,30 +204,54 @@ pub struct CreateQuery {
     filename: String,
 }
 
+/// An upload and where it was left, zero/incomplete when it was never played.
+#[derive(Serialize)]
+pub struct ListedUpload {
+    #[serde(flatten)]
+    upload: Upload,
+    #[serde(flatten)]
+    progress: ProgressResponse,
+}
+
+#[derive(FromRow)]
+struct SavedPosition {
+    upload_key: String,
+    #[sqlx(flatten)]
+    progress: ProgressResponse,
+}
+
 #[derive(Serialize)]
 pub struct UploadsResponse {
-    uploads: Vec<Upload>,
+    uploads: Vec<ListedUpload>,
     /// There are more uploads than one list request returns. Those left out
     /// are the newest, because S3 lists in ascending order.
     truncated: bool,
 }
 
-/// `GET /api/v1/uploads` — the uploads of one list request, oldest first.
-/// Objects that are not named as uploads are left out. 502 if listing fails.
+/// `GET /api/v1/uploads` — the uploads of one list request, oldest first,
+/// each with its saved position. 502 if listing fails.
 pub async fn list_uploads(
     State(state): State<AppState>,
 ) -> Result<Json<UploadsResponse>, AppError> {
-    let uploads = configured(&state)?;
-    let (keys, truncated) = uploads
-        .s3
-        .list_first_page(&uploads.prefix)
-        .await
-        .map_err(|e| {
-            AppError::BadGateway(anyhow::anyhow!("list uploads: {}", DisplayErrorContext(e)))
-        })?;
-    let uploads = keys
-        .iter()
-        .filter_map(|key| Upload::parse(key.strip_prefix(&uploads.prefix)?))
+    let (uploads, truncated) = configured(&state)?.first_page().await?;
+    let keys: Vec<&str> = uploads.iter().map(|upload| upload.key.as_str()).collect();
+    let saved: Vec<SavedPosition> = sqlx::query_as(
+        "SELECT upload_key, position_ms, duration_ms, completed, last_played_at
+         FROM upload_play_state WHERE upload_key = ANY($1)",
+    )
+    .bind(keys)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut saved: HashMap<String, ProgressResponse> = saved
+        .into_iter()
+        .map(|row| (row.upload_key, row.progress))
+        .collect();
+    let uploads = uploads
+        .into_iter()
+        .map(|upload| ListedUpload {
+            progress: saved.remove(&upload.key).unwrap_or_default(),
+            upload,
+        })
         .collect();
     Ok(Json(UploadsResponse { uploads, truncated }))
 }
@@ -409,6 +447,7 @@ mod tests {
             "2026/12/28/153000.mp3",
             "2026/12/28/153000-",
             "2026/12/28/153000-notes.txt",
+            "2026/12/28/153000-a.wav",
             "2026/12/28/153000-../../a.mp3",
             "2026/12/28/153000-a/b.mp3",
             "../2026/12/28/153000-a.mp3",
@@ -487,27 +526,11 @@ mod tests {
                     .is_truncated(true)
                     .build()
             });
-        let state = with_uploads(mock_s3(mock_client!(aws_sdk_s3, [&list])));
-        let (status, body) = send(state, Method::GET, "/api/v1/uploads", "").await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            body,
-            serde_json::json!({
-                "uploads": [
-                    {
-                        "key": "2026/12/27/080000-a.mp3",
-                        "filename": "a.mp3",
-                        "uploaded_at": "2026-12-27T08:00:00Z",
-                    },
-                    {
-                        "key": "2026/12/28/090000-b.ogg",
-                        "filename": "b.ogg",
-                        "uploaded_at": "2026-12-28T09:00:00Z",
-                    },
-                ],
-                "truncated": true,
-            })
-        );
+        let uploads = Uploads::new(mock_s3(mock_client!(aws_sdk_s3, [&list])), "up").unwrap();
+        let (uploads, truncated) = uploads.first_page().await.unwrap();
+        let keys: Vec<&str> = uploads.iter().map(|upload| upload.key.as_str()).collect();
+        assert_eq!(keys, ["2026/12/27/080000-a.mp3", "2026/12/28/090000-b.ogg"]);
+        assert!(truncated);
     }
 
     #[tokio::test]

@@ -55,6 +55,8 @@ pub struct Call {
 pub enum Reply {
     Json(String),
     Status(u16),
+    /// 422, with the reason the server gives.
+    Refused(&'static str),
     Audio(Vec<u8>, &'static str),
     /// No answer: the connection is closed, as for a server out of reach.
     Drop,
@@ -76,6 +78,7 @@ struct Shared {
     respond: Box<dyn Fn(&Call) -> Reply>,
     calls: RefCell<Vec<Call>>,
     hold: RefCell<Option<Hold>>,
+    unread: Cell<Option<&'static str>>,
 }
 
 /// An HTTP server on a loopback port, answered by a function, which records
@@ -92,6 +95,7 @@ impl FakeServer {
             respond: Box::new(respond),
             calls: RefCell::new(Vec::new()),
             hold: RefCell::new(None),
+            unread: Cell::new(None),
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -146,6 +150,12 @@ impl FakeServer {
         *self.shared.hold.borrow_mut() = Some(Rc::new(hold));
     }
 
+    /// Take nothing of the body of a call whose path ends with `path_suffix`,
+    /// and never answer it.
+    pub fn leave_unread(&self, path_suffix: &'static str) {
+        self.shared.unread.set(Some(path_suffix));
+    }
+
     pub fn hold_nothing(&self) {
         *self.shared.hold.borrow_mut() = None;
     }
@@ -179,6 +189,13 @@ async fn answer(
         player_session: header("x-player-session"),
         body: String::new(),
     };
+    if shared
+        .unread
+        .get()
+        .is_some_and(|suffix| call.path.ends_with(suffix))
+    {
+        std::future::pending::<()>().await;
+    }
     let body = request
         .into_body()
         .collect()
@@ -201,6 +218,10 @@ async fn answer(
     match (shared.respond)(&call) {
         Reply::Json(json) => response(200, Some("application/json"), json.into_bytes()),
         Reply::Status(status) => response(status, None, Vec::new()),
+        Reply::Refused(detail) => {
+            let body = serde_json::json!({ "detail": detail }).to_string();
+            response(422, Some("application/json"), body.into_bytes())
+        }
         Reply::Audio(bytes, media_type) => response(200, Some(media_type), bytes),
         Reply::Drop => Err(std::io::Error::other("offline")),
     }
@@ -331,6 +352,8 @@ pub struct FakePlayer {
     pub elapsed: Cell<f64>,
     pub duration: Cell<f64>,
     finished: Cell<bool>,
+    /// Set for a file it cannot play.
+    pub unsupported_reason: RefCell<Option<String>>,
     loaded: Cell<bool>,
     remote_play_enabled: Cell<bool>,
     prepared_path: RefCell<Option<PathBuf>>,
@@ -344,6 +367,7 @@ impl Default for FakePlayer {
             elapsed: Cell::new(0.0),
             duration: Cell::new(120.0),
             finished: Cell::new(false),
+            unsupported_reason: RefCell::new(None),
             loaded: Cell::new(false),
             remote_play_enabled: Cell::new(false),
             prepared_path: RefCell::new(None),
@@ -415,7 +439,11 @@ impl AudioPlayer for FakePlayer {
     }
 
     fn playback_unsupported(&self) -> bool {
-        false
+        self.unsupported_reason.borrow().is_some()
+    }
+
+    fn unsupported_reason(&self) -> Option<String> {
+        self.unsupported_reason.borrow().clone()
     }
 
     fn has_loaded_audio(&self) -> bool {

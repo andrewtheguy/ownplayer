@@ -59,6 +59,7 @@ pub struct Presenter {
     player_chapters: List<ChapterState>,
     player_summaries: List<SummaryState>,
     status_paths: List<PathState>,
+    sending: List<SendingState>,
 }
 
 impl Presenter {
@@ -97,7 +98,13 @@ impl Presenter {
             player_chapters: List::new(|model| state.set_player_chapters(model)),
             player_summaries: List::new(|model| state.set_player_summaries(model)),
             status_paths: List::new(|model| state.set_status_paths(model)),
+            sending: List::new(|model| state.set_sending(model)),
         }
+    }
+
+    /// Whether the user is asked before the window closes.
+    pub fn confirm_close(&self) -> bool {
+        self.last.confirm_close
     }
 
     /// Show `view`: only what differs from what is shown is touched.
@@ -123,6 +130,7 @@ impl Presenter {
         put!(has_favorites, set_has_favorites);
         put!(in_progress_section, set_in_progress_section);
         put!(completed_section, set_completed_section);
+        put!(uploads, set_uploads);
         put!(episode, set_episode);
         put!(mini, set_mini);
         put!(player, set_player);
@@ -140,6 +148,7 @@ impl Presenter {
         self.player_chapters.show(&view.player_chapters);
         self.player_summaries.show(&view.player_summaries);
         self.status_paths.show(&view.status_paths);
+        self.sending.show(&view.sending);
 
         let fields = window.global::<Fields>();
         // The app's text for a field is shown only once the app has seen

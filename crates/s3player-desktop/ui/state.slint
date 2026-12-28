@@ -3,7 +3,7 @@
 
 export enum Screen { login, waiting, failure, main }
 
-export enum Page { home, shows, months, episodes, recent, episode }
+export enum Page { home, shows, months, episodes, recent, episode, uploads }
 
 export enum LoadPhase { loading, failed, empty, ready }
 
@@ -36,6 +36,12 @@ export enum Action {
     // The episode page.
     play-episode,
     mark-episode-completed,
+    // The uploads page. `index` is the row, or the number of a file being
+    // sent.
+    open-uploads,
+    choose-uploads,
+    dismiss-sending,
+    ask-delete-upload,
     // The mini bar and the player.
     expand,
     collapse,
@@ -50,7 +56,7 @@ export enum Action {
     skip-forward,
     replay,
     mark-completed,
-    show-episode-details,
+    show-track-details,
     toggle-seek-mode,
     previous-chapter,
     next-chapter,
@@ -62,6 +68,8 @@ export enum Action {
     // Dialogs.
     open-status,
     ask-sign-out,
+    // The window is asked to close while files are being sent.
+    ask-quit,
     dialog-primary,
     dialog-secondary,
     dialog-close,
@@ -96,6 +104,7 @@ export struct HeaderState {
     title: string,
     can-go-back: bool,
     refreshing: bool,
+    has-uploads: bool,
 }
 
 // A part of a page that is loaded on its own.
@@ -105,7 +114,7 @@ export struct SectionState {
     message: string,
 }
 
-// A row of a list page: a station, a show, a month, an episode.
+// A row of a list page: a station, a show, a month, an episode, an upload.
 export struct RowState {
     id: string,
     label: string,
@@ -123,6 +132,33 @@ export struct RowState {
     // 0: no star, 1: not a favourite, 2: a favourite.
     star: int,
     star-id: string,
+    // Opening it plays it.
+    plays: bool,
+    // The id of its delete button; empty when it has none.
+    delete-id: string,
+    delete-label: string,
+}
+
+// What the uploads page says beside its list.
+export struct UploadsState {
+    types: string,
+    // There are more uploads than are listed.
+    truncated: bool,
+}
+
+// A file on its way to the server, or that did not get there.
+export struct SendingState {
+    number: int,
+    id: string,
+    status-id: string,
+    // Empty when it is all sent, too late to take it back.
+    dismiss-id: string,
+    dismiss-label: string,
+    name: string,
+    text: string,
+    failed: bool,
+    // Below zero when it failed.
+    fraction: float,
 }
 
 // A card of one of the home page's rails.
@@ -200,11 +236,18 @@ export enum PlayIcon { play, pause, checking }
 export struct PlayerState {
     expanded: bool,
     title: string,
+    // There is something to play: an episode, or an upload.
     has-episode: bool,
+    // The show's name, or the upload's file name.
     show-name: string,
     // The episode's own title. Empty when it has none.
     episode-title: string,
     episode-line: string,
+    details-text: string,
+    unplayable-title: string,
+    unplayable-text: string,
+    replay-title: string,
+    replay-text: string,
     format: string,
     controls: Controls,
     download-text: string,
@@ -297,6 +340,8 @@ export global State {
     in property <[CardState]> in-progress;
     in property <SectionState> completed-section;
     in property <[CardState]> completed;
+    in property <UploadsState> uploads;
+    in property <[SendingState]> sending;
     in property <EpisodeState> episode;
     in property <[ChapterState]> episode-chapters;
     in property <[SummaryState]> episode-summaries;

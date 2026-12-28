@@ -7,7 +7,8 @@ app in `../s3player-ios`.
 It is a client of the JSON API like the web UI: it signs in by the server's URL
 or over P2P (`crates/s3player-core`, linked directly, with mDNS), downloads an
 episode whole before playing it, and holds the player session the way the other
-clients do.
+clients do. Where the server has an uploads bucket, its Uploads page takes, plays
+and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 
 ## Layout
 
@@ -15,13 +16,24 @@ clients do.
 |---|---|
 | `src/api.rs`, `catalog.rs` | The API client and its types |
 | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
-| `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached episode, the chapter scrubber |
-| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
+| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
 | `src/media_controls.rs`, `now_playing.rs` | Media keys and the system's Now Playing |
-| `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`) |
+| `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
 | `src/ui.rs`, `ui/*.slint` | The window: it shows a `ViewState` and sends `Command`s, and decides nothing |
-| `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own |
+| `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
+
+Known limits:
+
+- An MP3 whose encoder wrote no length (most write one) is read through once
+  when it is opened, on the app's thread, which does nothing else meanwhile. One
+  over 100 MB is not played instead, and the player says why; it can still be
+  uploaded.
+- An MP3 joined from several files as they are (`cat a.mp3 b.mp3`) ends after
+  the first: that is the length its header states.
+- While files are being uploaded, closing the window asks first. On a Mac,
+  Cmd+Q and Quit in the menu do not: they end the app, and the uploads with it.
 
 Everything but the window lives on one thread in `Rc`s (no locks). The window
 thread sends `Command`s over a channel; the app thread answers with a whole
@@ -87,6 +99,9 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 | Ctrl+Down, Ctrl+Up | Select a row |
 | Ctrl+Return | Open the selected row, play the episode, or a dialog's first button |
 | Ctrl+D | Favorite or unfavorite the selected show |
+| Ctrl+U | Uploads |
+| Ctrl+O | Choose files to upload, on the Uploads page |
+| Ctrl+Shift+D | Delete the selected upload |
 | Ctrl+I | Status |
 | Ctrl+Shift+X | Sign out |
 | Ctrl+1, Ctrl+2 | Sign in by URL, over P2P |
@@ -108,7 +123,9 @@ cargo test -p s3player-desktop
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
   against a real server and listen to what it plays: sign in, browse, play,
   scrub, lose the player session to another device and take it back, restart
-  and resume, sign out; then Continue listening, favorites and completion.
+  and resume, sign out; then Continue listening, favorites and completion;
+  then uploads, but for the system's dialog to choose them, which a script
+  cannot reach.
   A build with the `test-driver` feature answers them on a loopback port
   (`src/test_driver.rs`); a release has no such door.
 
@@ -127,8 +144,8 @@ python3 scripts/desktop/scenario.py all --app target/debug/s3player-desktop \
     --api http://localhost:8010 --mode p2p --server-id <endpoint ID>
 ```
 
-They delete every saved position and favorite on the server they are given: a
-dev stack only.
+They delete every saved position, favorite and upload on the server they are
+given: a dev stack only.
 
 ## Packages
 
@@ -155,13 +172,14 @@ application menu has it as s3player (`linux/s3player.desktop`). `sudo apt remove
 s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
 
 - **Depends** names the libraries the app links (`$auto`) and, by hand, those
-  the crates under its window load by name when it starts: X11, Wayland, OpenGL
-  and the keyboard. It runs on either kind of session. `ca-certificates` is
+  the crates under its window load by name when it starts: X11, Wayland, OpenGL,
+  the keyboard and D-Bus. It runs on either kind of session. `ca-certificates` is
   there because the app cannot make an HTTPS client without them.
 - **Recommends**, which apt installs too unless told not to, is what the app
   uses of the desktop: a Secret Service (`gnome-keyring`), without which the
-  sign-in is not kept from one run to the next; and a font for the shows'
-  Chinese names.
+  sign-in is not kept from one run to the next; a font for the shows' Chinese
+  names; and the desktop portal or `zenity`, one of which shows the dialog to
+  choose files to upload.
 
 It plays to PipeWire, else to PulseAudio, and straight to ALSA where neither
 runs. It needs no ALSA bridge such as `pipewire-alsa`.

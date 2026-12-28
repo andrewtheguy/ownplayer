@@ -24,8 +24,9 @@ use crate::instance::{
 use crate::logging;
 use crate::media_controls::SystemMediaControls;
 use crate::model::library::REFRESH_INTERVAL;
+use crate::model::uploads::EXTENSIONS;
 use crate::model::view::ViewState;
-use crate::model::{Command, Model};
+use crate::model::{Command, Model, Shell};
 use crate::now_playing::{NowPlayingSink, NowPlayingUpdate};
 use crate::p2p::P2pCore;
 use crate::paths::{APP_NAME, AppPaths};
@@ -34,7 +35,7 @@ use crate::player::{DevicePlayer, OutputTarget};
 use crate::secrets::{KeychainProtector, init_keychain};
 use crate::settings::{JsonFileSettings, LaunchSettings, SettingsStore};
 use crate::stores::{PendingProgressStore, SnapshotStore};
-use crate::ui::{AppWindow, Presenter};
+use crate::ui::{Action, AppWindow, Presenter};
 
 /// The variable that names a file to play into instead of the sound device
 /// ([`OutputTarget::File`]): for a test on a machine without one.
@@ -60,6 +61,64 @@ thread_local! {
 struct WindowSide {
     presenter: Presenter,
     media: MediaSide,
+    /// The dialog to choose files is open.
+    choosing: bool,
+}
+
+/// What the app's thread asks of the window's thread besides showing things.
+struct WindowShell {
+    window: slint::Weak<AppWindow>,
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+impl Shell for WindowShell {
+    fn choose_audio_files(&self) {
+        let commands = self.commands.clone();
+        let _ = self
+            .window
+            .upgrade_in_event_loop(move |window| choose_audio_files(&window, commands));
+    }
+
+    fn quit(&self) {
+        let _ = slint::invoke_from_event_loop(|| {
+            let _ = slint::quit_event_loop();
+        });
+    }
+}
+
+/// Open the system's dialog for audio files, unless it is open.
+fn choose_audio_files(window: &AppWindow, commands: mpsc::UnboundedSender<Command>) {
+    let set_choosing = |choosing| {
+        WINDOW_SIDE.with_borrow_mut(|side| {
+            side.as_mut()
+                .map(|side| std::mem::replace(&mut side.choosing, choosing))
+        })
+    };
+    if set_choosing(true) != Some(false) {
+        return;
+    }
+    // In capitals too: the dialogs of Linux tell them apart.
+    let capitals = EXTENSIONS.map(str::to_uppercase);
+    let extensions: Vec<&str> = EXTENSIONS
+        .into_iter()
+        .chain(capitals.iter().map(String::as_str))
+        .collect();
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Choose audio files")
+        .add_filter("Audio", &extensions)
+        .set_parent(&window.window().window_handle());
+    let opened = slint::spawn_local(async move {
+        let files = dialog.pick_files().await.unwrap_or_default();
+        set_choosing(false);
+        let paths: Vec<_> = files.iter().map(|file| file.path().to_owned()).collect();
+        if !paths.is_empty() {
+            let _ = commands.send(Command::Upload(paths));
+        }
+    });
+    if let Err(error) = opened {
+        log::error!("Cannot open the dialog for files: {error}");
+        set_choosing(false);
+    }
 }
 
 /// The system's media controls, which wait for the window: see
@@ -129,13 +188,30 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     slint::set_xdg_app_id(APP_NAME).context("cannot name the window's application")?;
     window.show().context("cannot show the window")?;
     #[cfg(feature = "test-driver")]
-    if let Err(error) = crate::test_driver::start(&window) {
+    if let Err(error) = crate::test_driver::start(&window, commands.clone()) {
         log::error!("{error:#}");
     }
     WINDOW_SIDE.set(Some(WindowSide {
         presenter,
         media: MediaSide::Waiting(Vec::new()),
+        choosing: false,
     }));
+    let close_commands = commands.clone();
+    window.window().on_close_requested(move || {
+        let confirm = WINDOW_SIDE.with_borrow(|side| {
+            side.as_ref()
+                .is_some_and(|side| side.presenter.confirm_close())
+        });
+        if !confirm {
+            return slint::CloseRequestResponse::HideWindow;
+        }
+        let _ = close_commands.send(Command::ui(Action::AskQuit));
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    let shell = WindowShell {
+        window: window.as_weak(),
+        commands: commands.clone(),
+    };
     attach_media_controls(window.as_weak(), commands.clone(), MEDIA_CONTROLS_TRIES);
 
     let weak = window.as_weak();
@@ -154,7 +230,7 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     let core = std::thread::Builder::new()
         .name("core".to_owned())
         .spawn(move || {
-            if let Err(error) = run_core(&paths, &arguments, receiver, &core_stop) {
+            if let Err(error) = run_core(&paths, &arguments, shell, receiver, &core_stop) {
                 log::error!("The app's thread ended: {error:#}");
             }
             let _ = stopped.send(());
@@ -238,6 +314,7 @@ fn native_window(window: &AppWindow) -> Option<*mut c_void> {
 fn run_core(
     paths: &AppPaths,
     arguments: &[String],
+    shell: WindowShell,
     mut commands: mpsc::UnboundedReceiver<Command>,
     stop: &CancellationToken,
 ) -> anyhow::Result<()> {
@@ -294,7 +371,14 @@ fn run_core(
             PROGRESS_SAVE_INTERVAL,
             changes.clone(),
         );
-        let model = Model::new(auth, playback, player, changes.clone(), REFRESH_INTERVAL);
+        let model = Model::new(
+            auth,
+            playback,
+            player,
+            Rc::new(shell),
+            changes.clone(),
+            REFRESH_INTERVAL,
+        );
 
         let mut changed = changes.subscribe();
         let mut shown: Option<ViewState> = None;

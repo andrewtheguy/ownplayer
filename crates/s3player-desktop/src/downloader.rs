@@ -1,16 +1,18 @@
-//! Downloads an episode's audio file whole, with the bearer token, into the
-//! app's cache folder, where it is played from. One episode is kept: asking
+//! Downloads a track's audio file whole, with the bearer token, into the
+//! app's cache folder, where it is played from. One track is kept: asking
 //! for another removes the rest. A file that is there is used as it is, which
-//! is also what makes a downloaded episode playable offline.
+//! is also what makes a downloaded track playable offline.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::transport_message;
+use crate::catalog::TrackId;
 use crate::unless_cancelled;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -42,7 +44,7 @@ pub struct AudioDownloader {
 }
 
 impl AudioDownloader {
-    /// `http` is a client without a timeout: an episode takes as long as it
+    /// `http` is a client without a timeout: a track takes as long as it
     /// takes.
     pub fn new(http: reqwest::Client, cache_directory: impl Into<PathBuf>) -> Self {
         Self {
@@ -53,20 +55,20 @@ impl AudioDownloader {
         }
     }
 
-    /// The local file of an episode, downloading it first if it is not there.
-    /// A download in flight, for any episode, is cancelled first. `progress`
+    /// The local file of a track, downloading it first if it is not there.
+    /// A download in flight, for any track, is cancelled first. `progress`
     /// is told the fraction done, 0 to 1.
     pub async fn ensure_downloaded(
         &self,
-        episode_id: i64,
+        track: &TrackId,
         remote_url: &str,
         bearer_token: &str,
         progress: impl Fn(f64),
         cancel: &CancellationToken,
     ) -> Result<PathBuf, DownloadError> {
-        self.purge_all_except(episode_id);
+        self.purge_all_except(track);
 
-        if let Some(cached) = self.cached_file_path(episode_id) {
+        if let Some(cached) = self.cached_file_path(track) {
             progress(1.0);
             return Ok(cached);
         }
@@ -76,11 +78,11 @@ impl AudioDownloader {
         let number = self.downloads.get() + 1;
         self.downloads.set(number);
         *self.active.borrow_mut() = Some((number, active.clone()));
-        // Not "<id>.…": a partial file must never be taken for the episode.
+        // Not "<stem>.…": a partial file must never be taken for the track.
         let partial = self
             .cache_directory
-            .join(format!("download-{episode_id}.part"));
-        let download = self.download(episode_id, remote_url, bearer_token, &partial, |fraction| {
+            .join(format!("download-{}.part", file_stem(track)));
+        let download = self.download(track, remote_url, bearer_token, &partial, |fraction| {
             if !active.is_cancelled() {
                 progress(fraction);
             }
@@ -109,7 +111,7 @@ impl AudioDownloader {
 
     async fn download(
         &self,
-        episode_id: i64,
+        track: &TrackId,
         remote_url: &str,
         bearer_token: &str,
         partial: &Path,
@@ -153,7 +155,7 @@ impl AudioDownloader {
         }
         target.flush().await?;
         drop(target);
-        // A body cut short (the server's upstream broke) is not the episode.
+        // A body cut short (the server's upstream broke) is not the track.
         if let Some(expected) = total
             && written != expected
         {
@@ -164,14 +166,14 @@ impl AudioDownloader {
 
         let destination = self
             .cache_directory
-            .join(format!("{episode_id}.{extension}"));
+            .join(format!("{}.{extension}", file_stem(track)));
         tokio::fs::rename(partial, &destination).await?;
         Ok(destination)
     }
 
-    /// The local file of an episode if it is there and not empty, else `None`.
-    pub fn cached_file_path(&self, episode_id: i64) -> Option<PathBuf> {
-        let stem = format!("{episode_id}.");
+    /// The local file of a track if it is there and not empty, else `None`.
+    pub fn cached_file_path(&self, track: &TrackId) -> Option<PathBuf> {
+        let stem = format!("{}.", file_stem(track));
         for file in self.all_files() {
             if !file_name_starts_with(&file, &stem) {
                 continue;
@@ -188,8 +190,8 @@ impl AudioDownloader {
         None
     }
 
-    pub fn purge_all_except(&self, episode_id: i64) {
-        let keep = format!("{episode_id}.");
+    pub fn purge_all_except(&self, track: &TrackId) {
+        let keep = format!("{}.", file_stem(track));
         for file in self.all_files() {
             if !file_name_starts_with(&file, &keep) {
                 // One in use (still playing) stays: the next purge takes it.
@@ -216,6 +218,22 @@ impl AudioDownloader {
     }
 }
 
+/// The name of a track's file, without its extension. An upload's key does not
+/// fit in one, so it is hashed.
+fn file_stem(track: &TrackId) -> String {
+    match track {
+        TrackId::Episode(id) => id.to_string(),
+        TrackId::Upload(key) => {
+            let hash = Sha256::digest(key.as_bytes());
+            let hex: String = hash[..16]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!("upload-{hex}")
+        }
+    }
+}
+
 fn file_name_starts_with(path: &Path, prefix: &str) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -224,7 +242,7 @@ fn file_name_starts_with(path: &Path, prefix: &str) -> bool {
 
 /// The file extension for a response, which is how the player tells the
 /// format: from its Content-Type, else from the file name it suggests. The
-/// server serves .m4a and .ogg.
+/// server serves .m4a, .ogg and .mp3.
 fn file_extension(headers: &HeaderMap) -> String {
     let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let media_type = header(CONTENT_TYPE)
@@ -233,6 +251,7 @@ fn file_extension(headers: &HeaderMap) -> String {
     match media_type.as_deref() {
         Some("audio/mp4" | "audio/x-m4a") => return "m4a".to_owned(),
         Some("audio/ogg") => return "ogg".to_owned(),
+        Some("audio/mpeg") => return "mp3".to_owned(),
         _ => {}
     }
     header(CONTENT_DISPOSITION)
@@ -268,6 +287,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_named_after_its_track_and_no_other() {
+        let upload = |key: &str| file_stem(&TrackId::Upload(key.to_owned()));
+        assert_eq!(file_stem(&TrackId::Episode(7)), "7");
+        let stem = upload("2026/12/28/153000-a/b.mp3");
+        assert_eq!(stem.len(), "upload-".len() + 32);
+        assert!(!stem.contains('/'));
+        assert_eq!(stem, upload("2026/12/28/153000-a/b.mp3"));
+        assert_ne!(stem, upload("2026/12/28/153001-a/b.mp3"));
+    }
+
+    #[test]
     fn the_extension_comes_from_the_content_type_else_the_suggested_name() {
         assert_eq!(
             file_extension(&headers(&[(CONTENT_TYPE, "audio/mp4")])),
@@ -276,6 +306,10 @@ mod tests {
         assert_eq!(
             file_extension(&headers(&[(CONTENT_TYPE, "Audio/Ogg; codecs=opus")])),
             "ogg"
+        );
+        assert_eq!(
+            file_extension(&headers(&[(CONTENT_TYPE, "audio/mpeg")])),
+            "mp3"
         );
         assert_eq!(
             file_extension(&headers(&[

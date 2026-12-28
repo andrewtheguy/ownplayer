@@ -94,7 +94,7 @@ Clients hold the version in one place and move with the server: the desktop clie
 | `DELETE /api/v1/player/episodes/{episode_id}/progress` | site + session | Drop play state (idempotent) |
 | `GET /api/v1/player/recent-completed?limit=` | site | Completed episodes (default 10, 1–50) |
 | `GET /api/v1/player/in-progress?limit=` | site | Resumable episodes (default 10, 1–50) |
-| `GET /api/v1/uploads` | site | `{"uploads": [{"key", "filename", "uploaded_at"}], "truncated"}`, oldest first (see [Uploads](#uploads)) |
+| `GET /api/v1/uploads` | site | `{"uploads": [{"key", "filename", "uploaded_at", "position_ms", "duration_ms", "completed", "last_played_at"}], "truncated"}`, oldest first, each with its saved position (zeros/false when none) (see [Uploads](#uploads)) |
 | `POST /api/v1/uploads?filename=` | site | Store the request body as a new upload and return it; 422 for a file type that is not audio, or an empty body |
 | `DELETE /api/v1/uploads?key=` | site | Delete an upload and its saved position (idempotent) |
 | `GET /api/v1/uploads/audio?key=` | site | Audio stream proxy, as for an episode |
@@ -105,11 +105,11 @@ Clients hold the version in one place and move with the server: the desktop clie
 
 ### Audio stream proxy
 
-`GET /api/v1/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`; `audio_type` in `src/audio.rs` has them all); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
+`GET /api/v1/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`; `audio_type` in `src/audio.rs`); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
 
 ### Uploads
 
-Audio files added and deleted from the web UI, in a bucket of their own (`UPLOADS_S3_*`) that the server reads and writes. Without one, every `/uploads` route answers 404 and the web UI shows no link to the page. The desktop and iOS apps have no part in it.
+Audio files added and deleted from the web UI and the desktop client, in a bucket of their own (`UPLOADS_S3_*`) that the server reads and writes. Without one, every `/uploads` route answers 404 and neither shows its Uploads page. The iOS app has no part in it. The types taken are those every client that lists uploads can play: `.m4a`, `.ogg` and `.mp3`.
 
 - **Key** — `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. It is the only record of an upload: there is no sidecar, no table, and the indexer never sees the bucket. The name and the upload time are read back from the key, and an object whose key does not have that form is ignored. Clients name an upload by its key without the folder, and `Upload::parse` takes nothing but that form, so a request cannot reach other objects of the bucket. An upload whose key is taken gets the next free second.
 - **Listing** — one `ListObjectsV2` request of 1,000 objects. S3 lists in ascending key order and has no other, so with more than 1,000 objects it is the newest that are missing; `truncated` says so, and the page warns.

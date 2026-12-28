@@ -1,7 +1,7 @@
 //! The server's JSON, field for field. Dates are days ("2026-05-01");
 //! timestamps the app only shows or passes on stay text.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -108,6 +108,104 @@ pub struct Episodes {
     pub episodes: Vec<Episode>,
 }
 
+/// A file of the user's own, kept on the server. Its key is its only name.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Upload {
+    pub key: String,
+    pub filename: String,
+    pub uploaded_at: DateTime<Utc>,
+}
+
+impl Upload {
+    /// When it was uploaded, in this computer's time: "2026-05-01 09:30".
+    pub fn uploaded_line(&self) -> String {
+        let at = self.uploaded_at.with_timezone(&Local);
+        format!("Uploaded {}", at.format("%Y-%m-%d %H:%M"))
+    }
+}
+
+/// An upload as the list has it: with where it was left.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ListedUpload {
+    #[serde(flatten)]
+    pub upload: Upload,
+    #[serde(flatten)]
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Uploads {
+    /// The oldest first.
+    pub uploads: Vec<ListedUpload>,
+    /// There are more than the server lists, and the newest are missing.
+    pub truncated: bool,
+}
+
+/// What tells one track from another, on the server and on disk.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackId {
+    Episode(i64),
+    /// An upload's key.
+    Upload(String),
+}
+
+/// What is played: an episode of a show, or an upload.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Track {
+    Episode { episode: Episode, show: ShowDetail },
+    Upload(Upload),
+}
+
+impl Track {
+    pub fn id(&self) -> TrackId {
+        match self {
+            Self::Episode { episode, .. } => TrackId::Episode(episode.id),
+            Self::Upload(upload) => TrackId::Upload(upload.key.clone()),
+        }
+    }
+
+    /// What messages call it.
+    pub fn noun(&self) -> &'static str {
+        match self {
+            Self::Episode { .. } => "episode",
+            Self::Upload(_) => "upload",
+        }
+    }
+
+    /// The show's name, or the file's.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Episode { show, .. } => &show.name,
+            Self::Upload(upload) => &upload.filename,
+        }
+    }
+
+    /// The episode's own title, where it has one.
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Episode { episode, .. } => episode.title.as_deref(),
+            Self::Upload(_) => None,
+        }
+    }
+
+    /// When the episode aired, or when the file was uploaded.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Episode { episode, .. } => aired_line(episode),
+            Self::Upload(upload) => upload.uploaded_line(),
+        }
+    }
+
+    pub fn chapters(&self) -> Vec<Chapter> {
+        match self {
+            Self::Episode { episode, .. } => episode.chapters.clone().unwrap_or_default(),
+            Self::Upload(_) => Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProgressRequest {
     pub position_ms: i64,
@@ -115,10 +213,12 @@ pub struct ProgressRequest {
     pub completed: bool,
 }
 
-/// What the server says of itself, for the status dialog.
+/// What the server says of itself.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ServerStatus {
     pub version: String,
+    /// It has a bucket for uploads.
+    pub uploads_enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -170,6 +270,17 @@ pub fn time_slot(slot: Option<&str>) -> String {
 /// A day as the browse lists show it: "2026-05-01".
 pub fn day(day: NaiveDate) -> String {
     day.format("%Y-%m-%d").to_string()
+}
+
+/// When an episode aired: "2026-05-01 · 09:00–10:00".
+pub fn aired_line(episode: &Episode) -> String {
+    let date = day(episode.aired_on);
+    let slot = time_slot(episode.time_slot.as_deref());
+    if slot.is_empty() {
+        date
+    } else {
+        format!("{date} · {slot}")
+    }
 }
 
 /// A position as "1:02:03" or "2:03".
