@@ -7079,7 +7079,7 @@ dependencies = [
 
 [[package]]
 name = "s3player-desktop"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -7120,7 +7120,7 @@ dependencies = [
 
 [[package]]
 name = "s3player-server"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",
