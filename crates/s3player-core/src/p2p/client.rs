@@ -21,8 +21,8 @@ use iroh::{Endpoint, EndpointAddr, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
-use crate::paths::{ConnPath, connection_paths};
-use crate::{ALPN, EndpointConfig, Mdns, Role, bind_endpoint};
+use super::paths::{ConnPath, connection_paths};
+use super::{ALPN, EndpointConfig, Mdns, Role, bind_endpoint};
 
 /// Dialing the server.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);

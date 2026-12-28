@@ -10,9 +10,9 @@
 use std::time::Duration;
 
 use log::{debug, info};
-use s3player_p2p::iroh::endpoint::{Incoming, RecvStream, SendStream, VarInt};
-use s3player_p2p::iroh::{Endpoint, EndpointId, SecretKey};
-use s3player_p2p::{EndpointConfig, Mdns, Role, bind_endpoint};
+use s3player_core::p2p::iroh::endpoint::{Incoming, RecvStream, SendStream, VarInt};
+use s3player_core::p2p::iroh::{Endpoint, EndpointId, SecretKey};
+use s3player_core::p2p::{EndpointConfig, Mdns, Role, bind_endpoint};
 use tokio::io::Join;
 use tokio::sync::mpsc;
 
@@ -132,9 +132,10 @@ mod tests {
 
     use axum::serve::Listener;
     use reqwest::StatusCode;
-    use s3player_p2p::client::{ClientConfig, Session, Snapshot, State};
-    use s3player_p2p::iroh::EndpointAddr;
-    use s3player_p2p::paths::ConnPathKind;
+    use s3player_core::p2p::client::{ClientConfig, Session, Snapshot, State};
+    use s3player_core::p2p::install_crypto_provider;
+    use s3player_core::p2p::iroh::EndpointAddr;
+    use s3player_core::p2p::paths::ConnPathKind;
     use serde_json::{Value, json};
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpStream;
@@ -200,6 +201,7 @@ mod tests {
             session.wait_connected(Duration::from_secs(20)).await,
             State::Connected
         );
+        install_crypto_provider();
         let http = reqwest::Client::new();
         let base = format!("http://127.0.0.1:{}", session.port());
 
@@ -348,6 +350,7 @@ mod tests {
         let session = start_client(addr.clone()).await;
         let show = format!("http://127.0.0.1:{}/api/v1/shows/0", session.port());
         // A client per request, so each one is a new local connection.
+        install_crypto_provider();
         let get = || async { reqwest::Client::new().get(&show).send().await };
         assert_eq!(get().await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(session.state(), State::Connected);

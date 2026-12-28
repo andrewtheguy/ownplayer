@@ -16,16 +16,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use reqwest::Url;
-use s3player_p2p::client::{ClientConfig, Session};
-use s3player_p2p::iroh::SecretKey;
-use s3player_p2p::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
+use s3player_core::p2p::client::{ClientConfig, Session};
+use s3player_core::p2p::iroh::SecretKey;
+use s3player_core::p2p::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
 
 use crate::LocalFuture;
 
 /// Where the session's connection stands, how long it has been up and how it
 /// reaches the server, at one moment.
-pub use s3player_p2p::client::{Snapshot as P2pConnection, State as P2pState};
-pub use s3player_p2p::paths::{ConnPath as P2pPath, ConnPathKind as P2pPathKind};
+pub use s3player_core::p2p::client::{Snapshot as P2pConnection, State as P2pState};
+pub use s3player_core::p2p::paths::{ConnPath as P2pPath, ConnPathKind as P2pPathKind};
 
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("Could not start P2P: {0}")]

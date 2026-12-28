@@ -11,7 +11,7 @@ pub const LOG_FILE: &str = "s3player.log";
 const ROTATED_FILE: &str = "s3player.log.old";
 
 /// Warnings from everywhere, and what the app and its P2P core have to say.
-const DEFAULT_FILTER: &str = "warn,s3player_desktop=info,s3player_p2p=info";
+const DEFAULT_FILTER: &str = "warn,s3player_desktop=info,s3player_core=info";
 
 struct Sink {
     filter: env_filter::Filter,

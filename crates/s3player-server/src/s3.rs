@@ -1,9 +1,11 @@
 use std::time::Duration;
 
-use aws_config::retry::RetryConfig;
-use aws_config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::http::HttpResponse;
-use aws_sdk_s3::config::{Credentials, RequestChecksumCalculation, ResponseChecksumValidation};
+use aws_sdk_s3::config::retry::RetryConfig;
+use aws_sdk_s3::config::timeout::TimeoutConfig;
+use aws_sdk_s3::config::{
+    BehaviorVersion, Credentials, Region, RequestChecksumCalculation, ResponseChecksumValidation,
+};
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
 
@@ -16,7 +18,7 @@ pub struct S3 {
 }
 
 impl S3Args {
-    pub async fn build(&self) -> S3 {
+    pub fn build(&self) -> S3 {
         let creds = Credentials::new(
             &self.s3_access_key_id,
             &self.s3_secret_access_key,
@@ -24,9 +26,10 @@ impl S3Args {
             None,
             "env",
         );
-        let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        let config = aws_sdk_s3::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
             .credentials_provider(creds)
-            .region(aws_config::Region::new(self.s3_region.clone()))
+            .region(Region::new(self.s3_region.clone()))
             .endpoint_url(&self.s3_endpoint)
             .timeout_config(
                 TimeoutConfig::builder()
@@ -38,11 +41,8 @@ impl S3Args {
             // S3-compatible stores don't all speak the SDK's default checksums.
             .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
             .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
-            .load()
-            .await;
-        // Path-style, as boto3 used against a custom endpoint: S3-compatible
-        // stores don't all serve virtual-hosted bucket names.
-        let config = aws_sdk_s3::config::Builder::from(&config)
+            // Path-style, as boto3 used against a custom endpoint: S3-compatible
+            // stores don't all serve virtual-hosted bucket names.
             .force_path_style(true)
             .build();
         S3 {

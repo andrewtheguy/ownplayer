@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
-use s3player_p2p::iroh::SecretKey;
-use s3player_p2p::{parse_secret_key, secret_key_to_string};
+use s3player_core::p2p::iroh::SecretKey;
+use s3player_core::p2p::{parse_secret_key, secret_key_to_string};
 
 use crate::p2p::P2pConfig;
 

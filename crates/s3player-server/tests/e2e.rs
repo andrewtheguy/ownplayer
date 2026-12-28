@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use aws_sdk_s3::primitives::ByteStream;
-use rand::Rng;
+use rand::RngExt;
 use reqwest::StatusCode;
 use reqwest::header::{self, HeaderMap};
-use s3player_p2p::client::{ClientConfig, Session, State};
-use s3player_p2p::iroh::{EndpointAddr, SecretKey};
-use s3player_p2p::secret_key_to_string;
+use s3player_core::p2p::client::{ClientConfig, Session, State};
+use s3player_core::p2p::iroh::{EndpointAddr, SecretKey};
+use s3player_core::p2p::{install_crypto_provider, secret_key_to_string};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, PgPool};
@@ -336,6 +336,7 @@ impl Server {
             .stderr(Stdio::inherit())
             .spawn()
             .expect("spawn s3player server");
+        install_crypto_provider();
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -1610,7 +1611,7 @@ fn p2p_settings_are_checked_at_startup() {
 fn e2e_suite_is_wired_to_the_runner_script() {
     // Guards against the script and the suite drifting apart.
     let script =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e.sh"))
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/e2e.sh"))
             .unwrap();
     for var in [
         "S3PLAYER_E2E_S3_ENDPOINT",

@@ -123,8 +123,7 @@ impl FakeServer {
     /// A client that makes a connection per request, so that each call
     /// arrives once.
     pub fn client(&self) -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
+        crate::api::http_client()
             .pool_max_idle_per_host(0)
             .build()
             .unwrap()

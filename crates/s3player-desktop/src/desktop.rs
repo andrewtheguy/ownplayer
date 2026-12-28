@@ -14,6 +14,7 @@ use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::VERSION;
+use crate::api::http_client;
 use crate::auth::{Auth, AuthTimings, keys};
 use crate::changes::Changes;
 use crate::downloader::AudioDownloader;
@@ -241,17 +242,13 @@ fn run_core(
         .enable_all()
         .build()
         .context("cannot start the runtime")?;
-    // The bridge of a P2P session is a loopback address: a system proxy must
-    // never be asked for it, and a host given by URL is reached the same way.
-    let api_http = reqwest::Client::builder()
-        .no_proxy()
+    let api_http = http_client()
         .timeout(API_TIMEOUT)
         .build()
         .context("cannot make the HTTP client")?;
     // An episode takes as long as it takes, but a connection that has gone
     // silent is given up.
-    let download_http = reqwest::Client::builder()
-        .no_proxy()
+    let download_http = http_client()
         .read_timeout(API_TIMEOUT)
         .build()
         .context("cannot make the HTTP client")?;

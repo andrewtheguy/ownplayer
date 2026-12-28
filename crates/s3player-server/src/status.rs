@@ -24,7 +24,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<Status> {
 mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use s3player_p2p::iroh::SecretKey;
+    use s3player_core::p2p::iroh::SecretKey;
     use serde_json::json;
     use tower::ServiceExt;
 

@@ -115,14 +115,14 @@ cd frontend && bun run dev      # UI on http://localhost:5173, proxies /api and 
 ```
 
 Dev builds do not embed the UI; open the Vite dev server instead. `cargo build
---release` runs `bun run build` from `build.rs` and embeds the result
+--release` runs `bun run build` from `crates/s3player-server/build.rs` and embeds the result
 (`S3PLAYER_EMBED_FRONTEND=1` forces that in a dev build;
 `S3PLAYER_PREBUILT_FRONTEND=<dir>` embeds an already-built bundle).
 
 Checks: `cargo clippy --all-targets -- -D warnings`, `cargo test`, and in
 `frontend/` `bun run lint` and `bun run typecheck`.
 
-End-to-end tests (`tests/e2e.rs`) run the real binary against a
+End-to-end tests (`crates/s3player-server/tests/e2e.rs`) run the real binary against a
 [Silo](https://github.com/pgsty/silo) S3 server and Postgres:
 
 ```

@@ -3,7 +3,7 @@
 # End-to-end tests: runs the real `s3player` binary (`index` and `server`)
 # against a Silo S3 server and a throwaway Postgres, then tears both down.
 #
-#   ./scripts/e2e.sh                 # whole suite (tests/e2e.rs)
+#   ./scripts/e2e.sh                 # whole suite (crates/s3player-server/tests/e2e.rs)
 #   ./scripts/e2e.sh player          # only tests whose name contains "player"
 #   ./scripts/e2e.sh --coverage      # unit + e2e under cargo-llvm-cov, one report
 #
@@ -60,12 +60,12 @@ if [[ "$coverage" == true ]]; then
     info "running unit and e2e tests under cargo-llvm-cov"
     cargo llvm-cov clean --workspace
     cargo llvm-cov --no-report
-    cargo llvm-cov --no-report --test e2e -- --ignored "$@"
+    cargo llvm-cov --no-report -p s3player-server --test e2e -- --ignored "$@"
     cargo llvm-cov report --summary-only
     cargo llvm-cov report --html --output-dir tmp/coverage
     info "HTML report: tmp/coverage/html/index.html"
 else
-    info "running tests/e2e.rs"
-    cargo test --test e2e -- --ignored "$@"
+    info "running crates/s3player-server/tests/e2e.rs"
+    cargo test -p s3player-server --test e2e -- --ignored "$@"
 fi
 info "end-to-end tests passed"

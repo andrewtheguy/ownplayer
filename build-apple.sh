@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build the P2P client core (crates/s3player-p2p) for the iOS app: a static
+# Build the P2P client core (crates/s3player-core) for the iOS app: a static
 # library for iOS devices and the iOS Simulator, both Apple Silicon only,
 # bundled with its C header into dist/apple/libs3player-app.xcframework.
 #
@@ -32,7 +32,7 @@ esac
 
 command -v xcodebuild >/dev/null || { echo "xcodebuild not found: this script needs a Mac with Xcode" >&2; exit 1; }
 
-HEADERS="crates/s3player-p2p/apple"
+HEADERS="crates/s3player-core/apple"
 # Where cargo puts the libraries: CARGO_TARGET_DIR when a CI driver moves the
 # build cache out of the checkout, else ./target.
 TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
@@ -45,10 +45,10 @@ for target in "${TARGETS[@]}"; do
     echo "Installing Rust target ${target}..."
     rustup target add "$target"
   fi
-  echo "Building libs3player_p2p.a [$PROFILE] for $target ..."
+  echo "Building libs3player_core.a [$PROFILE] for $target ..."
   # shellcheck disable=SC2086  # CARGO_FLAGS is empty or one word
-  cargo build -p s3player-p2p --lib --locked ${CARGO_FLAGS} --target "$target"
-  libraries+=(-library "${TARGET_DIR}/${target}/${OUT_SUBDIR}/libs3player_p2p.a" -headers "$HEADERS")
+  cargo rustc -p s3player-core --lib --crate-type staticlib --locked ${CARGO_FLAGS} --target "$target"
+  libraries+=(-library "${TARGET_DIR}/${target}/${OUT_SUBDIR}/libs3player_core.a" -headers "$HEADERS")
 done
 
 echo "Creating $(basename "$XCFRAMEWORK") ..."

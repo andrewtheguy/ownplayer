@@ -1,4 +1,4 @@
-// The C interface of the s3player P2P client core (crates/s3player-p2p,
+// The C interface of the s3player P2P client core (crates/s3player-core,
 // src/ffi.rs). Written by hand: change it together with that file.
 //
 // Every call blocks until it is done, so make them off the main thread, and
