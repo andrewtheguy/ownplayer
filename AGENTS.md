@@ -39,7 +39,7 @@ docker):
 
 ### Desktop client (run from repo root)
 
-Only when a change touches `crates/s3player-desktop`, or the shared core (`crates/s3player-core`):
+Only when a change touches `crates/s3player-desktop`, or the shared core (`crates/s3player-core`). Run them locally, on Linux: that is enough before merging, unless the change is specific to another platform (below).
 
 ```
 cargo clippy -p s3player-desktop --all-targets --features test-driver -- -D warnings
@@ -54,7 +54,12 @@ When it touches what the user sees or hears (the window, playback, sign-in, the 
 
 `docs/desktop.md` says how to run them on a Mac or Windows VM.
 
-GitHub runs none of these checks by itself: `ci.yml`, `rust-format.yml` and `desktop-macos.yml` (the first two commands on the self-hosted `macvm` runners, from `main` only) are all started by hand. Before merging a desktop change, run the two on macvm with `./ci/unix/remote.sh -H macvm`: it copies this working tree there, runs `ci/unix/ci.sh`, and keeps the build's dependencies in the restic cache (the driver is `../devtools/ci/unix/remote.sh`).
+Run the two commands on another platform as well only when the change is specific to it: code or dependencies under its `cfg` (`target_os = "macos"`, `windows`), or how the app uses that system's keychain, media keys or sound device.
+
+- macOS: `./ci/unix/remote.sh -H macvm` copies this working tree to macvm, runs `ci/unix/ci.sh` there, and keeps the build's dependencies in the restic cache (the driver is `../devtools/ci/unix/remote.sh`).
+- Windows: `pwsh ci/windows/remote.ps1` does the same on the Windows VM (`windows-ci-build`) with `ci/windows/ci.ps1`. The VM runs on the same physical machine as the Linux box: never run it in parallel with a build or test on Linux, but one after the other.
+
+GitHub runs none of these checks by itself: `ci.yml` (the desktop client on Linux and Windows, among others), `rust-format.yml` and `desktop-macos.yml` (the first two commands on the self-hosted `macvm` runners, from `main` only) are all started by hand.
 
 ### Frontend (run from `frontend/`)
 
