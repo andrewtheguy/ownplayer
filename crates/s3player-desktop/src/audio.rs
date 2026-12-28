@@ -34,6 +34,18 @@ const AAC_PREROLL_FRAMES: u64 = 2048;
 /// ten frames at the lowest bit rates, and is built on the one before it.
 const MP3_PREROLL_FRAMES: u64 = 11 * 1152;
 
+/// The largest MP3 whose frames are counted when the file does not state its
+/// length: about a quarter of a second of reading, on the app's thread.
+const MAX_MEASURED_BYTES: u64 = 100 << 20;
+
+/// The message is for the user.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "This MP3 doesn't state its length and is over 100 MB, too large to measure. Saving it again \
+     with an audio editor usually adds the length."
+)]
+pub struct TooLargeToMeasure;
+
 /// An MP3 file that does not say how large it is. From the size the reader
 /// guesses the length of a file whose encoder wrote none, by its first frames:
 /// wrong at a varying bit rate, and then it seeks no further than its guess.
@@ -93,6 +105,7 @@ pub struct EpisodeDecoder {
 impl EpisodeDecoder {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+        let bytes = file.metadata()?.len();
         let extension = path.extension().and_then(|e| e.to_str());
         let source: Box<dyn MediaSource> = if extension == Some("mp3") {
             Box::new(UnsizedFile(file))
@@ -166,6 +179,7 @@ impl EpisodeDecoder {
             start = -(delay as i64);
             total = Some(match total {
                 Some(frames) => frames + delay,
+                None if bytes > MAX_MEASURED_BYTES => bail!(TooLargeToMeasure),
                 None => count_frames(format.as_mut(), start)?,
             });
             (Codec::Symphonia(decoder), rate, MP3_PREROLL_FRAMES, delay)
@@ -454,6 +468,17 @@ pub(crate) mod testdata {
         file("steps.mp3")
     }
 
+    /// The MP3 without its encoder's header.
+    pub fn bare_mp3() -> Vec<u8> {
+        let file = std::fs::read(mp3()).unwrap();
+        // Everything from the first frame that holds sound: the tag and the
+        // frame with the header are what is before it.
+        let header = file.windows(4).position(|w| w == b"Info").unwrap();
+        let sync = &[0xff, 0xfb];
+        let first = header + file[header..].windows(2).position(|w| w == sync).unwrap();
+        file[first..].to_vec()
+    }
+
     fn file(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("testdata")
@@ -482,7 +507,7 @@ pub(crate) mod testdata {
 mod tests {
     use std::path::Path;
 
-    use super::testdata::{SECONDS, aac, level, mp3, opus, pitch};
+    use super::testdata::{SECONDS, aac, bare_mp3, level, mp3, opus, pitch};
     use super::*;
 
     /// Decode `frames` frames from where the decoder is.
@@ -593,17 +618,6 @@ mod tests {
         }
     }
 
-    /// The MP3 without its encoder's header.
-    fn bare_mp3() -> Vec<u8> {
-        let file = std::fs::read(mp3()).unwrap();
-        // Everything from the first frame that holds sound: the tag and the
-        // frame with the header are what is before it.
-        let header = file.windows(4).position(|w| w == b"Info").unwrap();
-        let sync = &[0xff, 0xfb];
-        let first = header + file[header..].windows(2).position(|w| w == sync).unwrap();
-        file[first..].to_vec()
-    }
-
     #[test]
     fn an_mp3_without_its_encoders_header_is_measured_by_its_frames() {
         let dir = tempfile::tempdir().unwrap();
@@ -647,6 +661,24 @@ mod tests {
         decoder.seek(silence + u64::from(rate) * 23 / 10).unwrap();
         let heard = decode(&mut decoder, u64::from(rate) / 2);
         assert!((pitch(&heard, 1, rate) - 700.0).abs() < 5.0);
+    }
+
+    #[test]
+    fn an_mp3_too_large_to_measure_opens_only_with_its_length_stated() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = |name: &str, contents: &[u8], bytes: u64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, contents).unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_len(bytes).unwrap();
+            EpisodeDecoder::open(&path).map(|decoder| decoder.frames())
+        };
+
+        let error = open("bare.mp3", &bare_mp3(), MAX_MEASURED_BYTES + 1).unwrap_err();
+        assert!(error.is::<TooLargeToMeasure>(), "{error}");
+        let stated = std::fs::read(mp3()).unwrap();
+        let frames = open("stated.mp3", &stated, MAX_MEASURED_BYTES + 1).unwrap();
+        assert_eq!(frames, SECONDS * 48_000);
     }
 
     #[test]

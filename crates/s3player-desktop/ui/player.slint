@@ -526,7 +526,8 @@ export component NowPlaying inherits Rectangle {
 
                     Banner {
                         level: Level.error;
-                        text: "The audio file could not be opened or does not report a finite duration, so progress and completion can't be tracked. Playback is disabled.";
+                        text: State.player.unplayable-text;
+                        accessible-id: "PlayerUnplayableText";
                     }
                 }
                 if State.player.replay: VerticalLayout {

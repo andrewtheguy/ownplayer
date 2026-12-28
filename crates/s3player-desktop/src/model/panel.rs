@@ -433,6 +433,14 @@ impl Panel {
             && !unplayable
             && !playback.is_confirming_session();
         p.unplayable = unplayable;
+        p.unplayable_text = player
+            .unsupported_reason()
+            .unwrap_or_else(|| {
+                "The audio file could not be opened or does not report a finite duration, so \
+                 progress and completion can't be tracked. Playback is disabled."
+                    .to_owned()
+            })
+            .into();
         p.replay = !unplayable && replay;
         p.can_replay = state == SessionState::Active;
 

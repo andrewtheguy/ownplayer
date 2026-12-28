@@ -18,7 +18,7 @@ use anyhow::{Context, anyhow};
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
 
-use crate::audio::EpisodeDecoder;
+use crate::audio::{EpisodeDecoder, TooLargeToMeasure};
 use crate::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
 use crate::changes::Changes;
 use crate::now_playing::{NowPlaying, NowPlayingState};
@@ -576,6 +576,7 @@ pub struct DevicePlayer {
     playing: Cell<bool>,
     finished: Cell<bool>,
     unsupported: Cell<bool>,
+    unsupported_reason: RefCell<Option<String>>,
     loaded: Cell<bool>,
 }
 
@@ -602,6 +603,7 @@ impl DevicePlayer {
             playing: Cell::new(false),
             finished: Cell::new(false),
             unsupported: Cell::new(false),
+            unsupported_reason: RefCell::new(None),
             loaded: Cell::new(false),
         })
     }
@@ -780,6 +782,10 @@ impl AudioPlayer for DevicePlayer {
         self.unsupported.get()
     }
 
+    fn unsupported_reason(&self) -> Option<String> {
+        self.unsupported_reason.borrow().clone()
+    }
+
     fn has_loaded_audio(&self) -> bool {
         self.loaded.get()
     }
@@ -792,7 +798,10 @@ impl AudioPlayer for DevicePlayer {
         self.stop();
         self.changes.set(&self.loaded, true);
         let position = Duration::from_secs_f64(resume_at_seconds.max(0.0));
-        if self.load(path, position).is_err() {
+        if let Err(error) = self.load(path, position) {
+            *self.unsupported_reason.borrow_mut() = error
+                .downcast_ref::<TooLargeToMeasure>()
+                .map(ToString::to_string);
             self.mark_unsupported();
             return;
         }
@@ -832,6 +841,7 @@ impl AudioPlayer for DevicePlayer {
         self.changes.set(&self.loaded, false);
         self.set(&self.playing, false, PlayerEvent::PlayingChanged);
         self.set(&self.finished, false, PlayerEvent::FinishedChanged);
+        self.unsupported_reason.take();
         self.set(&self.unsupported, false, PlayerEvent::UnsupportedChanged);
         self.now_playing.clear();
     }
@@ -874,7 +884,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::audio::testdata::{aac, level, opus, pitch};
+    use crate::audio::testdata::{aac, bare_mp3, level, opus, pitch};
     use crate::now_playing::NoNowPlaying;
     use crate::testing::{run, wait_until};
 
@@ -1029,6 +1039,26 @@ mod tests {
             f.player.set_resume_position(2.0);
             assert_eq!(f.player.elapsed_seconds(), 2.0);
             assert!(f.player.is_playing());
+        });
+    }
+
+    #[test]
+    fn an_mp3_too_large_to_measure_is_unsupported_and_says_why() {
+        run(async {
+            let f = Fixture::new();
+            let path = f.dir.path().join("large.mp3");
+            std::fs::write(&path, bare_mp3()).unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_len(200 << 20).unwrap();
+
+            f.player.prepare(&path, 0.0, "title", "artist");
+
+            assert!(f.player.playback_unsupported());
+            let reason = f.player.unsupported_reason().unwrap();
+            assert!(reason.contains("over 100 MB"), "{reason}");
+
+            f.player.stop();
+            assert_eq!(f.player.unsupported_reason(), None);
         });
     }
 

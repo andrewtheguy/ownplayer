@@ -352,6 +352,8 @@ pub struct FakePlayer {
     pub elapsed: Cell<f64>,
     pub duration: Cell<f64>,
     finished: Cell<bool>,
+    /// Set for a file it cannot play.
+    pub unsupported_reason: RefCell<Option<String>>,
     loaded: Cell<bool>,
     remote_play_enabled: Cell<bool>,
     prepared_path: RefCell<Option<PathBuf>>,
@@ -365,6 +367,7 @@ impl Default for FakePlayer {
             elapsed: Cell::new(0.0),
             duration: Cell::new(120.0),
             finished: Cell::new(false),
+            unsupported_reason: RefCell::new(None),
             loaded: Cell::new(false),
             remote_play_enabled: Cell::new(false),
             prepared_path: RefCell::new(None),
@@ -436,7 +439,11 @@ impl AudioPlayer for FakePlayer {
     }
 
     fn playback_unsupported(&self) -> bool {
-        false
+        self.unsupported_reason.borrow().is_some()
+    }
+
+    fn unsupported_reason(&self) -> Option<String> {
+        self.unsupported_reason.borrow().clone()
     }
 
     fn has_loaded_audio(&self) -> bool {

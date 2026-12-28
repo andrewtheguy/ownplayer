@@ -950,3 +950,18 @@ fn an_upload_is_deleted_only_once_confirmed() {
         assert_eq!(view.rows[0].title, "a.mp3");
     });
 }
+
+#[test]
+fn a_file_that_cannot_be_played_says_why() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![("memo.mp3".to_owned(), 0)];
+        *f.player.unsupported_reason.borrow_mut() = Some("Too large.".to_owned());
+        f.open_uploads().await;
+
+        f.act_on(Action::OpenRow, 0);
+        let view = f.until("the failure", |view| view.player.unplayable).await;
+        assert_eq!(view.player.unplayable_title, "Cannot play this upload");
+        assert_eq!(view.player.unplayable_text, "Too large.");
+    });
+}
