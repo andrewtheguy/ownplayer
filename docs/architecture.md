@@ -99,7 +99,7 @@ Clients hold the version in one place and move with the server: the desktop clie
 | `DELETE /api/v1/uploads?key=` | site | Delete an upload and its saved position (idempotent) |
 | `GET /api/v1/uploads/audio?key=` | site | Audio stream proxy, as for an episode |
 | `GET /api/v1/uploads/progress?key=` | site | Saved position (zeros/false when none) |
-| `POST /api/v1/uploads/progress?key=` | site + session | `{position_ms, duration_ms?, completed?}` |
+| `POST /api/v1/uploads/progress?key=` | site + session | `{position_ms, duration_ms?, completed?}`; 404 for a missing upload |
 
 "Session" routes require `X-Player-Session`: missing → 401 `{"detail": "missing session token"}`, displaced → 409 `{"detail": "session displaced"}`.
 
@@ -114,7 +114,7 @@ Audio files added and deleted from the web UI, in a bucket of their own (`UPLOAD
 - **Key** — `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. It is the only record of an upload: there is no sidecar, no table, and the indexer never sees the bucket. The name and the upload time are read back from the key, and an object whose key does not have that form is ignored. Clients name an upload by its key without the folder, and `Upload::parse` takes nothing but that form, so a request cannot reach other objects of the bucket.
 - **Listing** — one `ListObjectsV2` request of 1,000 objects. S3 lists in ascending key order and has no other, so with more than 1,000 objects it is the newest that are missing; `truncated` says so, and the page warns.
 - **Uploading** — the file is the request body, passed on to S3 in one `PutObject` as it arrives, so it is never held whole and needs a `Content-Length`. A body that ends early fails the PUT, which leaves no object. The S3 client's read timeout is off for this call, because it runs while the body is sent; an upload that makes no progress for 60s is ended instead.
-- **Position** — `upload_play_state`, by key, written under the same player session as an episode's. Uploads are not in the home rows.
+- **Position** — `upload_play_state`, by key, written under the same player session as an episode's. A save looks for the file first (404 without it), and a lock per upload orders it with a delete, so a deleted upload's position does not come back. Uploads are not in the home rows.
 
 ### Database
 

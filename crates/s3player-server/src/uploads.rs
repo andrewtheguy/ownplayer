@@ -20,12 +20,13 @@ use chrono::{DateTime, NaiveDateTime, SubsecRound, Utc};
 use futures::TryStreamExt;
 use http_body_util::StreamBody;
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use sync_wrapper::SyncStream;
 
 use crate::audio::{audio_type, proxy_object};
 use crate::error::AppError;
 use crate::player::{ProgressRequest, ProgressResponse, session_token, touch_session};
-use crate::s3::S3;
+use crate::s3::{S3, error_code};
 use crate::server::{ApiJson, ApiQuery, AppState};
 use crate::shows::{OK, StatusOk};
 
@@ -70,6 +71,26 @@ impl Uploads {
     fn object_key(&self, upload: &Upload) -> String {
         format!("{}{}", self.prefix, upload.key)
     }
+
+    /// 404 if the upload's file is not in the bucket.
+    async fn require_object(&self, upload: &Upload) -> Result<(), AppError> {
+        let key = self.object_key(upload);
+        self.s3
+            .client
+            .head_object()
+            .bucket(&self.s3.bucket)
+            .key(&key)
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|e| match error_code(&e).as_deref() {
+                Some("NoSuchKey" | "NotFound" | "404") => AppError::NotFound("upload not found"),
+                _ => AppError::BadGateway(anyhow::anyhow!(
+                    "HeadObject {key}: {}",
+                    DisplayErrorContext(e)
+                )),
+            })
+    }
 }
 
 fn configured(state: &AppState) -> Result<&Uploads, AppError> {
@@ -77,6 +98,17 @@ fn configured(state: &AppState) -> Result<&Uploads, AppError> {
         .uploads
         .as_ref()
         .ok_or(AppError::NotFound("uploads are not configured"))
+}
+
+/// Hold an upload's saved position until the transaction ends. A save takes
+/// this before it looks for the file, and a delete after the file is gone, so
+/// a save that still found it is done before the delete drops the position.
+async fn lock_position(conn: &mut PgConnection, upload: &Upload) -> Result<(), AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&upload.key)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// One upload, as its key describes it.
@@ -260,10 +292,13 @@ pub async fn delete_upload(
                 DisplayErrorContext(e)
             ))
         })?;
+    let mut tx = state.pool.begin().await?;
+    lock_position(&mut tx, &upload).await?;
     sqlx::query("DELETE FROM upload_play_state WHERE upload_key = $1")
         .bind(&upload.key)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(OK)
 }
 
@@ -298,18 +333,20 @@ pub async fn get_progress(
 }
 
 /// `POST /api/v1/uploads/progress?key=` — save the position, under the same
-/// player session as an episode's.
+/// player session as an episode's. 404 if the upload is missing.
 pub async fn save_progress(
     State(state): State<AppState>,
     ApiQuery(query): ApiQuery<KeyQuery>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<ProgressRequest>,
 ) -> Result<Json<StatusOk>, AppError> {
-    configured(&state)?;
+    let uploads = configured(&state)?;
     let upload = query.upload()?;
     let body = body.validate()?;
     let token = session_token(&headers)?;
     let mut tx = state.pool.begin().await?;
+    lock_position(&mut tx, &upload).await?;
+    uploads.require_object(&upload).await?;
     // Its update holds the session row, so no claim comes in between.
     touch_session(&mut tx, token).await?;
     sqlx::query(PROGRESS_UPSERT_SQL)

@@ -1598,6 +1598,18 @@ async fn uploads_are_stored_listed_played_and_deleted() {
     assert_eq!(saved["duration_ms"], 9000);
     assert_eq!(saved["completed"], false);
 
+    // Not for an upload that is not there.
+    let (status, body) = send_json(
+        server
+            .post("/api/v1/uploads/progress")
+            .query(&[("key", "2020/01/02/030405-never.mp3")])
+            .header("X-Player-Session", token)
+            .json(&json!({ "position_ms": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["detail"], "upload not found");
+
     // Deleting takes the file and the position, and only those.
     for _ in 0..2 {
         let (status, _) = send_json(server.delete("/api/v1/uploads").query(&by_key)).await;
@@ -1611,11 +1623,49 @@ async fn uploads_are_stored_listed_played_and_deleted() {
             "up/notes.txt",
         ]
     );
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM upload_play_state")
+    let rows = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM upload_play_state")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(rows().await, 0);
+
+    // A tab still playing it cannot bring the position back.
+    assert_eq!(save(token).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(rows().await, 0);
+
+    // Not even with a save that found the file just before the delete: it is
+    // held at the session row, which it takes after looking.
+    fx.put(&object_key, "back").await;
+    let mut session_row = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM player_session FOR UPDATE")
+        .execute(&mut *session_row)
+        .await
+        .unwrap();
+    let held_save = tokio::spawn(save(token));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(rows, 0);
+        if waiting > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the save did not get there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let delete = tokio::spawn(send_json(server.delete("/api/v1/uploads").query(&by_key)));
+    // Time for the delete to finish, if nothing made it wait for the save.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    session_row.commit().await.unwrap();
+    assert_eq!(held_save.await.unwrap().0, StatusCode::OK);
+    assert_eq!(delete.await.unwrap().0, StatusCode::OK);
+    assert_eq!(rows().await, 0);
     let (status, _) = send_json(server.get("/api/v1/uploads/audio").query(&by_key)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
