@@ -28,7 +28,7 @@ use crate::model::view::ViewState;
 use crate::model::{Command, Model};
 use crate::now_playing::{NowPlayingSink, NowPlayingUpdate};
 use crate::p2p::P2pCore;
-use crate::paths::AppPaths;
+use crate::paths::{APP_NAME, AppPaths};
 use crate::playback::Playback;
 use crate::player::{DevicePlayer, OutputTarget};
 use crate::secrets::{KeychainProtector, init_keychain};
@@ -124,6 +124,9 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     let presenter = Presenter::new(&window, move |command| {
         let _ = ui_commands.send(command);
     });
+    // The name of linux/s3player.desktop, by which a Linux desktop gives the
+    // window its name and icon. Nothing elsewhere.
+    slint::set_xdg_app_id(APP_NAME).context("cannot name the window's application")?;
     window.show().context("cannot show the window")?;
     #[cfg(feature = "test-driver")]
     if let Err(error) = crate::test_driver::start(&window) {

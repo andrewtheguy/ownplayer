@@ -385,8 +385,41 @@ jobs:
           name: s3player-desktop-client-windows-amd64
           path: s3player-desktop-client-windows-amd64.msi
 
+  # The desktop client for Linux: a .deb for each Debian and Ubuntu release it
+  # supports, each built and test-installed in that release's own image.
+  build-desktop-client-linux:
+    needs: prepare
+    strategy:
+      matrix:
+        suite: [trixie, resolute]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the package (.deb)
+        env:
+          SUITES: ${{ matrix.suite }}
+        run: ./build-linux-debs.sh ${{ matrix.arch }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3player-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}
+          path: dist/linux/s3player-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}.deb
+          if-no-files-found: error
+
   release:
-    needs: [prepare, build-server-linux, build-server-macos, build-ios-core, build-desktop-client-macos, build-desktop-client-windows]
+    needs: [prepare, build-server-linux, build-server-macos, build-ios-core, build-desktop-client-macos, build-desktop-client-windows, build-desktop-client-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

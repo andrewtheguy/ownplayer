@@ -65,10 +65,10 @@ its command is `s3player server`, overridable at run time (e.g. `s3player index`
 
 Besides the web UI the server embeds, there are two native players:
 
-- The **desktop client** for macOS and Windows, in this repository
+- The **desktop client** for macOS, Windows and Linux, in this repository
   (`crates/s3player-desktop`, Rust with a [Slint](https://slint.dev) window).
-  Each release has its `.dmg` (signed and notarized) and its `.msi`. See
-  [docs/desktop.md](docs/desktop.md).
+  Each release has its `.dmg` (signed and notarized), its `.msi`, and a `.deb`
+  for Debian 13 and for Ubuntu 26.04. See [docs/desktop.md](docs/desktop.md).
 - The [iOS app](https://github.com/andrewtheguy/s3player-ios).
 
 ## P2P (experimental)
@@ -153,8 +153,10 @@ Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
 the frontend once, builds the server for Linux and macOS
 (`s3player-server-linux-amd64.gz`, `s3player-server-linux-arm64.gz` and
 `s3player-server-macos-arm64.gz`; after `gunzip`, `chmod +x`), publishes it as a GitHub release together with the desktop client
-(`s3player-desktop-client-macos-arm64.dmg`, signed and notarized, and
-`s3player-desktop-client-windows-amd64.msi`; see [docs/desktop.md](docs/desktop.md))
+(`s3player-desktop-client-macos-arm64.dmg`, signed and notarized,
+`s3player-desktop-client-windows-amd64.msi`, and
+`s3player-desktop-client-<suite>-<arch>.deb` for `trixie` and `resolute` on
+`amd64` and `arm64`; see [docs/desktop.md](docs/desktop.md))
 and the iOS app's P2P core
 (`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
 multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
@@ -168,7 +170,9 @@ default. Pick `mac_runner` = `macos-latest` when starting the run to use
 GitHub's Macs instead: when the self-hosted runners are down, and for a run
 from a branch other than `main`, which the `macvm` runner group does not serve.
 
-`./build-docker.sh` builds both Linux binaries locally via Docker into `tmp/`.
+`./build-docker.sh` builds both of the server's Linux binaries locally via
+Docker into `tmp/`, and `./build-linux-debs.sh` the desktop client's `.deb`s
+into `dist/linux/`.
 
 ## Auth
 
