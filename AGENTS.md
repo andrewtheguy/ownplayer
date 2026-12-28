@@ -2,6 +2,8 @@
 
 Strict no backward compatibility or legacy code path no matter what.
 
+This project is optimized for self-hosted S3-compatible storage without API charges, like [Garage](https://garagehq.deuxfleurs.fr/) or [Ceph](https://ceph.io/). It lists and fetches objects freely: every index run lists each station and reads every metadata sidecar, and chapter summaries are listed and fetched on each request. That may cost a lot on commercial providers that charge per request, like AWS S3. Do not add caching, batching, or complexity only to save S3 requests; do it when it makes something faster or simpler.
+
 ## Project layout
 
 - Backend: Rust (axum + sqlx + aws-sdk-s3) in `crates/s3player-server`, one binary `s3player` with `server` and `index` subcommands. Release builds embed the frontend (`build.rs` → `src/assets.rs`).
