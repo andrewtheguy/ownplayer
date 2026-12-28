@@ -71,6 +71,8 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [isLoaded, setIsLoaded] = useState(false)
+  // The stream failed, and no local copy has loaded since.
+  const [loadFailed, setLoadFailed] = useState(false)
   const initialPositionMsRef = useRef<number | null>(null)
   const seededInitialPosRef = useRef(false)
 
@@ -100,7 +102,7 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
   // a finite duration. Block playback for any audio whose metadata reports
   // Infinity / NaN / 0.
   const hasFiniteDuration = Number.isFinite(duration) && duration > 0
-  const isUnplayable = isLoaded && !hasFiniteDuration
+  const isUnplayable = loadFailed || (isLoaded && !hasFiniteDuration)
   const isSessionBlocked = sessionStatus !== 'active'
   const isBlocked = isSessionBlocked || replayConfirmNeeded || isUnplayable
   const isTakingOver = sessionStatus === 'pending'
@@ -450,6 +452,7 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
           const audio = e.currentTarget
           setDuration(audio.duration)
           setIsLoaded(true)
+          setLoadFailed(false)
           const resumeAt = swapPositionRef.current
           swapPositionRef.current = null
           if (resumeAt != null && seededInitialPosRef.current) {
@@ -491,9 +494,15 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
         }}
         onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onError={() => {
+          // A failed stream leaves only a local copy still being downloaded,
+          // which clears this if it loads.
+          if (!playingFromCache) {
+            setIsPlaying(false)
+            setLoadFailed(true)
+            return
+          }
           // A local copy the browser cannot load: drop it and stream for the
-          // rest of this visit. A stream that fails too is left as it is.
-          if (!playingFromCache) return
+          // rest of this visit.
           swapPositionRef.current = currentPosition()
           pendingSrcRef.current = null
           // Changing the source pauses without a pause event, so sync the
@@ -549,11 +558,15 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
       )}
 
       {!isSessionBlocked && isUnplayable && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+        >
           <p className="font-medium">Cannot play this {noun}</p>
           <p className="text-muted-foreground">
-            The audio file does not report a finite duration, so progress and
-            completion can't be tracked. Playback is disabled.
+            {loadFailed
+              ? 'The browser could not load the audio. Reload the page to try again. If that does not help, the file may be damaged or in a format this browser does not support.'
+              : "The audio file does not report a finite duration, so progress and completion can't be tracked. Playback is disabled."}
           </p>
         </div>
       )}
