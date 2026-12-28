@@ -184,6 +184,59 @@ jobs:
           name: s3player-server-linux-${{ matrix.arch }}
           path: target/release/s3player-server-linux-${{ matrix.arch }}
 
+  build-server-macos:
+    needs: [prepare, build-frontend]
+    strategy:
+      matrix:
+        include:
+          # The organization's macvm runner group takes only this file as it is
+          # on main: a prerelease from another branch picks macos-latest.
+          - runner: ${{ inputs.mac_runner }}
+            arch: arm64
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: tmp/frontend-dist
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore release-macos-${{ matrix.arch }}
+
+      - name: Build
+        env:
+          S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
+        # The server alone: the workspace's default members also hold the
+        # app's P2P core, which build-ios-core builds for its own targets.
+        run: cargo build --release --locked -p s3player
+
+      - name: Rename binary
+        run: mv target/release/s3player target/release/s3player-server-macos-${{ matrix.arch }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3player-server-macos-${{ matrix.arch }}
+          path: target/release/s3player-server-macos-${{ matrix.arch }}
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save release-macos-${{ matrix.arch }}
+
   # The P2P client core the iOS app links (../s3player-apple pins this asset
   # by URL and checksum): crates/s3player-p2p for iOS and the iOS Simulator,
   # as one xcframework.
@@ -200,9 +253,6 @@ jobs:
         if: runner.environment == 'github-hosted'
 
       - name: Restore the cargo target dir (self-hosted runner, restic)
-        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
-        # runners cannot reach the LAN restic repository: devtools'
-        # claude/github-runners.md, "Build cache".
         if: runner.environment == 'self-hosted'
         run: gha-cargo-cache restore release-apple
 
@@ -341,7 +391,7 @@ jobs:
           path: s3player-desktop-client-windows-amd64.msi
 
   release:
-    needs: [prepare, build-server-linux, build-ios-core, build-desktop-client-macos, build-desktop-client-windows]
+    needs: [prepare, build-server-linux, build-server-macos, build-ios-core, build-desktop-client-macos, build-desktop-client-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
