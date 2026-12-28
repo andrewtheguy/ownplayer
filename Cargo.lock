@@ -7079,7 +7079,7 @@ dependencies = [
 
 [[package]]
 name = "s3player-desktop"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -7120,7 +7120,7 @@ dependencies = [
 
 [[package]]
 name = "s3player-server"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",
@@ -7133,6 +7133,8 @@ dependencies = [
  "futures",
  "hex",
  "hmac 0.13.0",
+ "http-body",
+ "http-body-util",
  "log",
  "new_mime_guess",
  "rand 0.10.5",
@@ -7144,6 +7146,7 @@ dependencies = [
  "sha2 0.11.0",
  "sqlx",
  "subtle",
+ "sync_wrapper",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

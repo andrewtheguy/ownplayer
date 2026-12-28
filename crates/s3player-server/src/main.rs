@@ -15,6 +15,7 @@ mod status;
 mod summaries;
 #[cfg(test)]
 mod test_support;
+mod uploads;
 
 use clap::Parser;
 use cli::{Cli, Commands};
@@ -32,11 +33,12 @@ async fn main() -> anyhow::Result<()> {
 
     match Cli::parse().command {
         Commands::Server(args) => {
-            // Before anything connects: a bad P2P setting stops the server here.
+            // Before anything connects: a bad setting stops the server here.
             let p2p = args.p2p.config()?;
+            let uploads = args.uploads.build()?;
             let pool = db::connect(&args.db).await?;
             let s3 = args.s3.build();
-            let state = server::AppState::new(pool, s3, &args.site_password);
+            let state = server::AppState::new(pool, s3, uploads, &args.site_password);
             server::serve(state, &args.host, args.port, p2p).await
         }
         Commands::P2pKeygen => {

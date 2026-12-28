@@ -30,6 +30,36 @@ works) or the matching command-line flag (`s3player server --help`):
 
 S3 requests use path-style addressing.
 
+### Uploads
+
+The web UI can also take audio files of your own: upload them, play them, and
+delete them again. They go to a bucket the server writes to, apart from the
+recordings' one, which it only reads. Uploads are off until the bucket is set
+(`server` only):
+
+| Variable                       | Purpose                                 |
+| ------------------------------ | --------------------------------------- |
+| `UPLOADS_S3_BUCKET`            | Bucket for uploads; turns them on       |
+| `UPLOADS_S3_ENDPOINT`          | S3-compatible endpoint URL              |
+| `UPLOADS_S3_REGION`            | Region for the S3 client                |
+| `UPLOADS_S3_ACCESS_KEY_ID`     | S3 access key                           |
+| `UPLOADS_S3_SECRET_ACCESS_KEY` | S3 secret key                           |
+| `UPLOADS_S3_FOLDER`            | Folder uploads go under (default `uploads`) |
+
+With the bucket set, all but the folder are required. The key needs to list
+the bucket and to get, put and delete its objects. The bucket needs no CORS
+rules: files go through the server.
+
+A file is stored as `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. The types
+taken are `.mp3`, `.m4a`, `.m4b`, `.aac`, `.ogg`, `.opus`, `.flac` and `.wav`,
+up to 5 GB each. The page lists the first 1,000 uploads S3 returns, which are
+the oldest; with more than that it warns that the newest are not shown.
+
+A reverse proxy in front of the server must let large request bodies through:
+nginx refuses more than 1 MB unless `client_max_body_size` is raised.
+
+### Postgres
+
 For Postgres you can either set `DATABASE_URL` directly or supply the discrete
 pieces (useful when injecting from a Kubernetes ConfigMap/Secret); if
 `DATABASE_URL` is unset or empty, all five of the following are required:

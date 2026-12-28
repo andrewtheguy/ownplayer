@@ -91,7 +91,7 @@ export interface PlayerSessionContextValue {
   claim: () => Promise<SessionWriteResult>
   validate: () => Promise<SessionWriteResult>
   postProgress: (
-    episodeId: number,
+    progressPath: string,
     positionMs: number,
     durationMs: number | null,
     completed: boolean,
@@ -196,7 +196,7 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
 
   const postProgress = useCallback(
     async (
-      episodeId: number,
+      progressPath: string,
       positionMs: number,
       durationMs: number | null,
       completed: boolean,
@@ -205,7 +205,7 @@ export function PlayerSessionProvider({ children }: { children: ReactNode }) {
       if (!token) return 'inactive'
       try {
         await playerApi.progress(
-          episodeId,
+          progressPath,
           token,
           positionMs,
           durationMs,

@@ -1,42 +1,39 @@
-// Single-episode audio cache, the web counterpart of the Apple app's
-// AudioDownloader: the episode being played is downloaded whole into Cache
-// Storage, every other episode's file is dropped, and the copy survives
-// reloads and browser restarts. Cache Storage only exists in a secure context,
-// which preflight.ts requires before the app starts.
+// Single-file audio cache, the web counterpart of the Apple app's
+// AudioDownloader: the episode or upload being played is downloaded whole into
+// Cache Storage, every other file is dropped, and the copy survives reloads and
+// browser restarts. Cache Storage only exists in a secure context, which
+// preflight.ts requires before the app starts.
 
 import { apiUrl } from '@/lib/api'
 
 const CACHE_NAME = 's3player-audio'
 
-export function audioStreamUrl(episodeId: number): string {
-  return apiUrl(`/shows/episodes/${episodeId}/audio`)
+/** A file is cached under the API path it comes from. */
+function cacheKey(audioPath: string): string {
+  return `/audio-cache/${encodeURIComponent(audioPath)}`
 }
 
-function cacheKey(episodeId: number): string {
-  return `/audio-cache/${episodeId}`
-}
-
-/** The cached file for an episode, or null when it has none. */
-export async function getCachedAudio(episodeId: number): Promise<Blob | null> {
+/** The cached copy of a file, or null when there is none. */
+export async function getCachedAudio(audioPath: string): Promise<Blob | null> {
   const cache = await caches.open(CACHE_NAME)
-  const response = await cache.match(cacheKey(episodeId))
+  const response = await cache.match(cacheKey(audioPath))
   if (!response) return null
   const blob = await response.blob()
   if (blob.size > 0) return blob
-  await cache.delete(cacheKey(episodeId))
+  await cache.delete(cacheKey(audioPath))
   return null
 }
 
-/** Drop an episode's cached file, e.g. one the browser cannot decode. */
-export async function deleteCachedAudio(episodeId: number): Promise<void> {
+/** Drop a file's cached copy, e.g. one the browser cannot decode. */
+export async function deleteCachedAudio(audioPath: string): Promise<void> {
   const cache = await caches.open(CACHE_NAME)
-  await cache.delete(cacheKey(episodeId))
+  await cache.delete(cacheKey(audioPath))
 }
 
-/** Drop every cached file except this episode's. */
-export async function purgeAudioCacheExcept(episodeId: number): Promise<void> {
+/** Drop every cached file except this one. */
+export async function purgeAudioCacheExcept(audioPath: string): Promise<void> {
   const cache = await caches.open(CACHE_NAME)
-  const keep = cacheKey(episodeId)
+  const keep = cacheKey(audioPath)
   const requests = await cache.keys()
   await Promise.all(
     requests
@@ -46,16 +43,16 @@ export async function purgeAudioCacheExcept(episodeId: number): Promise<void> {
 }
 
 /**
- * Download an episode's whole file into the cache and return it. The entry is
+ * Download a whole file into the cache and return it. The entry is
  * written only once the body has been read to the end, so an aborted or broken
  * download leaves nothing behind.
  */
 export async function downloadAudio(
-  episodeId: number,
+  audioPath: string,
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
 ): Promise<Blob> {
-  const response = await fetch(audioStreamUrl(episodeId), { signal })
+  const response = await fetch(apiUrl(audioPath), { signal })
   if (response.status !== 200 || !response.body) {
     throw new Error(`audio download failed: HTTP ${response.status}`)
   }
@@ -63,7 +60,7 @@ export async function downloadAudio(
   const [toCache, toCount] = response.body.tee()
   const cache = await caches.open(CACHE_NAME)
   const stored = cache.put(
-    cacheKey(episodeId),
+    cacheKey(audioPath),
     new Response(toCache, {
       headers: {
         'Content-Type': response.headers.get('Content-Type') ?? 'audio/mpeg',
@@ -84,11 +81,11 @@ export async function downloadAudio(
   }
   await stored
   if (total > 0 && loaded !== total) {
-    await cache.delete(cacheKey(episodeId))
+    await cache.delete(cacheKey(audioPath))
     throw new Error(`audio download truncated: ${loaded} of ${total} bytes`)
   }
 
-  const blob = await getCachedAudio(episodeId)
+  const blob = await getCachedAudio(audioPath)
   if (!blob) throw new Error('audio download produced an empty file')
   return blob
 }

@@ -7,6 +7,8 @@ import { RootLayout } from '@/routes/root'
 import { ShowsPage } from '@/routes/shows'
 import { StationsPage } from '@/routes/stations'
 import { StatusPage } from '@/routes/status'
+import { UploadPlayerPage } from '@/routes/upload-player'
+import { UploadsPage } from '@/routes/uploads'
 import { YearsPage } from '@/routes/years'
 
 function NotFound() {
@@ -25,6 +27,8 @@ export function AppRouter() {
         <Route path="shows/:show_id/:year/:month" element={<EpisodesPage />} />
         <Route path="favorites/:show_id" element={<FavoritesPage />} />
         <Route path="player/:episode_id" element={<PlayerPage />} />
+        <Route path="uploads" element={<UploadsPage />} />
+        <Route path="uploads/play" element={<UploadPlayerPage />} />
         <Route path="status" element={<StatusPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

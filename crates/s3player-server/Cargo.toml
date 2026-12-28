@@ -17,6 +17,10 @@ axum = { version = "0.8", features = ["macros"] }
 tokio = { workspace = true, features = ["signal"] }
 tokio-util = { workspace = true, features = ["io"] }
 futures = "0.3"
+# An upload's request body as the SDK's: a stream made `Sync`, then a body.
+http-body = "1"
+http-body-util = "0.1"
+sync_wrapper = { version = "1", features = ["futures"] }
 # Not the default features: `rustls` is a second, older HTTP and TLS stack
 # (hyper 0.14, rustls 0.21) beside the one of `default-https-client`, and
 # `sigv4a` is for multi-region access points.
@@ -50,4 +54,4 @@ anyhow.workspace = true
 aws-sdk-s3 = { version = "1", default-features = false, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 aws-smithy-mocks = "0.2"
-reqwest = { workspace = true, features = ["form"] }
+reqwest = { workspace = true, features = ["form", "query"] }

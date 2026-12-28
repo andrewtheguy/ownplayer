@@ -42,6 +42,14 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     )",
     "CREATE INDEX IF NOT EXISTS episode_play_state_recent_idx
         ON episode_play_state (last_played_at DESC)",
+    // By the upload's key in its folder: uploads have no table of their own.
+    "CREATE TABLE IF NOT EXISTS upload_play_state (
+        upload_key     TEXT PRIMARY KEY,
+        position_ms    BIGINT NOT NULL DEFAULT 0,
+        duration_ms    BIGINT,
+        last_played_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        completed      BOOLEAN NOT NULL DEFAULT FALSE
+    )",
     "CREATE TABLE IF NOT EXISTS favorite_shows (
         show_id      INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE,
         favorited_at TIMESTAMPTZ NOT NULL DEFAULT now()

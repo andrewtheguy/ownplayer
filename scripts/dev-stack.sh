@@ -2,7 +2,7 @@
 
 # A real server to point a client at: the `s3player` binary built from this
 # working tree, against a Silo S3 server and a throwaway Postgres, with a few
-# short playable episodes indexed. For trying the web UI or the Apple app
+# short playable episodes indexed, and an empty bucket for uploads. For trying the web UI or the Apple app
 # (../s3player-ios) by hand, where the e2e suite's own servers are gone as
 # soon as it ends.
 #
@@ -40,6 +40,7 @@ check_ports "$SERVER_PORT" "$S3_PORT" "$PG_PORT"
 ACCESS_KEY="s3player-dev"
 SECRET_KEY="s3player-dev-secret"
 BUCKET="dev"
+UPLOADS_BUCKET="dev-uploads"
 PASSWORD="dev-stack"
 runtime="${project_root}/tmp/dev-stack"
 
@@ -64,14 +65,14 @@ mkdir -p "${runtime}/audio"
 start_silo "$runtime" "$S3_PORT" "$ACCESS_KEY" "$SECRET_KEY"
 start_postgres "s3player-dev-stack" "$PG_PORT" dev
 
-# s3 METHOD KEY [FILE]: no S3 client is assumed, so the requests are curl's.
+# s3 METHOD PATH [FILE], PATH being BUCKET[/KEY]: no S3 client is assumed, so the requests are curl's.
 s3() {
-    local method="$1" key="$2" file="${3:-}"
+    local method="$1" path="$2" file="${3:-}"
     local args=(--fail --silent --show-error --output /dev/null
         --aws-sigv4 "aws:amz:${SILO_REGION}:s3" --user "${ACCESS_KEY}:${SECRET_KEY}"
         --request "$method")
     [[ -z "$file" ]] || args+=(--data-binary "@${file}")
-    curl "${args[@]}" "http://127.0.0.1:${S3_PORT}/${BUCKET}${key:+/${key}}"
+    curl "${args[@]}" "http://127.0.0.1:${S3_PORT}/${path}"
 }
 
 # episode STATION DATE FILE SHOW TITLE START END HZ SECONDS [CHAPTERS]: a tone of
@@ -90,12 +91,13 @@ episode() {
     printf '{"type":"show","show":{"name":"%s","title":"%s","date":"%s","start":"%s","end":"%s"}%s}' \
         "$show" "$title" "$date" "$start" "$end" "${chapters:+,\"chapters\":${chapters}}" \
         >"${runtime}/metadata.json"
-    s3 PUT "$key" "$audio"
-    s3 PUT "${key}.metadata.json" "${runtime}/metadata.json"
+    s3 PUT "${BUCKET}/${key}" "$audio"
+    s3 PUT "${BUCKET}/${key}.metadata.json" "${runtime}/metadata.json"
 }
 
-info "seeding the bucket"
-s3 PUT ""
+info "seeding the buckets"
+s3 PUT "$BUCKET"
+s3 PUT "$UPLOADS_BUCKET"
 chapters='[{"index":0,"title":"Opening","start_ms_in_show":0,"end_ms_in_show":60000},{"index":1,"title":"Middle","start_ms_in_show":60000,"end_ms_in_show":120000},{"index":2,"title":"Closing","start_ms_in_show":120000,"end_ms_in_show":180000}]'
 episode rthk-radio1 2026-12-20 morning.m4a Morning "Winter solstice special" 06:00 07:00 440 180 "$chapters"
 episode rthk-radio1 2026-12-21 morning.m4a Morning "" 06:00 07:00 523 180
@@ -108,6 +110,8 @@ episode rthk-radio5 2026-12-23 opera.ogg 戲曲天地 "帝女花選段賞析" 20
 
 export S3_ENDPOINT="http://127.0.0.1:${S3_PORT}" S3_BUCKET="$BUCKET" S3_REGION="$SILO_REGION"
 export S3_ACCESS_KEY_ID="$ACCESS_KEY" S3_SECRET_ACCESS_KEY="$SECRET_KEY"
+export UPLOADS_S3_ENDPOINT="$S3_ENDPOINT" UPLOADS_S3_BUCKET="$UPLOADS_BUCKET" UPLOADS_S3_REGION="$SILO_REGION"
+export UPLOADS_S3_ACCESS_KEY_ID="$ACCESS_KEY" UPLOADS_S3_SECRET_ACCESS_KEY="$SECRET_KEY"
 export DATABASE_URL="postgres://postgres:dev@127.0.0.1:${PG_PORT}/postgres"
 export SITE_PASSWORD="$PASSWORD" SERVER_HOST=127.0.0.1 SERVER_PORT
 

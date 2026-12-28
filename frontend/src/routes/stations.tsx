@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  episodeProgressPath,
   type FavoritesResponse,
   playerApi,
   type RecentEpisode,
@@ -118,7 +119,7 @@ export function StationsPage() {
         await playerApi.deleteProgress(episode.id, token)
       } else {
         await playerApi.progress(
-          episode.id,
+          episodeProgressPath(episode.id),
           token,
           episode.position_ms,
           episode.duration_ms,

@@ -4,6 +4,8 @@ use s3player_core::p2p::iroh::SecretKey;
 use s3player_core::p2p::{parse_secret_key, secret_key_to_string};
 
 use crate::p2p::P2pConfig;
+use crate::s3::S3;
+use crate::uploads::Uploads;
 
 /// Every setting also reads from its environment variable; a `.env` in the
 /// working directory is loaded first.
@@ -21,9 +23,9 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Commands {
     /// Run the web server
-    Server(ServerArgs),
+    Server(Box<ServerArgs>),
     /// Index audio files from S3 into Postgres (one-shot)
-    Index(IndexArgs),
+    Index(Box<IndexArgs>),
     /// Print a new P2P secret key for `server --p2p`, and its endpoint ID
     P2pKeygen,
 }
@@ -47,6 +49,9 @@ pub struct ServerArgs {
 
     #[command(flatten)]
     pub s3: S3Args,
+
+    #[command(flatten)]
+    pub uploads: UploadsArgs,
 
     #[command(flatten)]
     pub db: DbArgs,
@@ -150,6 +155,63 @@ pub struct S3Args {
 
     #[arg(long, env = "S3_SECRET_ACCESS_KEY", hide_env_values = true)]
     pub s3_secret_access_key: String,
+}
+
+/// The bucket for audio uploaded from the web UI, which the server reads and
+/// writes. Off unless `--uploads-s3-bucket` is given; the other settings are
+/// only read then.
+#[derive(Args)]
+pub struct UploadsArgs {
+    /// Bucket for uploaded audio; uploads are off without it
+    #[arg(long, env = "UPLOADS_S3_BUCKET")]
+    pub uploads_s3_bucket: Option<String>,
+
+    /// S3-compatible endpoint URL of the uploads bucket
+    #[arg(long, env = "UPLOADS_S3_ENDPOINT")]
+    pub uploads_s3_endpoint: Option<String>,
+
+    /// Region for the uploads bucket
+    #[arg(long, env = "UPLOADS_S3_REGION")]
+    pub uploads_s3_region: Option<String>,
+
+    #[arg(long, env = "UPLOADS_S3_ACCESS_KEY_ID", hide_env_values = true)]
+    pub uploads_s3_access_key_id: Option<String>,
+
+    #[arg(long, env = "UPLOADS_S3_SECRET_ACCESS_KEY", hide_env_values = true)]
+    pub uploads_s3_secret_access_key: Option<String>,
+
+    /// Folder of the bucket that uploads go under
+    #[arg(long, env = "UPLOADS_S3_FOLDER", default_value = "uploads")]
+    pub uploads_s3_folder: String,
+}
+
+impl UploadsArgs {
+    /// The uploads bucket, `None` when uploads are off. An empty value is an
+    /// unset one, as an env file leaves it.
+    pub fn build(&self) -> anyhow::Result<Option<Uploads>> {
+        let Some(bucket) = self.uploads_s3_bucket.as_deref().filter(|b| !b.is_empty()) else {
+            return Ok(None);
+        };
+        let required = |value: &'_ Option<String>, name: &str| {
+            value
+                .clone()
+                .filter(|v| !v.is_empty())
+                .with_context(|| format!("UPLOADS_S3_BUCKET is set, so {name} is needed too"))
+        };
+        let s3 = S3::new(
+            &required(&self.uploads_s3_endpoint, "UPLOADS_S3_ENDPOINT")?,
+            bucket,
+            &required(&self.uploads_s3_region, "UPLOADS_S3_REGION")?,
+            &required(&self.uploads_s3_access_key_id, "UPLOADS_S3_ACCESS_KEY_ID")?,
+            &required(
+                &self.uploads_s3_secret_access_key,
+                "UPLOADS_S3_SECRET_ACCESS_KEY",
+            )?,
+        );
+        Uploads::new(s3, &self.uploads_s3_folder)
+            .context("--uploads-s3-folder (UPLOADS_S3_FOLDER)")
+            .map(Some)
+    }
 }
 
 /// Either `DATABASE_URL`, or all five `POSTGRES_*` pieces (handy when they are
@@ -280,6 +342,50 @@ mod tests {
             };
             assert!(error.contains(needle), "{args:?}: {error}");
         }
+    }
+
+    fn server_uploads(args: &[&str]) -> anyhow::Result<Option<Uploads>> {
+        let base = ["server", "--site-password=pw", "--database-url=x"];
+        let args: Vec<&str> = base.into_iter().chain(args.iter().copied()).collect();
+        let Commands::Server(args) = parse(&args).unwrap().command else {
+            panic!("expected server");
+        };
+        args.uploads.build()
+    }
+
+    const UPLOADS_FLAGS: &[&str] = &[
+        "--uploads-s3-bucket=up",
+        "--uploads-s3-endpoint=http://up",
+        "--uploads-s3-region=r",
+        "--uploads-s3-access-key-id=k",
+        "--uploads-s3-secret-access-key=s",
+    ];
+
+    #[test]
+    fn uploads_are_off_without_a_bucket() {
+        assert!(server_uploads(&[]).unwrap().is_none());
+        assert!(server_uploads(&["--uploads-s3-bucket="]).unwrap().is_none());
+        assert!(server_uploads(&UPLOADS_FLAGS[1..]).unwrap().is_none());
+    }
+
+    #[test]
+    fn uploads_need_every_setting_but_the_folder() {
+        let uploads = server_uploads(UPLOADS_FLAGS).unwrap().unwrap();
+        assert_eq!(uploads.s3.bucket, "up");
+        assert_eq!(uploads.prefix, "uploads/");
+        for left_out in 1..UPLOADS_FLAGS.len() {
+            let mut args = UPLOADS_FLAGS.to_vec();
+            let flag = args.remove(left_out);
+            let name = flag.split('=').next().unwrap().trim_start_matches("--");
+            let name = name.replace('-', "_").to_uppercase();
+            let Err(error) = server_uploads(&args) else {
+                panic!("accepted without {name}");
+            };
+            assert!(error.to_string().contains(&name), "{name}: {error}");
+        }
+        let mut args = UPLOADS_FLAGS.to_vec();
+        args.push("--uploads-s3-folder=/");
+        assert!(server_uploads(&args).is_err());
     }
 
     #[test]

@@ -15,15 +15,16 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 
 The backend is the crate `crates/s3player-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/s3player-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; a third, `crates/s3player-desktop`, is the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
 
-- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
+- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `UPLOADS_S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
 - **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
-- **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper.
+- **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated and single-page listing, whole-object fetch, error-code helper.
 - **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
 - **P2P (experimental)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are in the workspace crate `crates/s3player-core`.
 - **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
 - **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
 - **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
 - **Audio** — the stream proxy with `Range` forwarding, and the presigned URL.
+- **Uploads** — the uploads bucket: list, upload, stream, delete, and the saved positions.
 - **Chapter summaries** — summary prefix derivation, listing, and concurrent fetch.
 - **Player** — single-session claim/validate, progress writes, and the recent / in-progress rows.
 - **Indexer** — the S3 → Postgres walk, and sidecar parsing: `show.{name,title,date,start,end}` and chapter normalization.
@@ -73,7 +74,7 @@ Clients hold the version in one place and move with the server: the desktop clie
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
 | `POST /api/v1/auth/login` | none | `{"password"}` → `{"token"}`; 401 `wrong_password` |
-| `GET /api/v1/status` | site | `{"version", "p2p_endpoint_id"}`: the server's version and its iroh endpoint ID, `null` without `--p2p` |
+| `GET /api/v1/status` | site | `{"version", "p2p_endpoint_id", "uploads_enabled"}`: the server's version, its iroh endpoint ID (`null` without `--p2p`), and whether it has an uploads bucket |
 | `GET /api/v1/shows/stations` | site | Stations with show counts |
 | `GET /api/v1/shows/stations/{station}/shows` | site | Shows of a station with episode counts and favorite flag |
 | `GET /api/v1/shows/favorites` | site | Favorite shows, latest-aired first |
@@ -93,12 +94,27 @@ Clients hold the version in one place and move with the server: the desktop clie
 | `DELETE /api/v1/player/episodes/{episode_id}/progress` | site + session | Drop play state (idempotent) |
 | `GET /api/v1/player/recent-completed?limit=` | site | Completed episodes (default 10, 1–50) |
 | `GET /api/v1/player/in-progress?limit=` | site | Resumable episodes (default 10, 1–50) |
+| `GET /api/v1/uploads` | site | `{"uploads": [{"key", "filename", "uploaded_at"}], "truncated"}`, oldest first (see [Uploads](#uploads)) |
+| `POST /api/v1/uploads?filename=` | site | Store the request body as a new upload and return it; 422 for a file type that is not audio, or an empty body |
+| `DELETE /api/v1/uploads?key=` | site | Delete an upload and its saved position (idempotent) |
+| `GET /api/v1/uploads/audio?key=` | site | Audio stream proxy, as for an episode |
+| `GET /api/v1/uploads/progress?key=` | site | Saved position (zeros/false when none) |
+| `POST /api/v1/uploads/progress?key=` | site + session | `{position_ms, duration_ms?, completed?}`; 404 for a missing upload |
 
 "Session" routes require `X-Player-Session`: missing → 401 `{"detail": "missing session token"}`, displaced → 409 `{"detail": "session displaced"}`.
 
 ### Audio stream proxy
 
-`GET /api/v1/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
+`GET /api/v1/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`; `audio_type` in `src/audio.rs` has them all); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
+
+### Uploads
+
+Audio files added and deleted from the web UI, in a bucket of their own (`UPLOADS_S3_*`) that the server reads and writes. Without one, every `/uploads` route answers 404 and the web UI shows no link to the page. The desktop and iOS apps have no part in it.
+
+- **Key** — `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. It is the only record of an upload: there is no sidecar, no table, and the indexer never sees the bucket. The name and the upload time are read back from the key, and an object whose key does not have that form is ignored. Clients name an upload by its key without the folder, and `Upload::parse` takes nothing but that form, so a request cannot reach other objects of the bucket. An upload whose key is taken gets the next free second.
+- **Listing** — one `ListObjectsV2` request of 1,000 objects. S3 lists in ascending key order and has no other, so with more than 1,000 objects it is the newest that are missing; `truncated` says so, and the page warns.
+- **Uploading** — the file is the request body, passed on to S3 in one `PutObject` as it arrives, so it is never held whole and needs a `Content-Length`. A body that ends early fails the PUT, which leaves no object. The S3 client's read timeout is off for this call, because it runs while the body is sent; an upload that makes no progress for 60s is ended instead.
+- **Position** — `upload_play_state`, by key, written under the same player session as an episode's. A save looks for the file first (404 without it), and a lock per upload orders it with a delete, so a deleted upload's position does not come back. Uploads are not in the home rows.
 
 ### Database
 
@@ -110,6 +126,7 @@ Schema is created at startup by `db::connect` using `IF NOT EXISTS` statements:
 - **`episodes`** — S3 key, show, air date, optional chapters, time slot, and title, and a soft-delete flag. The indexer toggles the flag when keys disappear from or reappear in S3.
 - **`player_session`** — the single currently-active player session, including its token, claim time, and last heartbeat. It is global and not scoped to an episode.
 - **`episode_play_state`** — per-episode playback position, duration, last-played timestamp, and completion state.
+- **`upload_play_state`** — the same for an upload, by its key in the uploads folder.
 - **`favorite_shows`** — favorited show ids with the time they were favorited.
 
 ### Indexer
@@ -173,6 +190,8 @@ These are s3player's requirements alone. `radio_show_tools` is one importer, and
 /shows/:show_id/:year          → MonthsPage
 /shows/:show_id/:year/:month   → EpisodesPage
 /player/:episode_id            → PlayerPage
+/uploads                       → UploadsPage    (upload, list with upload dates newest first, delete)
+/uploads/play?key=             → UploadPlayerPage
 /status                        → StatusPage     (version, API URL, P2P endpoint ID, asked for again by a button; player session, with a check-now button; last progress save)
 ```
 
@@ -184,8 +203,9 @@ In release builds the SPA is embedded in the binary and served by `assets::stati
 
 ### Data layer
 
-- **`frontend/src/lib/api.ts`** — `apiFetch` (GET), `apiPostJson` (POST), and `apiDelete` (DELETE) wrap `fetch` and on 401 redirect to `/login?next=…`. `playerApi` is a small typed object exposing `claim`, `validate`, `progress` (carries `completed`), `getProgress`, `deleteProgress`.
-- **`lib/audio-cache.ts`** — single-episode audio cache in Cache Storage (`s3player-audio`), matching the Apple app: opening a player page plays the local copy if this episode is cached, else streams. Once the tab's player session is active, every other episode's file is dropped and the whole file downloads alongside the stream; the player swaps to the local copy at the same position the next time it is paused. A tab that starts playback with the local copy already loaded drops any other episode cached since, but does not put its own copy back if another tab replaced it: it keeps playing from memory, and the next visit downloads again. A local copy the browser cannot load is dropped and the page streams for the rest of the visit, resuming playback if it was playing.
+- **`frontend/src/lib/api.ts`** — `apiFetch` (GET), `apiPostJson` (POST), and `apiDelete` (DELETE) wrap `fetch` and on 401 redirect to `/login?next=…`. `playerApi` is a small typed object exposing `claim`, `validate`, `progress` (carries `completed`), `getProgress`, `deleteProgress`; progress is addressed by API path, an episode's or an upload's. `uploadsApi` is `list`, `upload` (an `XMLHttpRequest`, for its upload progress) and `remove`.
+- **`components/audio-player.tsx`** — `AudioPlayer`, the player of both the episode and the upload page. It is given an `AudioSource`: where the audio and its position are, what to show, and the chapters, if any.
+- **`lib/audio-cache.ts`** — single-file audio cache in Cache Storage (`s3player-audio`), matching the Apple app, for episodes and uploads alike: opening a player page plays the local copy if this episode is cached, else streams. Once the tab's player session is active, every other episode's file is dropped and the whole file downloads alongside the stream; the player swaps to the local copy at the same position the next time it is paused. A tab that starts playback with the local copy already loaded drops any other episode cached since, but does not put its own copy back if another tab replaced it: it keeps playing from memory, and the next visit downloads again. A local copy the browser cannot load is dropped and the page streams for the rest of the visit, resuming playback if it was playing.
 - **`useMediaSession(options)`** (`lib/use-media-session.ts`) — publishes the player to the OS media controls (lock screen, notification, headsets, cars) through the Media Session API: title, artwork (`public/artwork/*.png`), playback state, position for the scrubber, and handlers for play, pause, seek and scrub. Next/previous skip 30s forward and 15s back, since headsets often have only those buttons. Everything is cleared when the page closes and while it may not play (not the active session, awaiting a replay confirmation, unplayable audio); in the latter case a play handler that does nothing stays, because without one the browser starts the audio itself on a media key. Known limitation: while the stream loads to replace an unreadable local copy mid-playback, the player shows as paused although it will resume, so a headset's play/pause button needs two presses to cancel the resume.
 - **`useFetch<T>(path)`** (`lib/use-fetch.ts`) — drop-in `{ data, error, loading }` hook used by every list page.
 - **`usePlayerSession(episodeId)`** (`lib/playerSession.ts`) — owns the player session lifecycle:
@@ -249,11 +269,11 @@ The two filters are mutually exclusive, so an episode should not appear in both.
 `cargo test` runs unit tests beside the code; they need no services:
 
 - Pure functions: sidecar parsing and chapter normalization (`show_metadata.rs`), summary prefix and chapter-file parsing (`summaries.rs`), month ranges (`shows.rs`), token/`next` helpers (`auth.rs`), `positive_id`/`limit_param` (`server.rs`), error rendering (`error.rs`), CLI parsing (`cli.rs`), `DATABASE_URL` vs `POSTGRES_*` resolution (`db.rs`).
-- S3 logic against `aws-smithy-mocks` clients: listing pagination and fetches (`s3.rs`), station discovery and sidecar decoding (`indexer.rs`), the audio proxy's 200/206 headers and S3-error → 404/416/502 mapping plus presigning (`audio.rs`), summaries (`summaries.rs`).
+- S3 logic against `aws-smithy-mocks` clients: listing pagination and fetches (`s3.rs`), station discovery and sidecar decoding (`indexer.rs`), the audio proxy's 200/206 headers and S3-error → 404/416/502 mapping plus presigning (`audio.rs`), summaries (`summaries.rs`), uploads (`uploads.rs`).
 - Router tests through `tower::ServiceExt::oneshot` with a lazy, never-connecting pool (`test_support.rs`): login form and cookie flow, bearer/cookie auth, 401/redirect behaviour, validation 422s, missing session tokens.
 - P2P in process (`p2p.rs`): a server endpoint and the app's bridge on loopback, with relays off and the same lazy pool. Sign-in and the auth gate work through the bridge as they do over HTTP, and a server that is gone shows as a transport error and an `Unreachable` state. One of these waits out the 15s dial timeout.
 
-`tests/e2e.rs` is the end-to-end suite: it runs the real `s3player` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, the player session, `POSTGRES_*` settings, SIGTERM shutdown, and P2P: the app's bridge against the real binary, by address so no relay is involved, for sign-in, browsing, audio and progress writes. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `S3PLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
+`tests/e2e.rs` is the end-to-end suite: it runs the real `s3player` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, uploads, the player session, `POSTGRES_*` settings, SIGTERM shutdown, and P2P: the app's bridge against the real binary, by address so no relay is involved, for sign-in, browsing, audio and progress writes. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `S3PLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
 
 ## Deployment
 

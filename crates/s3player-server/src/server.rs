@@ -16,12 +16,15 @@ use tokio_util::sync::CancellationToken;
 use crate::error::AppError;
 use crate::p2p::P2pConfig;
 use crate::s3::S3;
+use crate::uploads::{self, Uploads};
 use crate::{assets, audio, auth, p2p, player, shows, status, summaries};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub s3: S3,
+    /// `None` when no bucket is set for them.
+    pub uploads: Option<Uploads>,
     pub site_password: Arc<str>,
     /// `auth::expected_token(site_password)`, computed once.
     pub auth_token: Arc<str>,
@@ -31,10 +34,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(pool: PgPool, s3: S3, site_password: &str) -> Self {
+    pub fn new(pool: PgPool, s3: S3, uploads: Option<Uploads>, site_password: &str) -> Self {
         Self {
             pool,
             s3,
+            uploads,
             site_password: site_password.into(),
             auth_token: auth::expected_token(site_password).into(),
             p2p_endpoint_id: None,
@@ -152,6 +156,17 @@ fn api_router() -> Router<AppState> {
             get(player::list_recent_completed),
         )
         .route("/player/in-progress", get(player::list_in_progress))
+        .route(
+            "/uploads",
+            get(uploads::list_uploads)
+                .post(uploads::create_upload)
+                .delete(uploads::delete_upload),
+        )
+        .route("/uploads/audio", get(uploads::stream_upload))
+        .route(
+            "/uploads/progress",
+            get(uploads::get_progress).post(uploads::save_progress),
+        )
 }
 
 pub fn router(state: AppState) -> Router {

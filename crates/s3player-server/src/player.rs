@@ -64,13 +64,25 @@ pub struct ClaimResponse {
 
 #[derive(Deserialize)]
 pub struct ProgressRequest {
-    position_ms: i64,
-    duration_ms: Option<i64>,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
     #[serde(default)]
-    completed: bool,
+    pub completed: bool,
 }
 
-#[derive(Serialize, FromRow)]
+impl ProgressRequest {
+    pub fn validate(self) -> Result<Self, AppError> {
+        if self.position_ms < 0 || self.duration_ms.is_some_and(|d| d < 0) {
+            return Err(AppError::unprocessable(
+                "position_ms and duration_ms must be >= 0",
+            ));
+        }
+        Ok(self)
+    }
+}
+
+/// Zero/incomplete by default, when nothing is recorded.
+#[derive(Default, Serialize, FromRow)]
 pub struct ProgressResponse {
     position_ms: i64,
     duration_ms: Option<i64>,
@@ -102,7 +114,7 @@ pub struct LimitQuery {
     limit: Option<i64>,
 }
 
-fn session_token(headers: &HeaderMap) -> Result<&str, AppError> {
+pub fn session_token(headers: &HeaderMap) -> Result<&str, AppError> {
     headers
         .get(SESSION_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -112,7 +124,8 @@ fn session_token(headers: &HeaderMap) -> Result<&str, AppError> {
 
 const DISPLACED: AppError = AppError::Conflict("session displaced");
 
-async fn touch_session(conn: &mut PgConnection, token: &str) -> Result<(), AppError> {
+/// Refuse a `token` that no longer owns the session, and note that it was seen.
+pub async fn touch_session(conn: &mut PgConnection, token: &str) -> Result<(), AppError> {
     let ok: Option<i32> = sqlx::query_scalar(TOUCH_SQL)
         .bind(token)
         .fetch_optional(conn)
@@ -162,11 +175,7 @@ pub async fn save_progress(
     ApiJson(body): ApiJson<ProgressRequest>,
 ) -> Result<Json<StatusOk>, AppError> {
     let episode_id = positive_id(episode_id)?;
-    if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) {
-        return Err(AppError::unprocessable(
-            "position_ms and duration_ms must be >= 0",
-        ));
-    }
+    let body = body.validate()?;
     let token = session_token(&headers)?;
     let mut tx = state.pool.begin().await?;
     guard_session(&mut tx, token).await?;
@@ -223,12 +232,7 @@ pub async fn get_progress(
     .bind(positive_id(episode_id)?)
     .fetch_optional(&state.pool)
     .await?
-    .unwrap_or(ProgressResponse {
-        position_ms: 0,
-        duration_ms: None,
-        completed: false,
-        last_played_at: None,
-    });
+    .unwrap_or_default();
     Ok(Json(progress))
 }
 

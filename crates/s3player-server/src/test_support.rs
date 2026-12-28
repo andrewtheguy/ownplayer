@@ -17,7 +17,7 @@ pub fn test_state() -> AppState {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://test@localhost:5432/test")
         .unwrap();
-    AppState::new(pool, offline_s3(), PASSWORD)
+    AppState::new(pool, offline_s3(), None, PASSWORD)
 }
 
 /// A real, credentialed client for an endpoint that is never contacted:
