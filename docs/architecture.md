@@ -124,9 +124,33 @@ Schema is created at startup by `db::connect` using `IF NOT EXISTS` statements:
 6. For each written episode, `normalize_chapters` runs over the same sidecar's `chapters` array (`start_ms_in_show` / `end_ms_in_show` / `title`) and sets `episodes.chapters` — no second S3 fetch. An overwritten episode whose sidecar has no chapter list gets its chapters cleared.
 7. Soft-delete any `episodes.s3_key` not seen in this run — skipped if any sidecar fetch failed or no station was found; restore any previously-deleted key that reappeared.
 
-The sidecar contract (canonical writer: upstream `extract_shows_rthk`; documented in `radio_show_tools/docs/show_sidecar.md`) is the only metadata source — the S3 key is treated purely as the audio path, not parsed for show name or air time.
+The sidecar is the only metadata source — the S3 key is treated purely as the audio path, not parsed for show name or air time. What it must hold is in [Sidecar requirements](#sidecar-requirements).
 
 The indexer is safe to re-run: every write is an upsert or a conditional update.
+
+#### Sidecar requirements
+
+Any importer can feed s3player: it uploads the audio to `shows/<station>/…/<name>.m4a` (or `.ogg`) and, beside it, a JSON object at the same key plus `.metadata.json`. The station comes from the key; everything else comes from the sidecar:
+
+| Field | Required | Without it |
+|---|---|---|
+| `show.name` | yes, a non-empty string | Episode skipped (WARN) |
+| `show.date` | yes, `YYYY-MM-DD` | Episode skipped (INFO if missing, WARN if malformed): episodes are browsed by year and month |
+| `show.start`, `show.end` | no, `HH:MM` | Unless both are valid, the episode has no time slot: clients show none, and it sorts after the day's episodes that have one |
+| `chapters` | no, an array | Episode without chapters (WARN) |
+| `chapters[*].start_ms_in_show`, `end_ms_in_show` | yes, for each chapter | That chapter is dropped, as it is unless both are integers with 0 ≤ start < end |
+| `chapters[*].title` | no, a string | Empty title |
+
+Chapter times are milliseconds from the start of the audio file, so a show whose time of day is unknown needs only its date. Other fields are ignored, wall-clock chapter times included. For example, without a time of day:
+
+```json
+{
+  "show": { "name": "My Show", "date": "2026-04-05" },
+  "chapters": [{ "start_ms_in_show": 0, "end_ms_in_show": 600000, "title": "Intro" }]
+}
+```
+
+These are s3player's requirements alone. `radio_show_tools` is one importer, and its `docs/show_sidecar.md` says what its own transcribe and summarize steps read from the same file: `show.date` is optional there, but not here.
 
 ## Frontend
 
