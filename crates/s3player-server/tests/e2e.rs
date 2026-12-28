@@ -257,6 +257,23 @@ impl Fixture {
     fn server(&self) -> Server {
         Server::start(self.command(&["server"]))
     }
+
+    /// A server that takes uploads, under `up/` of the fixture's own bucket:
+    /// nothing else is in it, and `cleanup` empties it.
+    fn uploads_server(&self) -> Server {
+        let mut command = self.command(&["server"]);
+        command
+            .env("UPLOADS_S3_ENDPOINT", &self.services.s3_endpoint)
+            .env("UPLOADS_S3_BUCKET", &self.bucket)
+            .env("UPLOADS_S3_REGION", &self.services.s3_region)
+            .env("UPLOADS_S3_ACCESS_KEY_ID", &self.services.s3_access_key_id)
+            .env(
+                "UPLOADS_S3_SECRET_ACCESS_KEY",
+                &self.services.s3_secret_access_key,
+            )
+            .env("UPLOADS_S3_FOLDER", "/up/");
+        Server::start(command)
+    }
 }
 
 fn stderr(output: &Output) -> String {
@@ -938,12 +955,16 @@ async fn auth_gate_login_flows() {
     }
 
     // What a client's status view shows of the server: no endpoint without
-    // `--p2p`.
+    // `--p2p`, no uploads without a bucket for them.
     assert_eq!(
         server.get_json("/api/v1/status").await,
         (
             StatusCode::OK,
-            json!({ "version": env!("CARGO_PKG_VERSION"), "p2p_endpoint_id": null })
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "p2p_endpoint_id": null,
+                "uploads_enabled": false,
+            })
         )
     );
 
@@ -1476,6 +1497,224 @@ async fn player_session_progress_and_home_rows() {
 
 #[tokio::test]
 #[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn uploads_are_stored_listed_played_and_deleted() {
+    let mut fx = Fixture::new().await;
+    let server = fx.uploads_server().ready().await;
+    let pool = fx.pool().await;
+    let (_, status) = server.get_json("/api/v1/status").await;
+    assert_eq!(status["uploads_enabled"], true);
+    assert_eq!(
+        server.get_json("/api/v1/uploads").await,
+        (StatusCode::OK, json!({ "uploads": [], "truncated": false }))
+    );
+
+    // Larger than what one read of the body returns.
+    let audio = audio_bytes(3 * 1024 * 1024 + 7);
+    let (status, upload) = send_json(
+        server
+            .post("/api/v1/uploads")
+            .query(&[("filename", "戲曲 & more + 100%.mp3")])
+            .body(audio.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upload}");
+    assert_eq!(upload["filename"], "戲曲 & more + 100%.mp3");
+    let key = upload["key"].as_str().unwrap();
+    // 2026/12/28/153000-…, and the time it was made.
+    let digits: String = key[..18].replace(|c: char| c.is_ascii_digit(), "0");
+    assert_eq!(digits, "0000/00/00/000000-");
+    let uploaded_at: chrono::DateTime<chrono::Utc> =
+        upload["uploaded_at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(uploaded_at.format("%Y/%m/%d/%H%M%S").to_string(), key[..17]);
+    assert!((chrono::Utc::now() - uploaded_at).num_seconds().abs() < 60);
+
+    let object_key = format!("up/{key}");
+    assert_eq!(fx.keys("").await, [object_key.as_str()]);
+    let stored = fx
+        .s3
+        .get_object()
+        .bucket(&fx.bucket)
+        .key(&object_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stored.content_type(), Some("audio/mpeg"));
+    assert_eq!(
+        stored.body.collect().await.unwrap().into_bytes(),
+        audio.as_slice()
+    );
+
+    // An older one, and objects that are not uploads.
+    fx.put("up/2020/01/02/030405-old.ogg", "ogg").await;
+    fx.put("up/notes.txt", "x").await;
+    fx.put("elsewhere/2020/01/02/030405-a.ogg", "x").await;
+    let (_, list) = server.get_json("/api/v1/uploads").await;
+    assert_eq!(
+        list,
+        json!({
+            "uploads": [
+                {
+                    "key": "2020/01/02/030405-old.ogg",
+                    "filename": "old.ogg",
+                    "uploaded_at": "2020-01-02T03:04:05Z",
+                },
+                upload,
+            ],
+            "truncated": false,
+        })
+    );
+
+    let by_key = [("key", key)];
+    let response = server
+        .get("/api/v1/uploads/audio")
+        .query(&by_key)
+        .header(header::RANGE, "bytes=5-9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/mpeg");
+    assert_eq!(response.bytes().await.unwrap(), &audio[5..10]);
+
+    // The position, under the player session.
+    let progress = || send_json(server.get("/api/v1/uploads/progress").query(&by_key));
+    let save = |token: &str| {
+        send_json(
+            server
+                .post("/api/v1/uploads/progress")
+                .query(&by_key)
+                .header("X-Player-Session", token)
+                .json(&json!({ "position_ms": 4200, "duration_ms": 9000 })),
+        )
+    };
+    assert_eq!(progress().await.1["position_ms"], 0);
+    let (_, claimed) = send_json(server.post("/api/v1/player/session/claim")).await;
+    let token = claimed["session_token"].as_str().unwrap();
+    assert_eq!(save("displaced").await.0, StatusCode::CONFLICT);
+    assert_eq!(progress().await.1["position_ms"], 0);
+    assert_eq!(save(token).await.0, StatusCode::OK);
+    let (_, saved) = progress().await;
+    assert_eq!(saved["position_ms"], 4200);
+    assert_eq!(saved["duration_ms"], 9000);
+    assert_eq!(saved["completed"], false);
+
+    // Deleting takes the file and the position, and only those.
+    for _ in 0..2 {
+        let (status, _) = send_json(server.delete("/api/v1/uploads").query(&by_key)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(
+        fx.keys("").await,
+        [
+            "elsewhere/2020/01/02/030405-a.ogg",
+            "up/2020/01/02/030405-old.ogg",
+            "up/notes.txt",
+        ]
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM upload_play_state")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    let (status, _) = send_json(server.get("/api/v1/uploads/audio").query(&by_key)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    drop(server);
+    fx.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn uploads_refused_or_broken_off_leave_nothing() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let fx = Fixture::new().await;
+    let server = fx.uploads_server().ready().await;
+    for (filename, body) in [("page.html", "x"), ("a.mp3", ""), ("", "x")] {
+        let (status, _) = send_json(
+            server
+                .post("/api/v1/uploads")
+                .query(&[("filename", filename)])
+                .body(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{filename}");
+    }
+
+    // A client that goes away halfway: 2 MiB of the 4 it announced.
+    let address = server.base.strip_prefix("http://").unwrap();
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "POST /api/v1/uploads?filename=half.mp3 HTTP/1.1\r\nHost: {address}\r\n\
+         Authorization: Bearer {}\r\nContent-Length: {}\r\n\r\n",
+        server.token,
+        4 * 1024 * 1024
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream
+        .write_all(&audio_bytes(2 * 1024 * 1024))
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    // Until the server has dealt with it, by an answer or by closing.
+    let _ = tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut Vec::new()))
+        .await
+        .expect("the server let go of the broken upload");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(fx.keys("").await.is_empty());
+
+    // The server is none the worse for it.
+    let (status, _) = send_json(
+        server
+            .post("/api/v1/uploads")
+            .query(&[("filename", "whole.mp3")])
+            .body("whole"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fx.keys("").await.len(), 1);
+
+    drop(server);
+    fx.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
+async fn more_than_a_thousand_uploads_show_the_oldest() {
+    let fx = Fixture::new().await;
+    let server = fx.uploads_server().ready().await;
+    let name = |i: u32| {
+        format!(
+            "2026/01/01/{:02}{:02}{:02}-a.mp3",
+            i / 3600,
+            i / 60 % 60,
+            i % 60
+        )
+    };
+    let puts: Vec<String> = (0..1001).map(|i| format!("up/{}", name(i))).collect();
+    for batch in puts.chunks(50) {
+        futures::future::join_all(batch.iter().map(|key| fx.put(key, "a"))).await;
+    }
+    let (_, list) = server.get_json("/api/v1/uploads").await;
+    let uploads = list["uploads"].as_array().unwrap();
+    assert_eq!(list["truncated"], true);
+    assert_eq!(uploads.len(), 1000);
+    assert_eq!(uploads[0]["key"], name(0));
+    assert_eq!(uploads[999]["key"], name(999));
+
+    // Making room brings the newest back.
+    let (status, _) = send_json(server.delete("/api/v1/uploads").query(&[("key", name(0))])).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = server.get_json("/api/v1/uploads").await;
+    assert_eq!(list["truncated"], false);
+    assert_eq!(list["uploads"][999]["key"], name(1000));
+
+    drop(server);
+    fx.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Silo and Postgres: run scripts/e2e.sh"]
 async fn server_exits_cleanly_on_sigterm() {
     let fx = Fixture::new().await;
     let mut server = fx.server().ready().await;
@@ -1586,6 +1825,7 @@ async fn p2p_serves_the_api_behind_the_same_password() {
     let expected = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "p2p_endpoint_id": server_key.public().to_string(),
+        "uploads_enabled": false,
     });
     assert_eq!(
         send_json(get("/api/v1/status")).await,

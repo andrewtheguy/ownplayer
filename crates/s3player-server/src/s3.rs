@@ -7,7 +7,7 @@ use aws_sdk_s3::config::{
     BehaviorVersion, Credentials, Region, RequestChecksumCalculation, ResponseChecksumValidation,
 };
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
-use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
+use aws_sdk_s3::operation::list_objects_v2::{ListObjectsV2Error, ListObjectsV2Output};
 
 use crate::cli::S3Args;
 
@@ -17,20 +17,45 @@ pub struct S3 {
     pub bucket: String,
 }
 
+/// The most objects one list request returns.
+pub const LIST_PAGE_SIZE: i32 = 1000;
+
+type ListError = Box<SdkError<ListObjectsV2Error, HttpResponse>>;
+
+/// The keys of one list response.
+fn page_keys(page: &ListObjectsV2Output) -> impl Iterator<Item = String> {
+    page.contents()
+        .iter()
+        .filter_map(|o| o.key().map(str::to_string))
+}
+
 impl S3Args {
     pub fn build(&self) -> S3 {
-        let creds = Credentials::new(
+        S3::new(
+            &self.s3_endpoint,
+            &self.s3_bucket,
+            &self.s3_region,
             &self.s3_access_key_id,
             &self.s3_secret_access_key,
-            None,
-            None,
-            "env",
-        );
+        )
+    }
+}
+
+impl S3 {
+    /// A client for one bucket. Nothing is contacted yet.
+    pub fn new(
+        endpoint: &str,
+        bucket: &str,
+        region: &str,
+        access_key_id: &str,
+        secret_access_key: &str,
+    ) -> Self {
+        let creds = Credentials::new(access_key_id, secret_access_key, None, None, "env");
         let config = aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
             .credentials_provider(creds)
-            .region(Region::new(self.s3_region.clone()))
-            .endpoint_url(&self.s3_endpoint)
+            .region(Region::new(region.to_string()))
+            .endpoint_url(endpoint)
             .timeout_config(
                 TimeoutConfig::builder()
                     .connect_timeout(Duration::from_secs(10))
@@ -45,19 +70,29 @@ impl S3Args {
             // stores don't all serve virtual-hosted bucket names.
             .force_path_style(true)
             .build();
-        S3 {
+        Self {
             client: aws_sdk_s3::Client::from_conf(config),
-            bucket: self.s3_bucket.clone(),
+            bucket: bucket.to_string(),
         }
     }
-}
 
-impl S3 {
+    /// The first [`LIST_PAGE_SIZE`] object keys under `prefix`, in the
+    /// ascending order S3 lists them in, and whether there are more.
+    pub async fn list_first_page(&self, prefix: &str) -> Result<(Vec<String>, bool), ListError> {
+        let page = self
+            .client
+            .list_objects_v2()
+            .bucket(&self.bucket)
+            .prefix(prefix)
+            .max_keys(LIST_PAGE_SIZE)
+            .send()
+            .await?;
+        let truncated = page.is_truncated().unwrap_or(false);
+        Ok((page_keys(&page).collect(), truncated))
+    }
+
     /// Every object key under `prefix`, across all pages.
-    pub async fn list_keys(
-        &self,
-        prefix: &str,
-    ) -> Result<Vec<String>, Box<SdkError<ListObjectsV2Error, HttpResponse>>> {
+    pub async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, ListError> {
         let mut pages = self
             .client
             .list_objects_v2()
@@ -67,12 +102,7 @@ impl S3 {
             .send();
         let mut keys = Vec::new();
         while let Some(page) = pages.next().await {
-            keys.extend(
-                page?
-                    .contents()
-                    .iter()
-                    .filter_map(|o| o.key().map(str::to_string)),
-            );
+            keys.extend(page_keys(&page?));
         }
         Ok(keys)
     }
@@ -147,6 +177,26 @@ mod tests {
         assert_eq!(
             (first.num_calls(), second.num_calls(), last.num_calls()),
             (1, 1, 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn list_first_page_asks_once_and_says_when_there_is_more() {
+        let more = mock!(aws_sdk_s3::Client::list_objects_v2)
+            .match_requests(|r| r.prefix() == Some("p/") && r.max_keys() == Some(1000))
+            .then_output(|| page(&["p/1", "p/2"], Some("t1")));
+        let all = mock!(aws_sdk_s3::Client::list_objects_v2)
+            .match_requests(|r| r.prefix() == Some("q/"))
+            .then_output(|| page(&["q/1"], None));
+        let s3 = mock_s3(mock_client!(aws_sdk_s3, RuleMode::MatchAny, [&more, &all]));
+        assert_eq!(
+            s3.list_first_page("p/").await.unwrap(),
+            (vec!["p/1".to_string(), "p/2".to_string()], true)
+        );
+        assert_eq!(more.num_calls(), 1);
+        assert_eq!(
+            s3.list_first_page("q/").await.unwrap(),
+            (vec!["q/1".to_string()], false)
         );
     }
 

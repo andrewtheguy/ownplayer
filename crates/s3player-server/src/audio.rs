@@ -1,5 +1,5 @@
-//! Episode audio: the backend proxy stream (with `Range` forwarding) and the
-//! presigned direct-fetch URL.
+//! Audio from S3: the backend proxy stream (with `Range` forwarding), which
+//! episodes and uploads share, and an episode's presigned direct-fetch URL.
 
 use std::time::Duration;
 
@@ -26,14 +26,19 @@ use crate::shows::episode_s3_key;
 const AUDIO_CHUNK_SIZE: usize = 64 * 1024;
 const AUDIO_URL_EXPIRES_IN: u64 = 3600;
 
-fn media_type_for_key(key: &str) -> &'static str {
-    if key.ends_with(".m4a") {
-        "audio/mp4"
-    } else if key.ends_with(".ogg") {
-        "audio/ogg"
-    } else {
-        "application/octet-stream"
-    }
+/// The media type of an audio file by its extension, `None` for one that is
+/// not audio s3player plays.
+pub fn audio_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "m4a" | "m4b" => "audio/mp4",
+        "mp3" => "audio/mpeg",
+        "aac" => "audio/aac",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        _ => return None,
+    })
 }
 
 #[derive(Serialize)]
@@ -97,7 +102,8 @@ pub async fn stream_audio(
     proxy_object(&state.s3, key, range).await
 }
 
-async fn proxy_object(s3: &S3, key: String, range: Option<&str>) -> Result<Response, AppError> {
+/// Stream one object, or a `range` of it, with the statuses of [`stream_audio`].
+pub async fn proxy_object(s3: &S3, key: String, range: Option<&str>) -> Result<Response, AppError> {
     let output = s3
         .client
         .get_object()
@@ -109,7 +115,10 @@ async fn proxy_object(s3: &S3, key: String, range: Option<&str>) -> Result<Respo
         .map_err(|e| classify_get_error(&key, e))?;
 
     let mut builder = Response::builder()
-        .header(header::CONTENT_TYPE, media_type_for_key(&key))
+        .header(
+            header::CONTENT_TYPE,
+            audio_type(&key).unwrap_or("application/octet-stream"),
+        )
         .header(header::ACCEPT_RANGES, "bytes");
     if let Some(len) = output.content_length() {
         builder = builder.header(header::CONTENT_LENGTH, len);
@@ -149,13 +158,13 @@ mod tests {
     use axum::response::IntoResponse;
 
     #[test]
-    fn media_type_follows_extension() {
-        assert_eq!(media_type_for_key("shows/a/b.m4a"), "audio/mp4");
-        assert_eq!(media_type_for_key("shows/a/b.ogg"), "audio/ogg");
-        assert_eq!(
-            media_type_for_key("shows/a/b.mp3"),
-            "application/octet-stream"
-        );
+    fn audio_type_follows_extension() {
+        assert_eq!(audio_type("shows/a/b.m4a"), Some("audio/mp4"));
+        assert_eq!(audio_type("shows/a/b.ogg"), Some("audio/ogg"));
+        assert_eq!(audio_type("a.b.MP3"), Some("audio/mpeg"));
+        for other in ["shows/a/b.html", "mp3", "a.mp3.txt", ""] {
+            assert_eq!(audio_type(other), None, "{other}");
+        }
     }
 
     #[tokio::test]

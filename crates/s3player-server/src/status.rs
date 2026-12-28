@@ -11,12 +11,15 @@ pub struct Status {
     version: &'static str,
     /// The iroh endpoint ID clients dial; `null` without `--p2p`.
     p2p_endpoint_id: Option<String>,
+    /// Whether `/api/v1/uploads` has a bucket to work with.
+    uploads_enabled: bool,
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Json<Status> {
     Json(Status {
         version: env!("CARGO_PKG_VERSION"),
         p2p_endpoint_id: state.p2p_endpoint_id.map(|id| id.to_string()),
+        uploads_enabled: state.uploads.is_some(),
     })
 }
 
@@ -46,7 +49,11 @@ mod tests {
             authed_get(PATH).await,
             (
                 StatusCode::OK,
-                json!({ "version": env!("CARGO_PKG_VERSION"), "p2p_endpoint_id": null })
+                json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "p2p_endpoint_id": null,
+                    "uploads_enabled": false,
+                })
             )
         );
     }

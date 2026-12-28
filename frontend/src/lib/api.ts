@@ -16,19 +16,18 @@ export class ApiError extends Error {
   }
 }
 
+/** The `detail` of an error body, else the body itself, else the status. */
+function errorDetail(status: number, raw: string): string {
+  if (!raw) return `HTTP ${status}`
+  try {
+    const body = JSON.parse(raw) as { detail?: unknown }
+    if (typeof body.detail === 'string') return body.detail
+  } catch {}
+  return raw
+}
+
 async function readErrorDetail(response: Response): Promise<string> {
-  let detail = `HTTP ${response.status}`
-  const raw = await response.text()
-  if (raw) {
-    try {
-      const body = JSON.parse(raw) as { detail?: unknown }
-      if (typeof body.detail === 'string') detail = body.detail
-      else detail = raw
-    } catch {
-      detail = raw
-    }
-  }
-  return detail
+  return errorDetail(response.status, await response.text())
 }
 
 function redirectToLogin(): never {
@@ -209,6 +208,37 @@ export interface StatusResponse {
   version: string
   /** The server's iroh endpoint ID, or null when it does not serve P2P. */
   p2p_endpoint_id: string | null
+  /** Whether the server has a bucket for uploads. */
+  uploads_enabled: boolean
+}
+
+export interface Upload {
+  /** Names the upload in every request about it. */
+  key: string
+  filename: string
+  uploaded_at: string
+}
+export interface UploadsResponse {
+  /** Oldest first. */
+  uploads: Upload[]
+  /** There are more than these; those left out are the newest. */
+  truncated: boolean
+}
+
+export function episodeAudioPath(id: number): string {
+  return `/shows/episodes/${id}/audio`
+}
+
+export function episodeProgressPath(id: number): string {
+  return `/player/episodes/${id}/progress`
+}
+
+export function uploadAudioPath(key: string): string {
+  return `/uploads/audio?key=${encodeURIComponent(key)}`
+}
+
+export function uploadProgressPath(key: string): string {
+  return `/uploads/progress?key=${encodeURIComponent(key)}`
 }
 
 export const showsApi = {
@@ -231,15 +261,16 @@ export const playerApi = {
       {},
       { 'X-Player-Session': sessionToken },
     ),
+  /** `progressPath` is an episode's or an upload's. */
   progress: (
-    episodeId: number,
+    progressPath: string,
     sessionToken: string,
     positionMs: number,
     durationMs: number | null,
     completed: boolean,
   ) =>
     apiPostJson<{ status: string }>(
-      `/player/episodes/${episodeId}/progress`,
+      progressPath,
       {
         position_ms: positionMs,
         ...(durationMs != null ? { duration_ms: durationMs } : {}),
@@ -247,10 +278,56 @@ export const playerApi = {
       },
       { 'X-Player-Session': sessionToken },
     ),
-  getProgress: (episodeId: number) =>
-    apiFetch<ProgressResponse>(`/player/episodes/${episodeId}/progress`),
+  getProgress: (progressPath: string) =>
+    apiFetch<ProgressResponse>(progressPath),
   deleteProgress: (episodeId: number, sessionToken: string) =>
-    apiDelete<{ status: string }>(`/player/episodes/${episodeId}/progress`, {
+    apiDelete<{ status: string }>(episodeProgressPath(episodeId), {
       'X-Player-Session': sessionToken,
     }),
+}
+
+/**
+ * Send one file, with `fetch`'s errors. An XMLHttpRequest, because `fetch`
+ * does not say how much of a request body has been sent.
+ */
+function uploadFile(
+  file: File,
+  signal: AbortSignal,
+  onProgress: (fraction: number) => void,
+): Promise<Upload> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open(
+      'POST',
+      apiUrl(`/uploads?filename=${encodeURIComponent(file.name)}`),
+    )
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
+    }
+    xhr.onload = () => {
+      try {
+        if (xhr.status === 401) redirectToLogin()
+        if (xhr.status < 200 || xhr.status >= 300) {
+          throw new ApiError(
+            xhr.status,
+            errorDetail(xhr.status, xhr.responseText),
+          )
+        }
+        resolve(JSON.parse(xhr.responseText) as Upload)
+      } catch (e) {
+        reject(e)
+      }
+    }
+    xhr.onerror = () => reject(new Error('the connection failed'))
+    xhr.onabort = () => reject(new DOMException('aborted', 'AbortError'))
+    signal.addEventListener('abort', () => xhr.abort(), { once: true })
+    xhr.send(file)
+  })
+}
+
+export const uploadsApi = {
+  list: () => apiFetch<UploadsResponse>('/uploads'),
+  upload: uploadFile,
+  remove: (key: string) =>
+    apiDelete<{ status: string }>(`/uploads?key=${encodeURIComponent(key)}`),
 }

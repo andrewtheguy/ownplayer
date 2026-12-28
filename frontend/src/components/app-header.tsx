@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import type { StatusResponse } from '@/lib/api'
 import {
   PLAYER_SESSION_STATUS_LABEL,
   type PlayerSessionStatus,
   usePlayerSession,
 } from '@/lib/playerSession'
+import { useFetch } from '@/lib/use-fetch'
 
 const STATUS_DOT: Record<PlayerSessionStatus, string> = {
   active: 'bg-green-500',
@@ -16,6 +18,7 @@ const STATUS_DOT: Record<PlayerSessionStatus, string> = {
 
 export function AppHeader() {
   const { status, claim } = usePlayerSession()
+  const { data: server } = useFetch<StatusResponse>('/status')
 
   // Keep the last non-pending status so the label stays stable across
   // an in-flight claim() instead of flickering.
@@ -51,6 +54,14 @@ export function AppHeader() {
           s3player
         </Link>
         <div className="flex items-center gap-3">
+          {server?.uploads_enabled && (
+            <Link
+              to="/uploads"
+              className="text-sm text-muted-foreground hover:text-foreground"
+            >
+              Uploads
+            </Link>
+          )}
           <Link
             to="/status"
             className="text-sm text-muted-foreground hover:text-foreground"
