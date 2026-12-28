@@ -1,9 +1,8 @@
 # The desktop client
 
-`crates/s3player-desktop` is the player for macOS and Windows: one Rust app
-with a [Slint](https://slint.dev) window. It also runs on Linux, which is
-where it is developed and tested; Linux is not a release artifact. The iOS app
-is a separate SwiftUI app in `../s3player-ios`.
+`crates/s3player-desktop` is the player for macOS, Windows and Linux: one Rust
+app with a [Slint](https://slint.dev) window. The iOS app is a separate SwiftUI
+app in `../s3player-ios`.
 
 It is a client of the JSON API like the web UI: it signs in by the server's URL
 or over P2P (`crates/s3player-core`, linked directly, with mDNS), downloads an
@@ -132,11 +131,47 @@ dev stack only.
 
 ## Packages
 
-The release workflow publishes `s3player-desktop-client-macos-arm64.dmg` and
-`s3player-desktop-client-windows-amd64.msi` with the server, under the same version
-(`[workspace.package]` in the root `Cargo.toml`). Both are made with
+The release workflow publishes `s3player-desktop-client-macos-arm64.dmg`,
+`s3player-desktop-client-windows-amd64.msi` and
+`s3player-desktop-client-<suite>-<arch>.deb` with the server, under the same version
+(`[workspace.package]` in the root `Cargo.toml`). The first two are made with
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
-(`[package.metadata.packager]` in the crate's `Cargo.toml`).
+(`[package.metadata.packager]` in the crate's `Cargo.toml`), the `.deb` with
+[cargo-deb](https://github.com/kornelski/cargo-deb) (`[package.metadata.deb]`).
+
+### Linux
+
+There is a `.deb` for Debian 13 (`trixie`) and one for Ubuntu 26.04
+(`resolute`), each for `amd64` and `arm64`. Install it with apt, which brings
+what it depends on; `dpkg -i` does not:
+
+```
+sudo apt install ./s3player-desktop-client-trixie-amd64.deb
+```
+
+The package is `s3player-desktop`, the program `s3player-desktop`, and the
+application menu has it as s3player (`linux/s3player.desktop`). `sudo apt remove
+s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
+
+- **Depends** names the libraries the app links (`$auto`) and, by hand, those
+  the crates under its window load by name when it starts: X11, Wayland, OpenGL
+  and the keyboard. It runs on either kind of session. `ca-certificates` is
+  there because the app cannot make an HTTPS client without them.
+- **Recommends**, which apt installs too unless told not to, is what the app
+  uses of the desktop: a Secret Service (`gnome-keyring`), without which the
+  sign-in is not kept from one run to the next; a font for the shows' Chinese
+  names; and `pipewire-alsa`, since the app plays through ALSA.
+
+It needs no GPU: without one, OpenGL is Mesa's, in software, which comes with the
+package's dependencies. Where OpenGL does not work at all, the app does not start
+unless `SLINT_BACKEND=winit-software` has Slint draw the window without it.
+
+`./build-linux-debs.sh` builds the packages in Docker (or podman) into
+`dist/linux`; see its `--help`. It installs each one on a clean image of its
+suite and stops if the app names a library that is not there, so a new one
+belongs in `depends`.
+
+### Windows
 
 The `.msi` is unsigned: SmartScreen says "unknown publisher" before it runs.
 
@@ -154,7 +189,7 @@ $env:CARGO_PACKAGER_VC_VERSION = "14.51"
 cargo packager --release -p s3player-desktop --formats wix
 ```
 
-### Signing and notarizing the macOS app
+### macOS: signing and notarizing
 
 The `.dmg` is signed with an Apple Developer ID, notarized by Apple and
 stapled, both the image and the app inside it, so a downloaded copy opens

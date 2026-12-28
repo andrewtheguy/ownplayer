@@ -16,6 +16,31 @@ icons = ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
 fragment-paths = ["windows/vc-runtime.wxs"]
 custom-action-refs = ["OpenVcRuntimeDownload"]
 
+# The Debian package, which build-linux-debs.sh makes with cargo-deb.
+[package.metadata.deb]
+name = "s3player-desktop"
+maintainer = "Andrew Chen <hello@andrewtheguy.com>"
+extended-description = """The desktop player for the radio recordings of an s3player server, which it
+reaches by URL or peer to peer. It resumes each episode where any of the
+server's players left it."""
+section = "sound"
+priority = "optional"
+# $auto names what the binary links. The rest are libraries it loads by name
+# when it opens its window, on X11 or on Wayland, which $auto cannot see; the
+# Dockerfile's `check` stage stops a build that loads one not named here. And
+# the certificates it checks servers by: with none it cannot start.
+depends = """$auto, ca-certificates, libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, \
+libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"""
+# What it uses of the desktop, installed by default but not required: the
+# keyring its sign-in is kept in, a font for the shows' Chinese names, and the
+# way of ALSA, which it plays through, to the desktop's PipeWire or PulseAudio.
+recommends = "gnome-keyring | org.freedesktop.secrets, fonts-noto-cjk | fonts-wqy-microhei, pipewire-alsa | libasound2-plugins"
+assets = [
+    ["target/release/s3player-desktop", "usr/bin/", "755"],
+    ["linux/s3player.desktop", "usr/share/applications/", "644"],
+    ["icons/window.png", "usr/share/icons/hicolor/256x256/apps/s3player.png", "644"],
+]
+
 [features]
 # Lets the end-to-end scenario scripts (scripts/desktop) drive the window:
 # src/test_driver.rs. Never in a release.

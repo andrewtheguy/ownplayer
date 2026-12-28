@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=s3player
+GenericName=Radio Recordings Player
+Comment=Play the radio recordings of an s3player server
+Exec=s3player-desktop
+Icon=s3player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=radio;recordings;episodes;
+StartupWMClass=s3player
+SingleMainWindow=true
