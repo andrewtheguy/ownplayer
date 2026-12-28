@@ -24,10 +24,16 @@ and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
 
-Known limit: an MP3 whose encoder wrote no length (most write one) is read
-through once when it is opened, on the app's thread, which does nothing else
-meanwhile. One over 100 MB is not played instead, and the player says why; it
-can still be uploaded.
+Known limits:
+
+- An MP3 whose encoder wrote no length (most write one) is read through once
+  when it is opened, on the app's thread, which does nothing else meanwhile. One
+  over 100 MB is not played instead, and the player says why; it can still be
+  uploaded.
+- An MP3 joined from several files as they are (`cat a.mp3 b.mp3`) ends after
+  the first: that is the length its header states.
+- While files are being uploaded, closing the window asks first. On a Mac,
+  Cmd+Q and Quit in the menu do not: they end the app, and the uploads with it.
 
 Everything but the window lives on one thread in `Rc`s (no locks). The window
 thread sends `Command`s over a channel; the app thread answers with a whole

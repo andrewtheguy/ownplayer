@@ -27,6 +27,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// How long an upload may stand still. The server gives one up after 60
 /// seconds, so past this there is nobody left to tell us.
 const STALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the answer may take once all is sent. A proxy may pass the file on
+/// only now, and the storage has to take it in.
+const FINISH_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 enum State {
     Waiting,
@@ -218,11 +221,16 @@ impl UploadQueue {
                 () = tokio::time::sleep(PROGRESS_INTERVAL) => {}
             }
             let now = sent.load(Ordering::Relaxed);
+            let limit = if now < length {
+                STALL_TIMEOUT
+            } else {
+                FINISH_TIMEOUT
+            };
             if now != seen {
                 seen = now;
                 moved_at = Instant::now();
                 self.set_state(number, State::Sending(now * 100 / length));
-            } else if moved_at.elapsed() >= STALL_TIMEOUT {
+            } else if moved_at.elapsed() >= limit {
                 return Err("The upload stopped moving. Try again.".to_owned());
             }
         };

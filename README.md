@@ -53,7 +53,9 @@ rules: files go through the server.
 A file is stored as `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. The types
 taken are `.m4a` (AAC), `.ogg` (Opus) and `.mp3`, up to 5 GB each. The first
 1,000 uploads S3 returns are listed, which are the oldest; with more than that a
-warning says that the newest are not shown.
+warning says that the newest are not shown. Objects of any other type are left
+out: version 0.2.0 also took `.m4b`, `.aac`, `.opus`, `.flac` and `.wav`, and
+such uploads can only be deleted from the bucket itself after an update.
 
 A reverse proxy in front of the server must let large request bodies through:
 nginx refuses more than 1 MB unless `client_max_body_size` is raised.

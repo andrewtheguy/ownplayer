@@ -794,6 +794,14 @@ fn files_are_uploaded_one_by_one_and_what_fails_says_why() {
         // One at a time.
         assert_eq!(f.server.calls_to("POST", "").len(), 1);
 
+        // Storing a file that is all sent may take longer than one on its way
+        // may stand still.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10 * 60)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(f.view().sending[0].text, "Finishing…");
+
         gate.open();
         let view = f
             .until("the uploads to end", |view| {

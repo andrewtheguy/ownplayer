@@ -97,9 +97,15 @@ fn choose_audio_files(window: &AppWindow, commands: mpsc::UnboundedSender<Comman
     if set_choosing(true) != Some(false) {
         return;
     }
+    // In capitals too: the dialogs of Linux tell them apart.
+    let capitals = EXTENSIONS.map(str::to_uppercase);
+    let extensions: Vec<&str> = EXTENSIONS
+        .into_iter()
+        .chain(capitals.iter().map(String::as_str))
+        .collect();
     let dialog = rfd::AsyncFileDialog::new()
         .set_title("Choose audio files")
-        .add_filter("Audio", &EXTENSIONS)
+        .add_filter("Audio", &extensions)
         .set_parent(&window.window().window_handle());
     let opened = slint::spawn_local(async move {
         let files = dialog.pick_files().await.unwrap_or_default();
