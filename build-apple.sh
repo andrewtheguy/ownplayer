@@ -4,7 +4,7 @@
 # library for iOS devices and the iOS Simulator, both Apple Silicon only,
 # bundled with its C header into dist/apple/libs3player-app.xcframework.
 #
-# The sibling app (../s3player-apple) links it through its own Swift package: by
+# The sibling app (../s3player-ios) links it through its own Swift package: by
 # default the copy a release of this repo publishes
 # (libs3player-apple.xcframework.zip), or this local build, reached through a
 # committed symlink, when S3PLAYER_LOCAL_XCFRAMEWORK=1. This script only
@@ -18,7 +18,7 @@ set -euo pipefail
 
 PROFILE="${1:-release}"
 TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
-# The app's deployment target (../s3player-apple/project.yml). A library built
+# The app's deployment target (../s3player-ios/project.yml). A library built
 # for a newer OS than the app's makes the linker warn.
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.4}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +59,6 @@ xcodebuild -create-xcframework "${libraries[@]}" -output "$XCFRAMEWORK"
 echo "Staged: $XCFRAMEWORK"
 echo
 echo "To build the app against it:"
-echo "    cd ../s3player-apple"
+echo "    cd ../s3player-ios"
 echo "    S3PLAYER_LOCAL_XCFRAMEWORK=1 xcodegen generate"
 echo "    S3PLAYER_LOCAL_XCFRAMEWORK=1 xcodebuild -project s3player-app.xcodeproj -scheme s3player-app ..."

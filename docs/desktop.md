@@ -3,7 +3,7 @@
 `crates/s3player-desktop` is the player for macOS and Windows: one Rust app
 with a [Slint](https://slint.dev) window. It also runs on Linux, which is
 where it is developed and tested; Linux is not a release artifact. The iOS app
-is a separate SwiftUI app in `../s3player-apple`.
+is a separate SwiftUI app in `../s3player-ios`.
 
 It is a client of the JSON API like the web UI: it signs in by the server's URL
 or over P2P (`crates/s3player-p2p`, linked directly, with mDNS), downloads an
@@ -176,7 +176,7 @@ downloaded copy of either. The result is
 `dist/macos/s3player-desktop-client-macos-arm64.dmg`.
 
 The release workflow reads five organization secrets, shared with
-`s3player-apple`. Its first job imports the certificate and has Apple check the
+`s3player-ios`. Its first job imports the certificate and has Apple check the
 API key, so a missing or wrong one stops the run before anything is built:
 
 | Secret | Value |

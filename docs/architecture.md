@@ -47,7 +47,7 @@ For standalone native, mobile, desktop, or CLI clients the JSON API is sufficien
 
 ### P2P (experimental)
 
-`s3player server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the apps use it (the desktop client in `crates/s3player-desktop`, the iOS app in `../s3player-apple`); the web UI is served over HTTP as before.
+`s3player server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the apps use it (the desktop client in `crates/s3player-desktop`, the iOS app in `../s3player-ios`); the web UI is served over HTTP as before.
 
 - **Transport** — one iroh connection (QUIC, ALPN `s3player/http/1`) per client; every bi-directional stream on it is one plain HTTP/1.1 connection. The server feeds accepted streams to axum through a custom `axum::serve::Listener` (`p2p::P2pListener`) and serves them the same `server::router` as the TCP listener. The ALPN names this framing and changes with it; the API version stays in the request path.
 - **Auth** — unchanged, because the router is: `POST /api/v1/auth/login` with the site password, then the bearer token. Nothing in the P2P path authenticates a client. The app makes its iroh key when it signs in and keeps it, with the token, until it signs out, so there is no key to set up and none made again at each start; it identifies nobody and is not a secret to guard. The endpoint ID is an address, as a URL is: knowing it gets a client as far as the password gate.
