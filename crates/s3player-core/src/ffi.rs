@@ -9,21 +9,61 @@
 //! Strings are NUL-terminated UTF-8. One returned by a function here is freed
 //! with [`s3player_p2p_free_string`] and nothing else.
 
+use std::error::Error;
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
+use std::str::Utf8Error;
 use std::time::Duration;
 
-use anyhow::Context;
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
-use crate::p2p::client::{ClientConfig, Session, Snapshot, State};
-use crate::p2p::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
+use crate::p2p::client::{ClientConfig, Session, Snapshot, StartError, State};
+use crate::p2p::{
+    ParseEndpointIdError, ParseSecretKeyError, parse_endpoint_id, parse_secret_key,
+    secret_key_to_string,
+};
 
 /// A running session: the value behind the pointer the app holds.
 pub struct Handle {
     runtime: Runtime,
     session: Session,
+}
+
+/// Why a string from the app could not be read.
+#[derive(Debug, thiserror::Error)]
+enum ArgumentError {
+    #[error("missing argument")]
+    Missing,
+    #[error("argument is not UTF-8")]
+    NotUtf8(#[source] Utf8Error),
+}
+
+/// Why [`s3player_p2p_start`] started no session. The app gets it as text.
+#[derive(Debug, thiserror::Error)]
+enum FfiStartError {
+    #[error(transparent)]
+    Argument(#[from] ArgumentError),
+    #[error(transparent)]
+    EndpointId(#[from] ParseEndpointIdError),
+    #[error(transparent)]
+    SecretKey(#[from] ParseSecretKeyError),
+    #[error("failed to start the runtime")]
+    Runtime(#[source] std::io::Error),
+    #[error(transparent)]
+    Session(#[from] StartError),
+}
+
+/// `error` and everything that caused it, on one line.
+fn error_chain(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 fn into_c(text: String) -> *mut c_char {
@@ -32,13 +72,13 @@ fn into_c(text: String) -> *mut c_char {
 
 /// # Safety
 /// `text` is null or a valid NUL-terminated string.
-unsafe fn from_c<'a>(text: *const c_char) -> anyhow::Result<&'a str> {
+unsafe fn from_c<'a>(text: *const c_char) -> Result<&'a str, ArgumentError> {
     if text.is_null() {
-        anyhow::bail!("missing argument");
+        return Err(ArgumentError::Missing);
     }
     unsafe { CStr::from_ptr(text) }
         .to_str()
-        .context("argument is not UTF-8")
+        .map_err(ArgumentError::NotUtf8)
 }
 
 fn state_name(state: State) -> &'static str {
@@ -74,9 +114,7 @@ pub extern "C" fn s3player_p2p_init_logging() {
 /// `server_id` is null or a valid NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3player_p2p_is_endpoint_id(server_id: *const c_char) -> bool {
-    unsafe { from_c(server_id) }
-        .and_then(parse_endpoint_id)
-        .is_ok()
+    unsafe { from_c(server_id) }.is_ok_and(|id| parse_endpoint_id(id).is_ok())
 }
 
 /// A new secret key for [`s3player_p2p_start`], as 64 hex characters. The app
@@ -111,20 +149,20 @@ pub unsafe extern "C" fn s3player_p2p_start(
             .worker_threads(2)
             .enable_all()
             .build()
-            .context("failed to start the runtime")?;
+            .map_err(FfiStartError::Runtime)?;
         let session = runtime.block_on(Session::start(ClientConfig {
             server: server.into(),
             secret_key,
             mdns: false,
             relay: true,
         }))?;
-        Ok::<_, anyhow::Error>(Handle { runtime, session })
+        Ok::<_, FfiStartError>(Handle { runtime, session })
     })();
     match started {
         Ok(handle) => Box::into_raw(Box::new(handle)),
         Err(e) => {
             if !error.is_null() {
-                unsafe { *error = into_c(format!("{e:#}")) };
+                unsafe { *error = into_c(error_chain(&e)) };
             }
             ptr::null_mut()
         }
@@ -258,6 +296,48 @@ pub unsafe extern "C" fn s3player_p2p_free_string(text: *mut c_char) {
 mod tests {
     use super::*;
     use crate::p2p::paths::{ConnPath, ConnPathKind};
+
+    /// What [`s3player_p2p_start`] tells the app about arguments it refuses.
+    fn start_error(server_id: Option<&CStr>, secret_key: Option<&CStr>) -> String {
+        let pointer = |text: Option<&CStr>| text.map_or(ptr::null(), CStr::as_ptr);
+        let mut error = ptr::null_mut();
+        let handle =
+            unsafe { s3player_p2p_start(pointer(server_id), pointer(secret_key), &mut error) };
+        assert!(handle.is_null());
+        let text = unsafe { from_c(error) }.unwrap().to_owned();
+        unsafe { s3player_p2p_free_string(error) };
+        text
+    }
+
+    #[test]
+    fn a_refused_start_says_why() {
+        let id = CString::new(SecretKey::from_bytes(&[7; 32]).public().to_string()).unwrap();
+
+        assert_eq!(start_error(None, None), "missing argument");
+        assert!(start_error(Some(c"\xff"), None).starts_with("argument is not UTF-8: "));
+        assert_eq!(
+            start_error(Some(c"abc"), None),
+            "an endpoint ID is 64 hex characters, got 3"
+        );
+        let not_hex = CString::new("z".repeat(64)).unwrap();
+        assert_eq!(
+            start_error(Some(&not_hex), None),
+            "not a valid endpoint ID (64 hex characters): failed to decode hex string"
+        );
+        assert_eq!(
+            start_error(Some(&id), Some(c"abc")),
+            "not a valid secret key (64 hex characters)"
+        );
+    }
+
+    #[test]
+    fn an_error_is_told_with_its_causes_and_none_twice() {
+        let error = FfiStartError::from(StartError::Listener(std::io::Error::other("no ports")));
+        assert_eq!(
+            error_chain(&error),
+            "failed to bind the loopback listener: no ports"
+        );
+    }
 
     #[test]
     fn a_snapshot_is_written_as_the_json_the_app_reads() {
