@@ -78,6 +78,7 @@ struct Shared {
     respond: Box<dyn Fn(&Call) -> Reply>,
     calls: RefCell<Vec<Call>>,
     hold: RefCell<Option<Hold>>,
+    unread: Cell<Option<&'static str>>,
 }
 
 /// An HTTP server on a loopback port, answered by a function, which records
@@ -94,6 +95,7 @@ impl FakeServer {
             respond: Box::new(respond),
             calls: RefCell::new(Vec::new()),
             hold: RefCell::new(None),
+            unread: Cell::new(None),
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -148,6 +150,12 @@ impl FakeServer {
         *self.shared.hold.borrow_mut() = Some(Rc::new(hold));
     }
 
+    /// Take nothing of the body of a call whose path ends with `path_suffix`,
+    /// and never answer it.
+    pub fn leave_unread(&self, path_suffix: &'static str) {
+        self.shared.unread.set(Some(path_suffix));
+    }
+
     pub fn hold_nothing(&self) {
         *self.shared.hold.borrow_mut() = None;
     }
@@ -181,6 +189,13 @@ async fn answer(
         player_session: header("x-player-session"),
         body: String::new(),
     };
+    if shared
+        .unread
+        .get()
+        .is_some_and(|suffix| call.path.ends_with(suffix))
+    {
+        std::future::pending::<()>().await;
+    }
     let body = request
         .into_body()
         .collect()

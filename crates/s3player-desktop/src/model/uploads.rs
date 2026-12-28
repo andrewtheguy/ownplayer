@@ -127,13 +127,14 @@ impl UploadQueue {
     }
 
     /// Take a file off: one being sent is stopped, and leaves nothing on the
-    /// server.
+    /// server. Not one that is all sent: the server may have stored it.
     pub fn dismiss(&self, number: i32) {
         self.items.borrow_mut().retain(|item| {
-            if item.number == number {
-                item.cancel.cancel();
+            if item.number != number || matches!(item.state, State::Sending(100)) {
+                return true;
             }
-            item.number != number
+            item.cancel.cancel();
+            false
         });
         self.changes.touch();
     }
@@ -257,7 +258,11 @@ impl UploadQueue {
                     number: item.number,
                     id: format!("Sending_{}", item.number).into(),
                     status_id: format!("SendingStatus_{}", item.number).into(),
-                    dismiss_id: format!("SendingDismiss_{}", item.number).into(),
+                    dismiss_id: if matches!(item.state, State::Sending(100)) {
+                        "".into()
+                    } else {
+                        format!("SendingDismiss_{}", item.number).into()
+                    },
                     dismiss_label: format!("{action} {name}").into(),
                     name: name.into(),
                     text: text.into(),

@@ -24,6 +24,11 @@ and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
 
+Known limit: an MP3 whose encoder wrote no length (most write one) is read
+through once when it is opened, on the app's thread, which does nothing else
+meanwhile. That is well under a second for a few hours of audio, but about two
+seconds for a gigabyte, or longer from a slow disk.
+
 Everything but the window lives on one thread in `Rc`s (no locks). The window
 thread sends `Command`s over a channel; the app thread answers with a whole
 `ViewState`, of which the window applies what changed.

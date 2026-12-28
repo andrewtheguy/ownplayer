@@ -826,17 +826,16 @@ fn a_file_taken_off_while_it_is_sent_makes_way_for_the_next() {
     run(async {
         let f = Fixture::new(true, true);
         f.open_uploads().await;
-        f.server.hold(|call| {
-            if call.path.ends_with("stuck.mp3") {
-                Box::pin(std::future::pending())
-            } else {
-                Box::pin(async {})
-            }
-        });
-        f.upload(&["stuck.mp3", "next.mp3"]);
+        f.server.leave_unread("stuck.mp3");
+        // More than the connection takes on its own.
+        let stuck = f.dir.path().join("stuck.mp3");
+        let file = std::fs::File::create(&stuck).unwrap();
+        file.set_len(64 << 20).unwrap();
+        f.model.handle(Command::Upload(vec![stuck]));
+        f.upload(&["next.mp3"]);
         let view = f
             .until("the first to be on its way", |view| {
-                view.sending[0].text == "Finishing…"
+                view.sending[0].text.starts_with("Uploading ") && view.sending[0].fraction > 0.0
             })
             .await;
         // The window's own button asks first.
@@ -853,7 +852,16 @@ fn a_file_taken_off_while_it_is_sent_makes_way_for_the_next() {
             .await;
         assert_eq!(view.rows[0].title, "next.mp3");
 
+        // All sent, the server may have stored it: too late to take it back.
         f.upload(&["stuck.mp3"]);
+        let view = f
+            .until("the file to be sent", |view| {
+                view.sending[0].text == "Finishing…"
+            })
+            .await;
+        assert_eq!(view.sending[0].dismiss_id, "");
+        f.act_on(Action::DismissSending, view.sending[0].number);
+        assert_eq!(f.view().sending.len(), 1);
         f.act(Action::AskQuit);
         f.act(Action::DialogPrimary);
         assert_eq!(f.shell.quits.get(), 1);

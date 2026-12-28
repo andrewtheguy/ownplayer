@@ -314,7 +314,7 @@ component SendingRow inherits Rectangle {
             }
         }
 
-        AppButton {
+        if root.file.dismiss-id != "": AppButton {
             icon: Icons.close;
             has-icon: true;
             plain: true;
