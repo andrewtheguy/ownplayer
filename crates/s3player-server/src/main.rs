@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
             // Before anything connects: a bad P2P setting stops the server here.
             let p2p = args.p2p.config()?;
             let pool = db::connect(&args.db).await?;
-            let s3 = args.s3.build().await;
+            let s3 = args.s3.build();
             let state = server::AppState::new(pool, s3, &args.site_password);
             server::serve(state, &args.host, args.port, p2p).await
         }
@@ -45,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Index(args) => {
             let pool = db::connect(&args.db).await?;
-            let s3 = args.s3.build().await;
+            let s3 = args.s3.build();
             let result = indexer::run(&pool, &s3, args.overwrite).await;
             pool.close().await;
             result

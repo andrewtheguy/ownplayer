@@ -172,8 +172,8 @@ jobs:
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
-        # app's P2P core, which build-ios-core builds for its own targets.
-        run: cargo build --release --locked -p s3player
+        # crate shared with the apps, which build-ios-core builds for its own targets.
+        run: cargo build --release --locked -p s3player-server
 
       - name: Rename binary
         run: mv target/release/s3player target/release/s3player-server-linux-${{ matrix.arch }}
@@ -221,8 +221,8 @@ jobs:
         env:
           S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
-        # app's P2P core, which build-ios-core builds for its own targets.
-        run: cargo build --release --locked -p s3player
+        # crate shared with the apps, which build-ios-core builds for its own targets.
+        run: cargo build --release --locked -p s3player-server
 
       - name: Rename binary
         run: mv target/release/s3player target/release/s3player-server-macos-${{ matrix.arch }}
@@ -238,7 +238,7 @@ jobs:
         run: gha-cargo-cache save release-macos-${{ matrix.arch }}
 
   # The P2P client core the iOS app links (../s3player-ios pins this asset
-  # by URL and checksum): crates/s3player-p2p for iOS and the iOS Simulator,
+  # by URL and checksum): crates/s3player-core for iOS and the iOS Simulator,
   # as one xcframework.
   build-ios-core:
     needs: prepare

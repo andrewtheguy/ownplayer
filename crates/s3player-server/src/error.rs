@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use log::error;
 
-use crate::server::API_PREFIX;
+use s3player_core::API_PREFIX;
 
 /// API errors. Every variant renders as `{"detail": "..."}` so clients can read
 /// one shape; internal errors hide their chain from the client and log it.

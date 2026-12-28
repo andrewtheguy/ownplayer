@@ -24,7 +24,7 @@ RUN cd frontend && bun install --frozen-lockfile
 # Build the release binary (build.rs builds and embeds the frontend) with architecture-specific cache mounts
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=cargo-registry-v2-${TARGETARCH} \
     --mount=type=cache,target=/build/target,id=cargo-target-v2-${TARGETARCH} \
-    cargo build --release --locked -p s3player && \
+    cargo build --release --locked -p s3player-server && \
     cp target/release/s3player /s3player
 
 # Export stage - for extracting standalone binaries (used by docker-bake.hcl)

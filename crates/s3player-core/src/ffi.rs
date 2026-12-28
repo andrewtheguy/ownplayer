@@ -17,8 +17,8 @@ use anyhow::Context;
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
-use crate::client::{ClientConfig, Session, Snapshot, State};
-use crate::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
+use crate::p2p::client::{ClientConfig, Session, Snapshot, State};
+use crate::p2p::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
 
 /// A running session: the value behind the pointer the app holds.
 pub struct Handle {
@@ -63,7 +63,7 @@ fn state_code(state: State) -> i32 {
 pub extern "C" fn s3player_p2p_init_logging() {
     let _ = env_logger::Builder::from_env(
         env_logger::Env::default()
-            .default_filter_or("warn,s3player_p2p=info,swarm_discovery::socket=error"),
+            .default_filter_or("warn,s3player_core=info,swarm_discovery::socket=error"),
     )
     .try_init();
 }
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn s3player_p2p_free_string(text: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::{ConnPath, ConnPathKind};
+    use crate::p2p::paths::{ConnPath, ConnPathKind};
 
     #[test]
     fn a_snapshot_is_written_as_the_json_the_app_reads() {

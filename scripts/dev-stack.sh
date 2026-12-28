@@ -57,7 +57,7 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM
 
 info "building s3player"
-(cd "$project_root" && cargo build -p s3player)
+(cd "$project_root" && cargo build -p s3player-server)
 binary="${CARGO_TARGET_DIR:-${project_root}/target}/debug/s3player"
 
 mkdir -p "${runtime}/audio"

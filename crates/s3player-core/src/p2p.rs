@@ -1,5 +1,4 @@
-//! The iroh transport between `s3player server` and the Apple app
-//! (experimental).
+//! The iroh transport between `s3player server` and the apps (experimental).
 //!
 //! The server is addressed by its endpoint ID and needs no public address.
 //! One connection carries any number of bi-directional streams, and each
@@ -9,9 +8,10 @@
 //! stack is unchanged, and so is authentication: the same requests, with the
 //! same bearer token, as over a URL.
 //!
-//! [`ffi`] is the C interface the app links (`apple/s3player_p2p.h`).
+//! `crate::ffi` is the C interface the iOS app links (`apple/s3player_p2p.h`).
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 pub use iroh;
@@ -20,13 +20,20 @@ use iroh::endpoint::{BindOpts, default_relay_mode, presets};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 
 pub mod client;
-pub mod ffi;
 pub mod paths;
 
 /// The protocol of a connection: HTTP/1.1 on every bi-directional stream.
 /// Changes with that framing, not with the API version, which stays in the
 /// request path.
 pub const ALPN: &[u8] = b"s3player/http/1";
+
+/// Make iroh's crypto provider the process's default. A `reqwest` client needs
+/// one before it is built: iroh has it compiled in without a provider of its
+/// own.
+pub fn install_crypto_provider() {
+    // An error only says that an earlier call has installed it.
+    let _ = Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
+}
 
 /// Parse an endpoint ID as iroh prints it: 64 hex characters. iroh accepts
 /// only lowercase hex, so the input is lowercased first.

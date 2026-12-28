@@ -35,9 +35,14 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    // The workspace's root: the frontend is beside `crates/`, and a relative
+    // `S3PLAYER_PREBUILT_FRONTEND` is meant from there.
     let root = PathBuf::from(
         env::var_os("CARGO_MANIFEST_DIR").context("Cargo did not set CARGO_MANIFEST_DIR")?,
-    );
+    )
+    .join("../..")
+    .canonicalize()
+    .context("cannot find the workspace's root")?;
     let output = PathBuf::from(env::var_os("OUT_DIR").context("Cargo did not set OUT_DIR")?)
         .join("frontend-dist");
 
@@ -82,7 +87,7 @@ fn build_frontend(root: &Path, output: &Path) -> Result<()> {
         "frontend/tsconfig.node.json",
         "frontend/vite.config.ts",
     ] {
-        println!("cargo::rerun-if-changed={path}");
+        println!("cargo::rerun-if-changed={}", root.join(path).display());
     }
 
     let frontend_dir = root.join("frontend");

@@ -6,7 +6,7 @@ where it is developed and tested; Linux is not a release artifact. The iOS app
 is a separate SwiftUI app in `../s3player-ios`.
 
 It is a client of the JSON API like the web UI: it signs in by the server's URL
-or over P2P (`crates/s3player-p2p`, linked directly, with mDNS), downloads an
+or over P2P (`crates/s3player-core`, linked directly, with mDNS), downloads an
 episode whole before playing it, and holds the player session the way the other
 clients do.
 
@@ -14,7 +14,7 @@ clients do.
 
 | Path | What |
 |---|---|
-| `src/api.rs`, `catalog.rs` | The API client (`API_BASE`) and its types |
+| `src/api.rs`, `catalog.rs` | The API client and its types |
 | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
 | `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached episode, the chapter scrubber |
 | `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a`, libopus for Opus `.ogg`) and output (rodio, or a file) |

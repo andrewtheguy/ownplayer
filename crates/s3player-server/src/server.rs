@@ -8,7 +8,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
 use log::info;
-use s3player_p2p::iroh::EndpointId;
+use s3player_core::API_PREFIX;
+use s3player_core::p2p::iroh::EndpointId;
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 
@@ -77,13 +78,6 @@ pub fn limit_param(limit: Option<i64>, default: i64) -> Result<i64, AppError> {
     }
     Ok(limit)
 }
-
-/// The one API version this server serves; every API route lives under it.
-/// Only one version is ever active: bumping this retires the previous one, and
-/// every other `/api/*` path answers 400. Bump it only for a change that breaks
-/// existing clients; an addition they can ignore, such as a new endpoint,
-/// stays on the current version.
-pub const API_PREFIX: &str = "/api/v1";
 
 /// The rest of `path` after [`API_PREFIX`], or `None` for a path outside the
 /// served API version.

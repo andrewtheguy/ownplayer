@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::{Method, Url};
+use s3player_core::API_PREFIX;
+use s3player_core::p2p::install_crypto_provider;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -14,11 +16,6 @@ use crate::catalog::{
     ChapterSummary, EpisodeDetail, Episodes, FavoriteShow, Months, Progress, ProgressRequest,
     RecentEpisode, RecentShowEpisodes, ServerStatus, Show, Station,
 };
-
-/// The one API version this app speaks. The server serves a single version
-/// and answers 400 for any other, so this moves in step with `API_PREFIX` in
-/// the server's `src/server.rs`.
-pub const API_BASE: &str = "api/v1";
 
 pub const UNSUPPORTED_API_VERSION_MESSAGE: &str =
     "This app and the server use different API versions. Update the app or the server.";
@@ -96,9 +93,18 @@ pub(crate) fn transport_message(error: &reqwest::Error) -> String {
     cause.to_string()
 }
 
+/// The start of every HTTP client of this app: TLS with the crypto provider
+/// iroh uses, and no proxy. The bridge of a P2P session is a loopback address:
+/// a system proxy must never be asked for it, and a host given by URL is
+/// reached the same way.
+pub fn http_client() -> reqwest::ClientBuilder {
+    install_crypto_provider();
+    reqwest::Client::builder().no_proxy()
+}
+
 /// The URL of an API path such as `shows/stations` on `host`.
 pub fn api_url(host: &Url, path: &str) -> String {
-    format!("{}/{API_BASE}/{path}", host.as_str().trim_end_matches('/'))
+    format!("{}{API_PREFIX}/{path}", host.as_str().trim_end_matches('/'))
 }
 
 /// A client for one sign-in: a host and its site token.
