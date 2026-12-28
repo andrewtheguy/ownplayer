@@ -10,7 +10,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{Api, ApiErrorKind};
+use crate::api::{Api, ApiError, ApiErrorKind};
 use crate::audio_player::{AudioPlayer, PlayerEvent};
 use crate::auth::{Auth, AuthEvent, PlayerSessionCheck};
 use crate::catalog::{self, Chapter, Episode, Progress, ProgressRequest, ShowDetail};
@@ -742,11 +742,26 @@ impl Playback {
         }
     }
 
-    /// The server deleted an episode's progress because the user asked: what
-    /// is queued for the episode is forgotten too, or the next flush would
-    /// bring the progress back.
-    pub fn forget_pending_progress(&self, episode_id: i64) {
-        self.forget_queued(episode_id, Utc::now());
+    /// Delete an episode's progress on the server because the user asked. In
+    /// order behind the writes still out, and with what is queued for the
+    /// episode forgotten: one of them sent afterwards would bring the progress
+    /// back. `None` when signed out meanwhile.
+    pub async fn delete_progress(
+        &self,
+        episode_id: i64,
+        client: &Api,
+        player_token: &str,
+    ) -> Option<Result<(), ApiError>> {
+        let sign_outs = self.sign_outs.get();
+        let _writing = self.progress_writes.lock().await;
+        if sign_outs != self.sign_outs.get() {
+            return None;
+        }
+        let result = client.delete_progress(episode_id, player_token).await;
+        if result.is_ok() {
+            self.forget_queued(episode_id, Utc::now());
+        }
+        Some(result)
     }
 
     fn forget_queued(&self, episode_id: i64, recorded_at_or_before: DateTime<Utc>) {
@@ -883,7 +898,7 @@ impl Playback {
             return;
         }
         let mut progress_fetched = false;
-        match unless_cancelled(cancel, client.progress(episode.id)).await {
+        match unless_cancelled(cancel, self.latest_progress(&client, episode.id)).await {
             None => return,
             Some(Ok(progress)) => {
                 self.set_replay_confirm_needed(progress.completed);
@@ -1141,7 +1156,7 @@ impl Playback {
         let Some(episode_id) = self.current_episode_id() else {
             return;
         };
-        match client.progress(episode_id).await {
+        match self.latest_progress(client, episode_id).await {
             Ok(progress) => {
                 if self.current_episode_id() != Some(episode_id) {
                     return;
@@ -1249,6 +1264,10 @@ impl Playback {
             None,
         );
 
+        // Not known until this one is accepted, so that going back to the
+        // position of the last save meanwhile is saved too.
+        self.last_saved_position_ms.set(-1);
+
         // Without a player session token nothing can be written to the
         // server: queue it for the next claim or save that succeeds.
         let (Some(token), Some(client)) =
@@ -1260,9 +1279,6 @@ impl Playback {
 
         let write = (episode_id, self.latest_write.get().1 + 1);
         self.latest_write.set(write);
-        // Not known until this one is accepted, so that going back to the
-        // position of the last save meanwhile is saved too.
-        self.last_saved_position_ms.set(-1);
         let sign_outs = self.sign_outs.get();
         let _writing = self.progress_writes.lock().await;
         let latest = self.latest_write.get();
@@ -1373,6 +1389,25 @@ impl Playback {
             let _writing = self.progress_writes.lock().await;
             self.flush_pending_progress(client, &player_token).await;
         }
+    }
+
+    /// Where an episode was left: what the server says, unless a position is
+    /// still queued here because sending it failed. The server's is then the
+    /// older one, and playing from it would lose the queued one.
+    async fn latest_progress(&self, client: &Api, episode_id: i64) -> Result<Progress, ApiError> {
+        let progress = client.progress(episode_id).await?;
+        let queued = self.pending_progress.entries();
+        Ok(
+            match queued.iter().find(|entry| entry.episode_id == episode_id) {
+                Some(entry) => Progress {
+                    position_ms: entry.position_ms,
+                    duration_ms: entry.duration_ms,
+                    completed: entry.completed,
+                    last_played_at: None,
+                },
+                None => progress,
+            },
+        )
     }
 
     /// The caller holds [`Self::progress_writes`].
