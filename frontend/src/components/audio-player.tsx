@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Slider } from '@/components/ui/slider'
 import type { Chapter } from '@/lib/api'
 import { apiUrl, playerApi } from '@/lib/api'
@@ -168,8 +169,12 @@ export function AudioPlayer({ source }: { source: AudioSource }) {
     if (!audio || !next || !audio.paused || audio.ended) return
     pendingSrcRef.current = null
     swapPositionRef.current = audio.currentTime
-    setAudioSrc(next)
-    setPlayingFromCache(true)
+    // At once: changing the source also pauses, so a play between this check
+    // and a later render would be lost.
+    flushSync(() => {
+      setAudioSrc(next)
+      setPlayingFromCache(true)
+    })
   }, [])
 
   // Revoke every object URL this player made when it goes away.
