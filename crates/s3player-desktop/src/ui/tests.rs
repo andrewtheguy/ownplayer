@@ -1,0 +1,522 @@
+//! The window itself, without a display: what it shows for a view, and what
+//! its controls and shortcuts send. One test, because Slint has one event
+//! loop per process.
+
+use std::cell::RefCell;
+use std::ops::ControlFlow;
+use std::rc::Rc;
+use std::time::Duration;
+
+use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+use slint::ComponentHandle;
+
+use super::probe::{self, press_key};
+use super::*;
+use crate::model::view::FieldValues;
+
+type Sent = Rc<RefCell<Vec<(Action, i32, String, f32)>>>;
+
+/// Let the event loop run: `changed` handlers and focus moves happen there.
+async fn settle() {
+    let (done, waited) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_millis(30), move || {
+        let _ = done.send(());
+    });
+    let _ = waited.await;
+}
+
+fn take(sent: &Sent) -> Vec<(Action, i32, String, f32)> {
+    std::mem::take(&mut sent.borrow_mut())
+}
+
+fn actions(sent: &Sent) -> Vec<Action> {
+    take(sent).into_iter().map(|(action, ..)| action).collect()
+}
+
+fn label(window: &AppWindow, id: &str) -> String {
+    let element = probe::find(window, id).unwrap_or_else(|| {
+        panic!("no element {id}; on screen: {:?}", probe::ids(window));
+    });
+    probe::label(&element)
+}
+
+fn click(window: &AppWindow, id: &str) {
+    let element = probe::find(window, id)
+        .unwrap_or_else(|| panic!("no element {id}; on screen: {:?}", probe::ids(window)));
+    probe::click(window, &element).unwrap();
+}
+
+fn invoke(window: &AppWindow, id: &str) {
+    probe::find(window, id)
+        .unwrap_or_else(|| panic!("no element {id}; on screen: {:?}", probe::ids(window)))
+        .invoke_accessible_default_action();
+}
+
+/// Every control on screen says what it is, and can be found by an id.
+fn assert_controls_are_named(window: &AppWindow, screen: &str) {
+    window
+        .root_element()
+        .visit_descendants(|element| -> ControlFlow<()> {
+            let control = matches!(
+                element.accessible_role(),
+                Some(AccessibleRole::Button | AccessibleRole::Slider)
+            );
+            // The parts of Slint's own widgets (a scroll bar's arrows) are
+            // not this app's controls.
+            let ours = element.accessible_id().is_some_and(|id| !id.is_empty());
+            if control && (ours || element.accessible_label().is_some_and(|l| !l.is_empty())) {
+                assert!(
+                    ours,
+                    "{screen}: the control {:?} has no accessible-id",
+                    element.accessible_label()
+                );
+                assert!(
+                    element.accessible_label().is_some_and(|l| !l.is_empty()),
+                    "{screen}: the control {:?} has no accessible label",
+                    element.accessible_id()
+                );
+            }
+            ControlFlow::Continue(())
+        });
+}
+
+fn login_view() -> ViewState {
+    ViewState {
+        screen: Screen::Login,
+        login: LoginState {
+            subtitle: "Enter the server's URL and the site password.".into(),
+            submit_text: "Sign In".into(),
+            version: "Version 1.0.0".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn row(id: &str, title: &str) -> RowState {
+    RowState {
+        id: id.into(),
+        label: title.into(),
+        title: title.into(),
+        fraction: -1.0,
+        ..Default::default()
+    }
+}
+
+fn home_view() -> ViewState {
+    ViewState {
+        screen: Screen::Main,
+        page: Page::Home,
+        header: HeaderState {
+            title: "Stations".into(),
+            ..Default::default()
+        },
+        list: SectionState {
+            phase: LoadPhase::Ready,
+            ..Default::default()
+        },
+        rows: vec![
+            row("Station_radio1", "radio1"),
+            row("Station_radio2", "radio2"),
+        ],
+        in_progress_section: SectionState {
+            phase: LoadPhase::Ready,
+            ..Default::default()
+        },
+        in_progress: vec![CardState {
+            id: "InProgress_10".into(),
+            label: "晨早新聞, 2026-12-20".into(),
+            title: "晨早新聞".into(),
+            fraction: 0.25,
+            remove_id: "InProgressRemove_10".into(),
+            remove_label: "Remove 晨早新聞 from Continue listening".into(),
+            ..Default::default()
+        }],
+        completed_section: SectionState {
+            phase: LoadPhase::Empty,
+            message: "No recently completed episodes yet.".into(),
+        },
+        mini: MiniState {
+            has_episode: true,
+            show_name: "晨早新聞".into(),
+            progress: "0:30 / 2:00".into(),
+            fraction: 0.25,
+            badge: Badge::Active,
+            badge_text: "Active".into(),
+            action: MiniAction::PlayPause,
+            can_play: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn player_view() -> ViewState {
+    let chapter = |index: usize, title: &str, current: bool| ChapterState {
+        id: format!("PlayerChapter_{index}").into(),
+        label: format!("{title}, 1:00").into(),
+        title: title.into(),
+        time: "1:00".into(),
+        current,
+        fraction: 0.5,
+    };
+    ViewState {
+        player: PlayerState {
+            expanded: true,
+            title: "晨早新聞".into(),
+            has_episode: true,
+            show_name: "晨早新聞".into(),
+            episode_line: "2026-12-20 · 06:00–07:00".into(),
+            format: "M4A".into(),
+            controls: Controls::Transport,
+            can_skip: true,
+            play_icon: PlayIcon::Pause,
+            play_label: "Pause".into(),
+            can_toggle: true,
+            live: true,
+            has_chapters: true,
+            chapter_mode: true,
+            mode_link: "Show full timeline".into(),
+            chapter_title: "開場".into(),
+            chapter_label: "Chapter 1 of 2: 開場".into(),
+            can_next: true,
+            can_seek: true,
+            chapter_minimum: 0.0,
+            chapter_maximum: 60.0,
+            chapter_end: "1:00".into(),
+            elapsed: "0:30".into(),
+            duration: "2:00".into(),
+            status: "Playing.".into(),
+            show_mark: true,
+            can_mark: true,
+            ..Default::default()
+        },
+        player_chapters: vec![chapter(0, "開場", true), chapter(1, "粵曲選段", false)],
+        fields: FieldValues {
+            chapter_value: 30.0,
+            timeline_value: 0.25,
+            ..Default::default()
+        },
+        ..home_view()
+    }
+}
+
+#[test]
+fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    let window = AppWindow::new().unwrap();
+    let sent: Sent = Rc::default();
+    let sending = sent.clone();
+    let mut presenter = Presenter::new(&window, move |command| {
+        if let Command::Ui {
+            action,
+            index,
+            text,
+            value,
+        } = command
+        {
+            sending.borrow_mut().push((action, index, text, value));
+        }
+    });
+    window.show().unwrap();
+
+    let script = async move {
+        // ---- Sign-in ----
+        presenter.show(login_view());
+        settle().await;
+        assert_eq!(label(&window, "LoginSubmit"), "Sign In");
+        assert!(probe::find(&window, "LoginHost").is_some());
+        assert!(probe::find(&window, "LoginServerId").is_none());
+        assert_controls_are_named(&window, "login");
+
+        // What is typed is sent, and stays: a view made before the app saw
+        // the edit does not put the old text back.
+        probe::find(&window, "LoginHost")
+            .unwrap()
+            .set_accessible_value("http://server");
+        assert_eq!(
+            take(&sent),
+            [(Action::HostEdited, 0, "http://server".to_owned(), 0.0)]
+        );
+        presenter.show(ViewState {
+            login: LoginState {
+                busy: false,
+                error: "Old news".into(),
+                ..login_view().login
+            },
+            ..login_view()
+        });
+        assert_eq!(window.global::<Fields>().get_host(), "http://server");
+        // One that has seen it is the app's word.
+        let mut seen = login_view();
+        seen.fields.edits_seen = 1;
+        seen.fields.host = "http://server/".to_owned();
+        presenter.show(seen);
+        assert_eq!(window.global::<Fields>().get_host(), "http://server/");
+
+        // The keyboard is in the host field, which the other mode does not
+        // have: the shortcuts still answer once it is gone.
+        click(&window, "LoginHost");
+        let mut other_mode = login_view();
+        other_mode.login.p2p = true;
+        presenter.show(other_mode);
+        assert!(probe::find(&window, "LoginHost").is_none());
+        press_key(&window, "1", &["control"]).unwrap();
+        assert_eq!(actions(&sent), [Action::ModeUrl]);
+        presenter.show(login_view());
+
+        press_key(&window, "2", &["control"]).unwrap();
+        invoke(&window, "LoginSubmit");
+        // The mouse: one click is one press, on a button that has not been
+        // touched before.
+        click(&window, "LoginModeUrl");
+        click(&window, "LoginSubmit");
+        assert_eq!(
+            actions(&sent),
+            [
+                Action::ModeP2p,
+                Action::Login,
+                Action::ModeUrl,
+                Action::Login
+            ]
+        );
+
+        // ---- Home ----
+        presenter.show(home_view());
+        settle().await;
+        assert_eq!(label(&window, "PageTitle"), "Stations");
+        assert_eq!(label(&window, "Station_radio2"), "radio2");
+        assert!(label(&window, "InProgress_10").contains("晨早新聞"));
+        assert_eq!(label(&window, "MiniProgress"), "0:30 / 2:00");
+        assert_eq!(label(&window, "MiniPlayPause"), "Play");
+        assert_controls_are_named(&window, "home");
+
+        invoke(&window, "Station_radio2");
+        invoke(&window, "InProgressRemove_10");
+        invoke(&window, "InProgress_10");
+        // By mouse: a row, and the button that lies on a card, which must
+        // not open the card.
+        click(&window, "Station_radio1");
+        click(&window, "InProgressRemove_10");
+        click(&window, "MiniPlayPause");
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(
+            got,
+            [
+                (Action::OpenRow, 1),
+                (Action::RemoveInProgress, 0),
+                (Action::OpenInProgress, 0),
+                (Action::OpenRow, 0),
+                (Action::RemoveInProgress, 0),
+                (Action::MiniPlayPause, 0),
+            ]
+        );
+
+        // A row that stays the same stays the element it was.
+        let before = probe::find(&window, "Station_radio1").unwrap();
+        let mut again = home_view();
+        again.rows[1].badge = "3".into();
+        presenter.show(again);
+        settle().await;
+        assert!(before.is_valid());
+
+        // The keyboard: rows, play, status, sign out, refresh.
+        press_key(&window, "down", &["control"]).unwrap();
+        press_key(&window, "down", &["control"]).unwrap();
+        press_key(&window, "return", &["control"]).unwrap();
+        press_key(&window, "p", &["control"]).unwrap();
+        press_key(&window, "i", &["control"]).unwrap();
+        press_key(&window, "r", &["control"]).unwrap();
+        press_key(&window, "x", &["control", "shift"]).unwrap();
+        press_key(&window, "e", &["control"]).unwrap();
+        // Home has nowhere to go back to.
+        press_key(&window, "b", &["control"]).unwrap();
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(
+            got,
+            [
+                (Action::OpenRow, 1),
+                (Action::MiniPlayPause, 0),
+                (Action::OpenStatus, 0),
+                (Action::Refresh, 0),
+                (Action::AskSignOut, 0),
+                (Action::Expand, 0),
+            ]
+        );
+
+        // ---- A long list ----
+        let in_view = |window: &AppWindow, id: &str| {
+            // One that is scrolled out of view may not be found at all.
+            let Some(row) = probe::find(window, id) else {
+                return false;
+            };
+            let (top, bottom) = (
+                row.absolute_position().y,
+                row.absolute_position().y + row.size().height,
+            );
+            let header = probe::find(window, "PageTitle").unwrap();
+            let mini_bar = probe::find(window, "MiniPlayPause").unwrap();
+            top > header.absolute_position().y + header.size().height
+                && bottom < mini_bar.absolute_position().y
+        };
+        let mut long = home_view();
+        long.page = Page::Shows;
+        long.page_id = 1;
+        long.rows = (0..60)
+            .map(|i| row(&format!("Show_{i}"), &format!("Show {i}")))
+            .collect();
+        presenter.show(long.clone());
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        assert!(!in_view(&window, "Show_49"));
+
+        // The page follows the row the keyboard is on, both ways.
+        for _ in 0..50 {
+            press_key(&window, "down", &["control"]).unwrap();
+            settle().await;
+        }
+        assert!(in_view(&window, "Show_49"));
+        assert!(!in_view(&window, "Show_0"));
+        let row_49 = |window: &AppWindow| {
+            let row = probe::find(window, "Show_49").unwrap();
+            row.absolute_position().y
+        };
+        let scrolled_to = row_49(&window);
+
+        // The next page starts at its top, and back on the list it is where
+        // it was, with the player opened over it in between too.
+        let mut next = long.clone();
+        next.page = Page::Months;
+        next.page_id = 2;
+        next.rows.truncate(30);
+        presenter.show(next.clone());
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        presenter.show(long.clone());
+        settle().await;
+        assert_eq!(row_49(&window), scrolled_to);
+        let mut player_open = long.clone();
+        player_open.player = player_view().player;
+        presenter.show(player_open);
+        settle().await;
+        presenter.show(long.clone());
+        settle().await;
+        assert_eq!(row_49(&window), scrolled_to);
+
+        for _ in 0..60 {
+            press_key(&window, "down", &["control"]).unwrap();
+        }
+        settle().await;
+        assert!(in_view(&window, "Show_59"));
+        for _ in 0..60 {
+            press_key(&window, "up", &["control"]).unwrap();
+        }
+        settle().await;
+        assert!(in_view(&window, "Show_0"));
+        take(&sent);
+
+        // ---- A dialog takes the keyboard ----
+        let mut asking = home_view();
+        asking.dialog = DialogState {
+            kind: DialogKind::Message,
+            title: "Sign out?".into(),
+            message: "The app forgets this server.".into(),
+            primary: "Sign Out".into(),
+            close: "Cancel".into(),
+            ..Default::default()
+        };
+        presenter.show(asking);
+        settle().await;
+        assert_eq!(label(&window, "PrimaryButton"), "Sign Out");
+        assert_eq!(label(&window, "CloseButton"), "Cancel");
+        assert!(probe::find(&window, "SecondaryButton").is_none());
+        assert_controls_are_named(&window, "dialog");
+        press_key(&window, "r", &["control"]).unwrap();
+        press_key(&window, "return", &["control"]).unwrap();
+        press_key(&window, "escape", &[]).unwrap();
+        invoke(&window, "PrimaryButton");
+        assert_eq!(
+            actions(&sent),
+            [
+                Action::DialogPrimary,
+                Action::DialogClose,
+                Action::DialogPrimary
+            ]
+        );
+
+        // ---- The player ----
+        presenter.show(player_view());
+        settle().await;
+        assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
+        assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
+        assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
+        assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
+        assert!(probe::find(&window, "MiniPlayPause").is_none());
+        assert_controls_are_named(&window, "player");
+
+        // Letting the scrubber go sends where; while it is held the app's
+        // position does not move it.
+        probe::find(&window, "PlayerChapterSlider")
+            .unwrap()
+            .set_accessible_value("45");
+        let got = take(&sent);
+        assert_eq!(got.last().unwrap().0, Action::ScrubCommit);
+        assert_eq!(got.last().unwrap().3, 45.0);
+        assert!(!window.global::<Fields>().get_scrubbing_chapter());
+
+        // Held while another device takes over: the slider that comes back
+        // shows the app's position again.
+        let fields = window.global::<Fields>();
+        fields.set_scrubbing_chapter(true);
+        fields.set_chapter_value(55.0);
+        let mut displaced = player_view();
+        displaced.player.live = false;
+        presenter.show(displaced);
+        settle().await;
+        presenter.show(player_view());
+        settle().await;
+        assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
+
+        invoke(&window, "PlayerChapter_1");
+        press_key(&window, "]", &["control"]).unwrap();
+        press_key(&window, "right", &["control"]).unwrap();
+        press_key(&window, "left", &["control"]).unwrap();
+        press_key(&window, "p", &["control"]).unwrap();
+        press_key(&window, "l", &["control"]).unwrap();
+        press_key(&window, "k", &["control"]).unwrap();
+        // The pages under the player are out of reach.
+        press_key(&window, "r", &["control"]).unwrap();
+        press_key(&window, "escape", &[]).unwrap();
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(
+            got,
+            [
+                (Action::SeekChapter, 1),
+                (Action::NextChapter, 0),
+                (Action::SkipForward, 0),
+                (Action::SkipBack, 0),
+                (Action::TogglePlayback, 0),
+                (Action::ToggleSeekMode, 0),
+                (Action::MarkCompleted, 0),
+                (Action::Collapse, 0),
+            ]
+        );
+
+        // The full timeline.
+        let mut timeline = player_view();
+        timeline.player.chapter_mode = false;
+        presenter.show(timeline);
+        settle().await;
+        assert_eq!(label(&window, "PlayerElapsed"), "0:30");
+        probe::find(&window, "PlayerTimelineSlider")
+            .unwrap()
+            .set_accessible_value("0.5");
+        let got = take(&sent);
+        assert_eq!(got.last().unwrap().0, Action::SeekProgress);
+        assert_eq!(got.last().unwrap().3, 0.5);
+
+        slint::quit_event_loop().unwrap();
+    };
+    slint::spawn_local(script).unwrap();
+    slint::run_event_loop_until_quit().unwrap();
+}

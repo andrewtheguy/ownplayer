@@ -1,0 +1,264 @@
+// The small parts every screen is made of.
+
+import { Palette } from "std-widgets.slint";
+
+export global Colors {
+    out property <color> success: Palette.color-scheme == ColorScheme.dark ? #47cd89 : #08752f;
+    out property <color> error: Palette.color-scheme == ColorScheme.dark ? #f97066 : #b42318;
+    out property <color> warning: Palette.color-scheme == ColorScheme.dark ? #fdb022 : #b54708;
+    out property <color> muted: Palette.color-scheme == ColorScheme.dark ? #9a9da3 : #667085;
+    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #ffffff10 : #00000008;
+    out property <color> card-hover: Palette.color-scheme == ColorScheme.dark ? #ffffff1c : #00000012;
+    out property <color> separator: Palette.color-scheme == ColorScheme.dark ? #ffffff1f : #0000001a;
+}
+
+export global Icons {
+    out property <image> play: @image-url("icons/play.svg");
+    out property <image> pause: @image-url("icons/pause.svg");
+    out property <image> back: @image-url("icons/back.svg");
+    out property <image> forward: @image-url("icons/forward.svg");
+    out property <image> chevron-left: @image-url("icons/chevron-left.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> chevron-up: @image-url("icons/chevron-up.svg");
+    out property <image> home: @image-url("icons/home.svg");
+    out property <image> star: @image-url("icons/star.svg");
+    out property <image> star-filled: @image-url("icons/star-filled.svg");
+    out property <image> close: @image-url("icons/close.svg");
+    out property <image> more: @image-url("icons/more.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> check-circle: @image-url("icons/check-circle.svg");
+    out property <image> info: @image-url("icons/info.svg");
+    out property <image> warning: @image-url("icons/warning.svg");
+    out property <image> refresh: @image-url("icons/refresh.svg");
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> sign-out: @image-url("icons/sign-out.svg");
+    out property <image> previous: @image-url("icons/previous.svg");
+    out property <image> next: @image-url("icons/next.svg");
+    out property <image> radio: @image-url("icons/radio.svg");
+    out property <image> clock: @image-url("icons/clock.svg");
+    out property <image> offline: @image-url("icons/offline.svg");
+}
+
+// Text in the secondary colour.
+export component Muted inherits Text {
+    color: Colors.muted;
+    font-size: 12px;
+}
+
+// A focus ring drawn around an element of the given size.
+component FocusRing inherits Rectangle {
+    in property <length> radius;
+    in property <length> around-width;
+    in property <length> around-height;
+    x: -3px;
+    y: -3px;
+    width: root.around-width + 6px;
+    height: root.around-height + 6px;
+    border-radius: root.radius + 3px;
+    border-width: 2px;
+    border-color: Palette.accent-background;
+}
+
+// A button with an icon, a text, or both. `id` is what a test finds it by.
+export component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    // What a screen reader says; the text when there is none.
+    in property <string> label: root.text;
+    // The keyboard shortcut, shown with the label when hovered.
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> destructive: false;
+    // No fill until hovered: for buttons that sit in a row or a toolbar.
+    in property <bool> plain: false;
+    in property <length> icon-size: 18px;
+    callback clicked();
+
+    private property <color> fill: root.primary ? Palette.accent-background : root.plain ? transparent : Palette.control-background;
+    private property <color> ink: root.primary ? Palette.accent-foreground : root.destructive ? Colors.error : Palette.control-foreground;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    min-height: 32px;
+    min-width: content.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 6px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: !root.enabled ? root.fill : touch.pressed ? (root.plain ? Colors.card-hover : root.fill.darker(20%)) : touch.has-hover ? (root.plain ? Colors.card : root.fill.darker(8%)) : root.fill;
+
+    content := HorizontalLayout {
+        padding-left: root.text == "" ? 7px : 12px;
+        padding-right: root.text == "" ? 7px : 12px;
+        spacing: 6px;
+        alignment: center;
+        if root.has-icon: Image {
+            source: root.icon;
+            colorize: root.ink;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.ink;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    forward-focus: focus;
+    // Under the touch area: on top of it, a focus scope keeps the click that
+    // gives it the focus, and the button would act on the second one only.
+    // So a click leaves the focus where it was; Tab brings it here.
+    focus := FocusScope {
+        enabled: root.enabled;
+        // Unmodified only, so the window's shortcuts bubble up.
+        key-pressed(event) => {
+            if (!event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt && (event.text == Key.Return || event.text == Key.Space)) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    if focus.has-focus: FocusRing {
+        radius: root.border-radius;
+        around-width: root.width;
+        around-height: root.height;
+    }
+}
+
+export enum Level { neutral, warning, error }
+
+// A message across the screen; nothing when it has no text.
+export component Banner inherits Rectangle {
+    in property <string> text;
+    in property <Level> level;
+    private property <color> ink: root.level == Level.error ? Colors.error : root.level == Level.warning ? Colors.warning : Palette.foreground;
+    visible: root.text != "";
+    height: self.visible ? self.preferred-height : 0;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.level == Level.neutral ? Palette.border : root.ink;
+    background: root.level == Level.neutral ? Palette.alternate-background : root.ink.transparentize(88%);
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    HorizontalLayout {
+        padding: 8px;
+        Text {
+            text: root.text;
+            wrap: word-wrap;
+            color: root.ink;
+        }
+    }
+}
+
+// A small rounded label.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Colors.muted;
+    height: 20px;
+    width: label.preferred-width + 14px;
+    border-radius: 10px;
+    background: root.tint.transparentize(82%);
+    label := Text {
+        text: root.text;
+        color: root.tint;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// How far along something is, from 0 to 1.
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: Palette.accent-background;
+    height: 4px;
+    border-radius: 2px;
+    background: Colors.separator;
+    Rectangle {
+        x: 0;
+        width: parent.width * Math.clamp(root.value, 0, 1);
+        height: parent.height;
+        border-radius: 2px;
+        background: root.tint;
+    }
+}
+
+// A row or a card that is one big button. Its children are laid over it.
+export component Tappable inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    border-radius: 8px;
+    background: root.selected ? Palette.selection-background.transparentize(55%) : touch.pressed ? Colors.card-hover : touch.has-hover ? Colors.card-hover : Colors.card;
+
+    forward-focus: focus;
+    // Under the touch area, as in AppButton.
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (!event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt && (event.text == Key.Return || event.text == Key.Space)) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    if focus.has-focus: FocusRing {
+        radius: root.border-radius;
+        around-width: root.width;
+        around-height: root.height;
+    }
+
+    @children
+}
+
+// The heading of a section of a screen.
+export component SectionTitle inherits Text {
+    font-size: 15px;
+    font-weight: 600;
+    color: Palette.foreground;
+    accessible-role: AccessibleRole.text;
+}
