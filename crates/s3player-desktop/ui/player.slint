@@ -8,10 +8,56 @@ import { Colors, Icons, Radius, Space, Type } from "theme.slint";
 import { AppButton, Banner, Bar, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
 import { ChapterList, Summaries, TrackHeader } from "track.slint";
 
+// Where the track is, of how long, and the slider that moves it.
+component Timeline inherits HorizontalLayout {
+    spacing: Space.s;
+    Muted {
+        text: State.transport.elapsed;
+        min-width: 40px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "PlayerElapsed";
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Slider {
+            accessible-label: "Position in episode";
+            accessible-id: "PlayerTimelineSlider";
+            enabled: State.transport.can-seek;
+            minimum: 0;
+            maximum: 1;
+            step: 0.01;
+            value <=> Fields.timeline-value;
+            changed(value) => {
+                Fields.scrubbing-timeline = true;
+            }
+            released(value) => {
+                Fields.scrubbing-timeline = false;
+                Bridge.act(Action.seek-progress, 0, "", value);
+            }
+        }
+    }
+
+    Muted {
+        text: State.transport.duration;
+        min-width: 40px;
+        vertical-alignment: center;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "PlayerDuration";
+    }
+}
+
 export component PlayerBar inherits Rectangle {
-    // Too narrow for the timeline: a line along the top says how far it is.
+    // Too narrow for the timeline beside the buttons.
     private property <bool> narrow: root.width < 640px;
-    height: 72px;
+    // It then gets a row of its own under them.
+    private property <bool> timeline-under: root.narrow && State.transport.controls == Controls.transport;
+    private property <length> bar-row: 72px;
+    private property <length> timeline-row: 32px;
+    height: root.timeline-under ? root.bar-row + root.timeline-row : root.bar-row;
     background: Palette.alternate-background;
 
     Rectangle {
@@ -20,12 +66,21 @@ export component PlayerBar inherits Rectangle {
         background: Colors.separator;
     }
 
-    if root.narrow && State.transport.fraction >= 0: Bar {
+    // Without the timeline, a line along the top says how far the track is.
+    if root.narrow && !root.timeline-under && State.transport.fraction >= 0: Bar {
         y: 1px;
         height: 2px;
         value: State.transport.fraction;
     }
+    if root.timeline-under: Timeline {
+        x: Space.m;
+        y: root.bar-row - Space.s;
+        width: root.width - 2 * Space.m;
+        height: root.timeline-row;
+    }
     HorizontalLayout {
+        y: 0;
+        height: root.bar-row;
         padding-left: Space.m;
         padding-right: Space.m;
         padding-top: Space.s;
@@ -116,46 +171,8 @@ export component PlayerBar inherits Rectangle {
                 }
             }
         }
-        if State.transport.controls == Controls.transport && !root.narrow: HorizontalLayout {
+        if State.transport.controls == Controls.transport && !root.narrow: Timeline {
             horizontal-stretch: 2;
-            spacing: Space.s;
-            Muted {
-                text: State.transport.elapsed;
-                min-width: 40px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PlayerElapsed";
-            }
-
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                Slider {
-                    accessible-label: "Position in episode";
-                    accessible-id: "PlayerTimelineSlider";
-                    enabled: State.transport.can-seek;
-                    minimum: 0;
-                    maximum: 1;
-                    step: 0.01;
-                    value <=> Fields.timeline-value;
-                    changed(value) => {
-                        Fields.scrubbing-timeline = true;
-                    }
-                    released(value) => {
-                        Fields.scrubbing-timeline = false;
-                        Bridge.act(Action.seek-progress, 0, "", value);
-                    }
-                }
-            }
-
-            Muted {
-                text: State.transport.duration;
-                min-width: 40px;
-                vertical-alignment: center;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PlayerDuration";
-            }
         }
         if State.transport.controls == Controls.busy: HorizontalLayout {
             horizontal-stretch: 2;

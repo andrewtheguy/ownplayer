@@ -104,7 +104,9 @@ One system, so that a screen added later looks like the others:
   ("12 shows").
 - **One player.** The player bar under every page is the one place that
   plays, pauses, skips, seeks along the whole track and claims playback
-  (`TransportState`, made once in `src/model/panel.rs`). Now playing is a
+  (`TransportState`, made once in `src/model/panel.rs`). In a window too
+  narrow for the timeline beside the buttons it is a row under them, so the
+  position is read and set at every width. Now playing is a
   page between the top bar and the bar, not a screen of its own: it adds the
   chapters, their scrubber and their summaries, and has no play button. Back
   or Escape leaves it for the page under it.

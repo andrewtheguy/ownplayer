@@ -813,15 +813,29 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         click(&window, "PlayerTakeOver");
         assert_eq!(actions(&sent), [Action::TakeOver, Action::TakeOver]);
 
-        // A window too narrow for the timeline keeps the buttons.
+        // A window too narrow for the timeline beside the buttons has it
+        // under them, with its clocks: the position is still read and set.
         presenter.show(home_view());
         window
             .window()
             .set_size(slint::LogicalSize::new(480.0, 600.0));
         settle().await;
-        assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
         assert_eq!(label(&window, "PlayerPlayPause"), "Play");
         assert_eq!(label(&window, "PlayerBack15"), "Back 15 seconds");
+        let edges = |id: &str| {
+            let element = probe::find(&window, id).unwrap();
+            let (corner, size) = (element.absolute_position(), element.size());
+            (
+                corner.x,
+                corner.y,
+                corner.x + size.width,
+                corner.y + size.height,
+            )
+        };
+        let (play, slider) = (edges("PlayerPlayPause"), edges("PlayerTimelineSlider"));
+        assert!(slider.1 >= play.3, "the timeline is under the buttons");
+        assert!(slider.0 >= 0.0 && slider.2 <= 480.0 && slider.3 <= 600.0);
+        assert!(edges("PlayerElapsed").2 <= slider.0 && edges("PlayerDuration").0 >= slider.2);
         // And the sidebar its entries, as icons that still say what they are.
         assert!(probe::find(&window, "SidebarTitle").is_none());
         assert!(probe::find(&window, "AppVersion").is_none());

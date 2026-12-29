@@ -297,6 +297,29 @@ class Run:
         app.call("resize", width=900, height=820)
         app.find("SidebarTitle")
 
+    def narrow_bar(self):
+        """A narrow window still says where the track is and lets it be moved: the timeline is under the buttons."""
+        app = self.app
+        wide = app.call("window")["width"]
+        app.call("resize", width=520, height=640)
+        time.sleep(1)
+        if app.call("window")["width"] >= wide:
+            self.say("(the window did not resize here: the narrow player bar is not checked)")
+            return
+        app.wait_gone("SidebarTitle")
+        app.set_value("PlayerTimelineSlider", 0.25)
+        time.sleep(2)
+        elapsed = self.seconds(app.text("PlayerElapsed"))
+        duration = self.seconds(app.text("PlayerDuration"))
+        self.check(abs(elapsed - duration / 4) <= 6,
+                   f"a narrow window keeps the timeline and its clocks "
+                   f"({app.text('PlayerElapsed')} of {app.text('PlayerDuration')})")
+        self.shot("narrow-playing")
+        app.set_value("PlayerTimelineSlider", 0.5)
+        app.call("resize", width=900, height=820)
+        app.find("SidebarTitle")
+        time.sleep(2)
+
     # ---- Scenarios ----
 
     def smoke(self):
@@ -400,6 +423,7 @@ class Run:
         self.check(duration > 0 and abs(elapsed - duration / 2) <= 6,
                    f"the timeline seeks to the middle ({app.text('PlayerElapsed')} of {app.text('PlayerDuration')})")
         self.shot("timeline")
+        self.narrow_bar()
         app.click("PlayerForward30")
         time.sleep(1)
         self.check(self.seconds(app.text("PlayerElapsed")) >= elapsed + 28,
