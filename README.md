@@ -235,7 +235,8 @@ clients; see `docs/architecture.md`.
 - **Lock screen and headset controls**: while the tab is the active player,
   the OS media controls show the show, date and artwork, and support
   play/pause, scrubbing, and skipping 15s back or 30s forward.
-- **Home page** (`/stations`) shows two rows above the stations grid:
+- **Home page** (`/`) shows what was listened to: favorite shows,
   *Continue listening* (in-progress, not completed, position more than 30s
-  before the end) and *Recently Completed* (history). Both are hidden when
-  empty.
+  before the end) and *Recently Completed* (history). Each is hidden when
+  empty. The stations are on their own page (`/stations`), linked from the
+  header.
