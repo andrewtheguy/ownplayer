@@ -21,7 +21,9 @@ display: on Linux scripts/desktop/e2e.sh brings one up. Python 3.9, no
 packages.
 
   smoke    sign in through the form, walk down to an episode, play it and
-           hear it, scrub, pause, lose the player session to another device
+           hear it, scrub by chapter (when it has chapters: --chapters says it
+           must) and along the timeline, pause, lose the player session to
+           another device
            and take it back, the status dialog, a second launch, start again
            and resume, sign out
   library  sign in by launch arguments, Continue listening and taking an
@@ -335,6 +337,11 @@ class Run:
         self.wait_until(lambda: app.exists("EpisodeChapter_0") or app.exists("EpisodeNoChapters"),
                         "the chapters, or their absence")
         has_chapters = app.exists("EpisodeChapter_0")
+        if self.o.chapters:
+            self.check(has_chapters, f"{show} {date} has chapters, as --chapters says it must")
+        listed = [app.find_all(row)[0]["label"] for row in self.rows("EpisodeChapter_")]
+        if has_chapters:
+            self.say(f"ok: the episode's page lists its chapters ({', '.join(listed)})")
         self.shot("episode")
 
         # ---- Play ----
@@ -356,6 +363,9 @@ class Run:
 
         # ---- Scrub ----
         if has_chapters:
+            buttons = [app.find_all(row)[0]["label"] for row in self.rows("PlayerChapter_")]
+            self.check(len(buttons) == len(listed) and all(a in b for a, b in zip(listed, buttons)),
+                       f"Now playing lists the same chapters, to seek by ({'; '.join(buttons)})")
             # Start near the beginning.
             app.set_value("PlayerTimelineSlider", 0.01)
             time.sleep(3)
@@ -772,6 +782,8 @@ def main():
     parser.add_argument("--station", help="the station to open in smoke (part of its name); the first otherwise")
     parser.add_argument("--show", help="the show to open in smoke; the first otherwise")
     parser.add_argument("--day", help="the episode to open in smoke, by date; the first otherwise")
+    parser.add_argument("--chapters", action="store_true",
+                        help="the episode opened in smoke must have chapters: fail if it has none")
     options = parser.parse_args()
     options.host = options.host or options.api
     if options.mode == "p2p" and not options.server_id:

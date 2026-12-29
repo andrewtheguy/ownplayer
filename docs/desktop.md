@@ -166,10 +166,10 @@ cargo test -p s3player-desktop
   `ViewState` shows, and what controls and shortcuts send.
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
   against a real server and listen to what it plays: sign in, browse, play,
-  scrub, lose the player session to another device and take it back, restart
-  and resume, sign out; then Continue listening, favorites and completion;
-  then uploads, but for the system's dialog to choose them, which a script
-  cannot reach.
+  scrub by chapter and along the timeline, lose the player session to another
+  device and take it back, restart and resume, sign out; then Continue
+  listening, favorites and completion; then uploads, but for the system's
+  dialog to choose them, which a script cannot reach.
   A build with the `test-driver` feature answers them on a loopback port
   (`src/test_driver.rs`); a release has no such door.
 
@@ -185,8 +185,13 @@ and run the scenarios there with its port forwarded:
 ssh -f -N -R 8010:127.0.0.1:8010 <the machine>
 # on that machine, from a desktop session:
 python3 scripts/desktop/scenario.py all --app target/debug/s3player-desktop \
-    --api http://localhost:8010 --mode p2p --server-id <endpoint ID>
+    --api http://localhost:8010 --mode p2p --server-id <endpoint ID> \
+    --show Morning --day 2026-12-20 --chapters
 ```
+
+`--show` and `--day` choose the episode it plays: that one has chapters in the
+dev stack, and `--chapters` fails the run if it has none, so the chapter list
+and its scrubber are not skipped unnoticed.
 
 They delete every saved position, favorite and upload on the server they are
 given: a dev stack only.
