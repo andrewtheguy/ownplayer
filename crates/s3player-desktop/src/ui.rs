@@ -132,7 +132,7 @@ impl Presenter {
         put!(completed_section, set_completed_section);
         put!(uploads, set_uploads);
         put!(episode, set_episode);
-        put!(mini, set_mini);
+        put!(transport, set_transport);
         put!(player, set_player);
         put!(dialog, set_dialog);
         put!(status, set_status);
@@ -176,11 +176,13 @@ impl Presenter {
         }
         // A slider that goes away while it is held never says that it was let
         // go.
-        let scrubber = view.screen == Screen::Main && view.player.expanded && view.player.live;
-        if !(scrubber && view.player.chapter_mode) {
+        let main = view.screen == Screen::Main;
+        let chapter_slider =
+            main && view.player.expanded && view.player.live && view.player.has_chapters;
+        if !chapter_slider {
             fields.set_scrubbing_chapter(false);
         }
-        if !scrubber || view.player.chapter_mode {
+        if !(main && view.transport.controls == Controls::Transport) {
             fields.set_scrubbing_timeline(false);
         }
         // A slider that is held is the user's.

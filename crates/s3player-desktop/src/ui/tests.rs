@@ -137,15 +137,25 @@ fn home_view() -> ViewState {
             phase: LoadPhase::Empty,
             message: "No recently completed episodes yet.".into(),
         },
-        mini: MiniState {
-            has_episode: true,
-            show_name: "晨早新聞".into(),
-            progress: "0:30 / 2:00".into(),
+        transport: TransportState {
+            has_track: true,
+            name: "晨早新聞".into(),
+            line: "2026-12-20 · 06:00–07:00".into(),
+            controls: Controls::Transport,
+            can_skip: true,
+            play_icon: PlayIcon::Play,
+            play_label: "Play".into(),
+            can_toggle: true,
+            can_seek: true,
+            elapsed: "0:30".into(),
+            duration: "2:00".into(),
             fraction: 0.25,
             badge: Badge::Active,
             badge_text: "Active".into(),
-            action: MiniAction::PlayPause,
-            can_play: true,
+            ..Default::default()
+        },
+        fields: FieldValues {
+            timeline_value: 0.25,
             ..Default::default()
         },
         ..Default::default()
@@ -210,22 +220,14 @@ fn player_view() -> ViewState {
     ViewState {
         player: PlayerState {
             expanded: true,
-            title: "晨早新聞".into(),
-            has_episode: true,
+            title: "Now playing".into(),
             show_name: "晨早新聞".into(),
             episode_title: "冬至特輯".into(),
             episode_line: "2026-12-20 · 06:00–07:00".into(),
             details_text: "Show episode details".into(),
             format: "M4A".into(),
-            controls: Controls::Transport,
-            can_skip: true,
-            play_icon: PlayIcon::Pause,
-            play_label: "Pause".into(),
-            can_toggle: true,
             live: true,
             has_chapters: true,
-            chapter_mode: true,
-            mode_link: "Show full timeline".into(),
             chapter_title: "開場".into(),
             chapter_label: "Chapter 1 of 2: 開場".into(),
             can_next: true,
@@ -233,14 +235,16 @@ fn player_view() -> ViewState {
             chapter_minimum: 0.0,
             chapter_maximum: 60.0,
             chapter_end: "1:00".into(),
-            elapsed: "0:30".into(),
-            duration: "2:00".into(),
-            status: "Playing.".into(),
             show_mark: true,
             can_mark: true,
             ..Default::default()
         },
         player_chapters: vec![chapter(0, "開場", true), chapter(1, "粵曲選段", false)],
+        transport: TransportState {
+            play_icon: PlayIcon::Pause,
+            play_label: "Pause".into(),
+            ..home_view().transport
+        },
         fields: FieldValues {
             chapter_value: 30.0,
             timeline_value: 0.25,
@@ -336,8 +340,17 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PageTitle"), "Stations");
         assert_eq!(label(&window, "Station_radio2"), "radio2");
         assert!(label(&window, "InProgress_10").contains("晨早新聞"));
-        assert_eq!(label(&window, "MiniProgress"), "0:30 / 2:00");
-        assert_eq!(label(&window, "MiniPlayPause"), "Play");
+        // The player bar: what is loaded, and the one set of controls.
+        assert_eq!(label(&window, "PlayerTrackName"), "晨早新聞");
+        assert_eq!(
+            label(&window, "PlayerTrackLine"),
+            "2026-12-20 · 06:00–07:00"
+        );
+        assert_eq!(label(&window, "PlayerElapsed"), "0:30");
+        assert_eq!(label(&window, "PlayerDuration"), "2:00");
+        assert_eq!(label(&window, "PlayerPlayPause"), "Play");
+        assert_eq!(label(&window, "PlayerSessionBadge"), "Active");
+        assert_eq!(label(&window, "PlayerOpen"), "Open Now playing");
         assert_controls_are_named(&window, "home");
 
         invoke(&window, "Station_radio2");
@@ -347,7 +360,8 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         // not open the card.
         click(&window, "Station_radio1");
         click(&window, "InProgressRemove_10");
-        click(&window, "MiniPlayPause");
+        click(&window, "PlayerPlayPause");
+        click(&window, "PlayerOpen");
         let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
         assert_eq!(
             got,
@@ -357,7 +371,8 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
                 (Action::OpenInProgress, 0),
                 (Action::OpenRow, 0),
                 (Action::RemoveInProgress, 0),
-                (Action::MiniPlayPause, 0),
+                (Action::TogglePlayback, 0),
+                (Action::Expand, 0),
             ]
         );
 
@@ -369,11 +384,14 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         settle().await;
         assert!(before.is_valid());
 
-        // The keyboard: rows, play, status, sign out, refresh.
+        // The keyboard: rows, play and skip, status, sign out, refresh.
         press_key(&window, "down", &["control"]).unwrap();
         press_key(&window, "down", &["control"]).unwrap();
         press_key(&window, "return", &["control"]).unwrap();
         press_key(&window, "p", &["control"]).unwrap();
+        press_key(&window, "right", &["control"]).unwrap();
+        // Nothing to take over while this device plays.
+        press_key(&window, "t", &["control"]).unwrap();
         press_key(&window, "i", &["control"]).unwrap();
         press_key(&window, "r", &["control"]).unwrap();
         press_key(&window, "x", &["control", "shift"]).unwrap();
@@ -385,7 +403,8 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             got,
             [
                 (Action::OpenRow, 1),
-                (Action::MiniPlayPause, 0),
+                (Action::TogglePlayback, 0),
+                (Action::SkipForward, 0),
                 (Action::OpenStatus, 0),
                 (Action::Refresh, 0),
                 (Action::AskSignOut, 0),
@@ -404,9 +423,9 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
                 row.absolute_position().y + row.size().height,
             );
             let header = probe::find(window, "PageTitle").unwrap();
-            let mini_bar = probe::find(window, "MiniPlayPause").unwrap();
+            let bar = probe::find(window, "PlayerPlayPause").unwrap();
             top > header.absolute_position().y + header.size().height
-                && bottom < mini_bar.absolute_position().y
+                && bottom < bar.absolute_position().y
         };
         let mut long = home_view();
         long.page = Page::Shows;
@@ -551,20 +570,69 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             ]
         );
 
-        // ---- The player ----
+        // ---- The player bar, with nothing to play ----
+        let mut unclaimed = home_view();
+        unclaimed.transport = TransportState {
+            name: "Nothing loaded".into(),
+            line: "Take over to start listening on this device".into(),
+            controls: Controls::Claim,
+            claim_text: "Take over".into(),
+            fraction: -1.0,
+            badge: Badge::Inactive,
+            badge_text: "Inactive".into(),
+            ..Default::default()
+        };
+        presenter.show(unclaimed);
+        settle().await;
+        assert_eq!(label(&window, "PlayerTakeOver"), "Take over");
+        assert_eq!(label(&window, "PlayerTrackName"), "Nothing loaded");
+        assert!(probe::find(&window, "PlayerPlayPause").is_none());
+        assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
+        assert_controls_are_named(&window, "an empty player bar");
+        // There is no page to open, and nothing to play.
+        click(&window, "PlayerOpen");
+        press_key(&window, "e", &["control"]).unwrap();
+        press_key(&window, "p", &["control"]).unwrap();
+        press_key(&window, "t", &["control"]).unwrap();
+        click(&window, "PlayerTakeOver");
+        assert_eq!(actions(&sent), [Action::TakeOver, Action::TakeOver]);
+
+        // A window too narrow for the timeline keeps the buttons.
+        presenter.show(home_view());
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(480.0, 600.0));
+        settle().await;
+        assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
+        assert_eq!(label(&window, "PlayerPlayPause"), "Play");
+        assert_eq!(label(&window, "PlayerBack15"), "Back 15 seconds");
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(900.0, 820.0));
+        settle().await;
+
+        // ---- Now playing: a page between the header and the bar ----
         presenter.show(player_view());
         settle().await;
+        assert_eq!(label(&window, "PageTitle"), "Now playing");
+        assert_eq!(label(&window, "PlayerOpen"), "Close Now playing");
         assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
         assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
+        // The browse page is gone from under it, the header and the bar stay.
+        assert!(probe::find(&window, "Station_radio1").is_none());
+        assert!(probe::find(&window, "MenuStatus").is_some());
+        assert!(probe::find(&window, "PlayerTimelineSlider").is_some());
         assert_eq!(
             label(&window, "PlayerEpisodeDetails"),
             "Show episode details"
         );
         assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
         assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
-        assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
-        assert!(probe::find(&window, "MiniPlayPause").is_none());
-        assert_controls_are_named(&window, "player");
+        assert_controls_are_named(&window, "now playing");
+        // Back, in the header, leaves it; so does the bar's own block.
+        click(&window, "NavBack");
+        click(&window, "PlayerOpen");
+        assert_eq!(actions(&sent), [Action::Back, Action::Collapse]);
 
         // Letting the scrubber go sends where; while it is held the app's
         // position does not move it.
@@ -594,10 +662,12 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         press_key(&window, "right", &["control"]).unwrap();
         press_key(&window, "left", &["control"]).unwrap();
         press_key(&window, "p", &["control"]).unwrap();
-        press_key(&window, "l", &["control"]).unwrap();
         press_key(&window, "k", &["control"]).unwrap();
-        // The pages under the player are out of reach.
+        // The rows of the page under it are out of reach; the header is not.
+        press_key(&window, "down", &["control"]).unwrap();
+        press_key(&window, "return", &["control"]).unwrap();
         press_key(&window, "r", &["control"]).unwrap();
+        press_key(&window, "b", &["control"]).unwrap();
         press_key(&window, "escape", &[]).unwrap();
         let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
         assert_eq!(
@@ -608,16 +678,15 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
                 (Action::SkipForward, 0),
                 (Action::SkipBack, 0),
                 (Action::TogglePlayback, 0),
-                (Action::ToggleSeekMode, 0),
                 (Action::MarkCompleted, 0),
+                (Action::Refresh, 0),
+                (Action::Back, 0),
                 (Action::Collapse, 0),
             ]
         );
 
-        // The full timeline.
-        let mut timeline = player_view();
-        timeline.player.chapter_mode = false;
-        presenter.show(timeline);
+        // The whole timeline is the bar's, on every page.
+        presenter.show(home_view());
         settle().await;
         assert_eq!(label(&window, "PlayerElapsed"), "0:30");
         probe::find(&window, "PlayerTimelineSlider")

@@ -132,7 +132,7 @@ impl Playback {
         } else {
             SessionState::Inactive
         };
-        // Show the last track before any request. The mini bar is there at
+        // Show the last track before any request. The player bar is there at
         // once, also offline; playing still takes a tap, which claims the
         // session.
         let snapshot = snapshot_store.load();
@@ -193,7 +193,7 @@ impl Playback {
         // does: not while the session is not this app's, and not before the
         // server has confirmed it. Started by the player itself, a Play there
         // would resume audio on a session another device holds, or while the
-        // window offers Take Over.
+        // window offers to take over.
         let weak = Rc::downgrade(&playback);
         playback.player.set_listener(Some(Rc::new(move |event| {
             if let Some(playback) = weak.upgrade() {
@@ -313,7 +313,7 @@ impl Playback {
         self.current_audio_format.borrow().clone()
     }
 
-    /// Whether the full player is showing.
+    /// Whether the Now playing page is showing.
     pub fn is_expanded(&self) -> bool {
         self.is_expanded.get()
     }
@@ -930,7 +930,7 @@ impl Playback {
                 // An offline start is Active without a token, and the server
                 // has just answered: playing on would never claim the
                 // session, and would queue progress the server is there to
-                // take. The audio is still prepared, and Start Playback
+                // take. The audio is still prepared, and Start playback
                 // claims.
                 if self.auth.player_session_token().is_none()
                     && self.session_state.get() == SessionState::Active
@@ -976,7 +976,7 @@ impl Playback {
             return;
         }
 
-        // Saved now, before the file is there: the mini bar should show the
+        // Saved now, before the file is there: the player bar should show the
         // right resume time as soon as it can.
         self.persist_snapshot(
             Some(Progress {

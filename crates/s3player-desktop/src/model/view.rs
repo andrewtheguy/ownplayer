@@ -2,9 +2,9 @@
 //! handed to the window's.
 
 use crate::ui::{
-    CardState, ChapterState, DialogState, EpisodeState, GateState, HeaderState, LoginState,
-    MiniState, Page, PathState, PlayerState, RowState, Screen, SectionState, SendingState,
-    StatusState, SummaryState, UploadsState,
+    CardState, ChapterState, DialogState, EpisodeState, GateState, HeaderState, LoginState, Page,
+    PathState, PlayerState, RowState, Screen, SectionState, SendingState, StatusState,
+    SummaryState, TransportState, UploadsState,
 };
 
 /// What the user edits or drags, as the app has it.
@@ -47,7 +47,7 @@ pub struct ViewState {
     pub episode: EpisodeState,
     pub episode_chapters: Vec<ChapterState>,
     pub episode_summaries: Vec<SummaryState>,
-    pub mini: MiniState,
+    pub transport: TransportState,
     pub player: PlayerState,
     pub player_chapters: Vec<ChapterState>,
     pub player_summaries: Vec<SummaryState>,

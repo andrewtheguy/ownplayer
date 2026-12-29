@@ -18,7 +18,7 @@ use crate::stores::{PendingProgressStore, SnapshotStore};
 use crate::testing::{
     Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
 };
-use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, MiniAction, Page, Screen};
+use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, Page, Screen};
 
 const SHOW: &str = r#"{"id":1,"station":"radio1","name":"晨早新聞","episode_count":2}"#;
 const CHAPTERS: &str =
@@ -409,8 +409,26 @@ fn a_launch_without_a_sign_in_shows_the_form_and_signs_in_through_it() {
         assert_eq!(ids(&view.rows), ["Station_radio1", "Station_radio2"]);
         assert_eq!(view.header.title, "Stations");
         assert!(!view.header.can_go_back);
-        // A new sign-in holds no player session.
-        assert_eq!(view.mini.action, MiniAction::TakeOver);
+        // A new sign-in holds no player session, and has nothing loaded: the
+        // bar offers the session alone, and there is no page to open.
+        assert_eq!(view.transport.controls, Controls::Claim);
+        assert_eq!(view.transport.claim_text, "Take over");
+        assert!(!view.transport.has_track);
+        assert_eq!(view.transport.name, "Nothing loaded");
+        assert_eq!(
+            view.transport.line,
+            "Take over to start listening on this device"
+        );
+        f.act(Action::Expand);
+        assert!(!f.view().player.expanded);
+
+        f.act(Action::TakeOver);
+        let view = f
+            .until("the session", |view| view.transport.badge == Badge::Active)
+            .await;
+        assert_eq!(view.transport.controls, Controls::Transport);
+        assert!(!view.transport.can_toggle);
+        assert_eq!(view.transport.line, "Pick an episode to start");
     });
 }
 
@@ -551,8 +569,8 @@ fn an_episode_in_progress_is_taken_out_only_with_the_player_session() {
         assert_eq!(f.view().dialog.kind, DialogKind::None);
         assert!(f.server.calls_to("DELETE", "/progress").is_empty());
 
-        f.act(Action::ClaimSession);
-        f.until("the session", |view| view.mini.badge == Badge::Active)
+        f.act(Action::TakeOver);
+        f.until("the session", |view| view.transport.badge == Badge::Active)
             .await;
         f.act_on(Action::RemoveInProgress, 0);
         let view = f.view();
@@ -609,8 +627,8 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         let view = f
             .until("the transport", |view| {
                 view.player.expanded
-                    && view.player.controls == Controls::Transport
-                    && view.player.play_label == "Pause"
+                    && view.transport.controls == Controls::Transport
+                    && view.transport.play_label == "Pause"
                     && view.player.has_chapters
             })
             .await;
@@ -618,7 +636,15 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         assert_eq!(view.player.episode_title, "冬至特輯");
         assert_eq!(view.player.episode_line, "2026-12-20 · 06:00–07:00");
         assert!(view.player.live);
-        assert!(view.player.chapter_mode);
+        assert_eq!(view.player.title, "Now playing");
+        assert_eq!(view.player.status, "");
+        // The bar has the same track, and the whole of its timeline.
+        assert!(view.transport.has_track);
+        assert_eq!(view.transport.name, "晨早新聞");
+        assert_eq!(view.transport.line, "2026-12-20 · 06:00–07:00");
+        assert!(view.transport.can_toggle && view.transport.can_skip);
+        assert_eq!(view.transport.elapsed, "0:00");
+        assert_eq!(view.transport.duration, "2:00");
         assert!(view.player.chapter_label.starts_with("Chapter 1 of 2"));
         assert_eq!(view.player_chapters.len(), 2);
         assert!(view.player_chapters[0].current);
@@ -653,20 +679,40 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         // A slider that went away while it was held holds nothing any more.
         f.act(Action::NextChapter);
         f.act(Action::ScrubStart);
-        f.act(Action::ToggleSeekMode);
+        f.act(Action::Collapse);
         f.view();
-        f.act(Action::ToggleSeekMode);
+        f.act(Action::Expand);
         let view = f.view();
         assert!(view.player.chapter_label.starts_with("Chapter 1 of 2"));
 
-        f.act(Action::Collapse);
+        // Back leaves the page for the one under it, where the bar plays on.
+        assert!(!view.header.can_go_back || view.page == Page::Episode);
+        f.act(Action::Back);
         let view = f.view();
         assert!(!view.player.expanded);
-        assert!(view.mini.has_episode);
-        assert_eq!(view.mini.action, MiniAction::PlayPause);
-        assert!(view.mini.playing);
-        f.act(Action::MiniPlayPause);
-        f.until("the pause", |view| !view.mini.playing).await;
+        assert_eq!(view.page, Page::Episode);
+        assert!(view.transport.has_track);
+        assert_eq!(view.transport.controls, Controls::Transport);
+        assert_eq!(view.transport.play_label, "Pause");
+        f.act(Action::TogglePlayback);
+        f.until("the pause", |view| view.transport.play_label == "Play")
+            .await;
+
+        // Refresh, on the page, asks for its chapters and summaries again.
+        f.act(Action::Expand);
+        f.until("the page", |view| view.player.expanded).await;
+        let asked = f.server.calls_to("GET", "/chapter_summaries").len();
+        f.act(Action::Refresh);
+        wait_until(
+            || f.server.calls_to("GET", "/chapter_summaries").len() > asked,
+            "the summaries to be asked for again",
+        )
+        .await;
+        // Going home leaves it too.
+        f.act(Action::Home);
+        let view = f.view();
+        assert!(!view.player.expanded);
+        assert_eq!(view.page, Page::Home);
     });
 }
 
@@ -679,7 +725,7 @@ fn what_plays_is_marked_only_while_this_device_holds_the_session() {
         assert!(!f.view().episode.playing_here);
 
         f.act(Action::PlayEpisode);
-        f.until("the transport", |view| view.player.play_label == "Pause")
+        f.until("the transport", |view| view.transport.play_label == "Pause")
             .await;
         f.act(Action::Collapse);
         assert!(f.view().episode.playing_here);
@@ -695,9 +741,15 @@ fn what_plays_is_marked_only_while_this_device_holds_the_session() {
         // loaded here, and nothing says that it plays here.
         f.auth.set_player_session_token(None);
         let view = f.view();
-        assert_eq!(view.mini.badge, Badge::Displaced);
-        assert!(view.mini.has_episode);
+        assert_eq!(view.transport.badge, Badge::Displaced);
+        assert!(view.transport.has_track);
         assert!(!view.in_progress[0].playing_here);
+        // The bar offers to take it back, and the page says why it is silent.
+        assert_eq!(view.transport.controls, Controls::Claim);
+        assert_eq!(view.transport.claim_text, "Take over");
+        assert!(view.player.status.starts_with("Another device is playing"));
+        assert!(view.player.status_warning);
+        assert!(!view.player.live);
         f.act_on(Action::OpenInProgress, 0);
         let view = f
             .until("the episode", |view| view.page == Page::Episode)
@@ -929,7 +981,7 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
         f.act_on(Action::OpenRow, 0);
         let view = f
             .until("the transport", |view| {
-                view.player.expanded && view.player.play_label == "Pause"
+                view.player.expanded && view.transport.play_label == "Pause"
             })
             .await;
         assert_eq!(view.player.show_name, "memo.mp3");

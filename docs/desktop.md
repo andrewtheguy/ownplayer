@@ -92,6 +92,12 @@ One system, so that a screen added later looks like the others:
   "Recently completed").
 - **Dialogs.** The way out is first, what the dialog is for last, and a button
   that deletes or ends something is drawn as destructive (`Dialog::destructive`).
+- **One player.** The player bar under every page is the one place that
+  plays, pauses, skips, seeks along the whole track and claims playback
+  (`TransportState`, made once in `src/model/panel.rs`). Now playing is a
+  page between the header and the bar, not a screen of its own: it adds the
+  chapters, their scrubber and their summaries, and has no play button. Back
+  or Escape leaves it for the page under it.
 - **"Playing here".** What this device is playing is marked with the one
   `PlayingHere` part, on a card, a row and an episode's page. It says
   "here" because the player session may be another device's: the mark is
@@ -107,16 +113,15 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 
 | Keys | |
 |---|---|
-| Ctrl+P | Play or pause |
-| Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s |
-| Ctrl+], Ctrl+[ | Next, previous chapter |
-| Ctrl+L | Chapter scrubber or full timeline |
-| Ctrl+E, Escape | Open the player; Escape closes it, or a dialog |
+| Ctrl+P | Play or pause, on any page |
+| Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s, on any page |
 | Ctrl+T | Take over or start playback on this device |
+| Ctrl+E, Escape | Open or close Now playing; Escape closes it, or a dialog |
+| Ctrl+], Ctrl+[ | Next, previous chapter, on Now playing |
 | Ctrl+K | Mark as completed |
-| Ctrl+B, Alt+Left | Back |
+| Ctrl+B, Alt+Left | Back; from Now playing, to the page under it |
 | Ctrl+0 | Home |
-| Ctrl+R, F5 | Refresh |
+| Ctrl+R, F5 | Refresh; on Now playing, its chapters and summaries |
 | Ctrl+Down, Ctrl+Up | Select a row |
 | Ctrl+Return | Open the selected row, play the episode, or a dialog's first button |
 | Ctrl+D | Favorite or unfavorite the selected show |

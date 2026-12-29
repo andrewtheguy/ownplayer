@@ -1137,8 +1137,8 @@ impl Library {
     fn no_session_alert(&self) {
         self.dialogs.alert(
             "No active player session",
-            "Only the currently-active player can change playback state. Open this episode and \
-             take over playback to claim the session, then try again.",
+            "Only the device that holds playback can change it. Take over in the player bar, \
+             then try again.",
         );
     }
 

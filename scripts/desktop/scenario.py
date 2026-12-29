@@ -240,9 +240,11 @@ class Run:
             total = total * 60 + int(part)
         return total
 
-    def mini_position(self, seconds=20):
-        text = self.app.wait_text("MiniProgress", r"^\d+:\d\d / \d+:\d\d$", seconds)
-        return self.seconds(text.split(" / ")[0]), text
+    def bar_position(self, seconds=20):
+        """Where the player bar says the track is, and that with its length."""
+        elapsed = self.app.wait_text("PlayerElapsed", r"^\d+:\d\d$", seconds)
+        duration = self.app.wait_text("PlayerDuration", r"^\d+:\d\d$", seconds)
+        return self.seconds(elapsed), f"{elapsed} / {duration}"
 
     # ---- Listening ----
 
@@ -305,9 +307,14 @@ class Run:
 
         # ---- Play ----
         app.click("EpisodePlay")
-        # A new sign-in holds no player session: the player offers to claim it.
-        app.click("PlayerStart")
+        # A new sign-in holds no player session: the player bar offers to claim it.
+        app.wait_text("PlayerTakeOver", "^Start playback$", 60)
+        app.click("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 90)
+        # Now playing is a page: the header over it and the bar under it stay.
+        self.check(app.text("PageTitle") == "Now playing" and app.exists("MenuStatus")
+                   and app.text("PlayerTrackName") == show,
+                   "Now playing opens between the header and the player bar")
         self.say(f"playing: {app.text('PlayerShowName')}, {app.text('PlayerEpisode')}, "
                  f"{app.text('PlayerAudioFormat')}")
         self.hear_sound("playing")
@@ -316,9 +323,7 @@ class Run:
         # ---- Scrub ----
         if has_chapters:
             # Start near the beginning.
-            app.invoke("PlayerSeekMode")
             app.set_value("PlayerTimelineSlider", 0.01)
-            app.invoke("PlayerSeekMode")
             time.sleep(3)
             first = app.text("PlayerChapterTitle")
             at = self.seconds(app.text("PlayerChapterElapsed"))
@@ -344,7 +349,6 @@ class Run:
             self.check(app.text("PlayerChapterTitle") == second, "Ctrl+] shows the next chapter")
             app.key("[", "control")
             self.check(app.text("PlayerChapterTitle") == first, "Ctrl+[ goes back")
-            app.invoke("PlayerSeekMode")
         app.set_value("PlayerTimelineSlider", 0.5)
         time.sleep(2)
         elapsed = self.seconds(app.text("PlayerElapsed"))
@@ -406,12 +410,20 @@ class Run:
         app.wait_text("PlayerPlayPause", "^Play$")
         paused_at = self.seconds(app.text("PlayerElapsed"))
 
-        # ---- The mini bar and the status dialog ----
+        # ---- Leaving Now playing, and the status dialog ----
         app.key("escape")
-        _, progress = self.mini_position()
-        self.check(app.text("MiniSessionBadge") == "Active",
-                   f"Escape collapses to the mini bar: {app.text('MiniShowName')}, {progress}, Active")
-        self.shot("mini-bar")
+        app.wait_text("PageTitle", "^Episode$")
+        _, progress = self.bar_position()
+        self.check(app.text("PlayerSessionBadge") == "Active" and not app.exists("PlayerShowName"),
+                   f"Escape leaves Now playing for the episode's page; the bar stays: "
+                   f"{app.text('PlayerTrackName')}, {progress}, Active")
+        self.shot("player-bar")
+        # The bar's own block opens the page again, and Back leaves it.
+        app.click("PlayerOpen")
+        app.wait_text("PageTitle", "^Now playing$")
+        app.click("NavBack")
+        app.wait_text("PageTitle", "^Episode$")
+        self.say("ok: the bar opens Now playing, and Back leaves it")
         app.click("MenuStatus")
         server_version = app.wait_text("StatusServerVersion", r"^\d+\.", 30)
         self.say(f"status: app {app.text('StatusAppVersion')}, server {server_version}, "
@@ -447,7 +459,7 @@ class Run:
             self.say("ok: and the running app's window is back")
         else:
             self.say("(the window did not minimize here: its coming back is not checked)")
-        self.check(self.process.poll() is None and app.text("MiniSessionBadge") == "Active",
+        self.check(self.process.poll() is None and app.text("PlayerSessionBadge") == "Active",
                    "the first instance is as it was")
         self.shot("second-launch")
 
@@ -455,21 +467,23 @@ class Run:
         self.stop_app()
         self.start_app()
         app.wait_text("PageTitle", "^Stations$", 90)
-        resume_at, resume_text = self.mini_position(30)
+        resume_at, resume_text = self.bar_position(30)
         self.check(abs(resume_at - paused_at) <= 2,
-                   f"after a restart the mini bar shows where it was left ({resume_text})")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+                   f"after a restart the player bar shows where it was left ({resume_text})")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         self.wait_until(lambda: self.rows("InProgress_"), "the episode under Continue listening", 30)
         self.shot("restarted")
-        app.invoke("MiniPlayPause")
-        # Playing an episode that is not loaded yet opens the player, as starting one does.
+        app.invoke("PlayerPlayPause")
+        # Playing an episode that is not loaded yet opens Now playing, as starting one does.
         app.wait_text("PlayerPlayPause", "^Pause$", 60)
+        app.wait_text("PageTitle", "^Now playing$")
         self.hear_sound("resumed", 3)
-        app.invoke("PlayerDone")
-        now, text = self.mini_position()
+        app.key("b", "control")
+        app.wait_text("PageTitle", "^Stations$")
+        now, text = self.bar_position()
         self.check(resume_at <= now <= resume_at + 15, f"it resumes from there ({text})")
-        app.invoke("MiniPlayPause")
-        app.wait_text("MiniPlayPause", "^Play$")
+        app.invoke("PlayerPlayPause")
+        app.wait_text("PlayerPlayPause", "^Play$")
 
         # ---- Sign out ----
         app.invoke("MenuSignOut")
@@ -517,8 +531,9 @@ class Run:
         app.wait_gone("CloseButton")
         self.check(app.exists(card), "without the player session the episode stays")
 
-        app.click("MiniTakeOver")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        app.wait_text("PlayerTakeOver", "^Take over$")
+        app.click("PlayerTakeOver")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         app.click(remove)
         app.find("SecondaryButton")
         self.shot("remove")
@@ -625,7 +640,7 @@ class Run:
 
         # ---- Play ----
         app.click(long_row)
-        app.click("PlayerStart")
+        app.click("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 90)
         self.check(app.text("PlayerShowName") == os.path.basename(long), "the player shows the file's name")
         self.hear_sound("the upload", 3)
@@ -648,10 +663,10 @@ class Run:
         # The launch arguments hold for one run.
         self.start_app(self.sign_in_arguments())
         app.wait_text("PageTitle", "^Stations$", 90)
-        resume_at, text = self.mini_position(30)
-        self.check(app.text("MiniShowName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
-                   f"after a restart the mini bar has the upload where it was left ({text})")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        resume_at, text = self.bar_position(30)
+        self.check(app.text("PlayerTrackName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
+                   f"after a restart the player bar has the upload where it was left ({text})")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         app.find("NavUploads", 30)
         app.key("u", "control")
         app.wait_text("PageTitle", "^Uploads$")
@@ -681,7 +696,7 @@ class Run:
         app.wait_gone(short_row)
         self.check([u["filename"] for u in self.uploads()] == [os.path.basename(long)],
                    "Delete takes the file from the server")
-        app.wait_gone("MiniShowName")
+        app.wait_text("PlayerTrackName", "^Nothing loaded$")
         self.say("ok: and out of the player")
         app.key("down", "control")
         app.key("d", "control", "shift")

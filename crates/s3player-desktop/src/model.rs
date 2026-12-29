@@ -1,6 +1,6 @@
 //! What the window shows and what its controls do, without the window: the
-//! sign-in and waiting screens, the browse pages, the mini bar, the player
-//! and the dialogs, over the sign-in and playback state.
+//! sign-in and waiting screens, the browse pages, the player bar, the Now
+//! playing page and the dialogs, over the sign-in and playback state.
 //!
 //! Lives on the app's thread. The window sends it [`Command`]s and is handed
 //! a [`ViewState`] whenever something changed.
@@ -239,8 +239,15 @@ impl Model {
                 _ => {}
             },
 
+            // The Now playing page lies over the browse pages: Back leaves
+            // it, and going anywhere else does too.
+            Action::Back if playback.is_expanded() => playback.set_is_expanded(false),
             Action::Back => library.back(),
-            Action::Home => library.go_home(),
+            Action::Home => {
+                playback.set_is_expanded(false);
+                library.go_home();
+            }
+            Action::Refresh if playback.is_expanded() => panel.refresh(),
             Action::Refresh => library.refresh(),
             Action::OpenRow => library.open_row(index),
             Action::ToggleFavorite => library.toggle_favorite(index),
@@ -255,6 +262,7 @@ impl Model {
             Action::MarkEpisodeCompleted => library.mark_episode_completed(),
             Action::OpenUploads => {
                 if library.has_uploads() {
+                    playback.set_is_expanded(false);
                     library.open_uploads(false);
                 }
             }
@@ -262,18 +270,16 @@ impl Model {
             Action::DismissSending => self.uploads.dismiss(index as i32),
             Action::AskDeleteUpload => library.ask_delete_upload(index),
 
-            Action::Expand => playback.set_is_expanded(true),
-            Action::Collapse => playback.set_is_expanded(false),
-            Action::ClaimSession => {
-                let playback = playback.clone();
-                start(async move { playback.claim_session().await });
+            // Only what is loaded has a Now playing page.
+            Action::Expand => {
+                if playback.current_track_id().is_some() {
+                    playback.set_is_expanded(true);
+                }
             }
-            Action::MiniPlayPause => panel.mini_play_pause(),
-            Action::TakeOver => playback.request_take_over(),
-            Action::StartPlayback => playback.request_activate(),
-            Action::Resume => playback.resume_from_snapshot(),
+            Action::Collapse => playback.set_is_expanded(false),
+            Action::TakeOver => panel.claim(),
             Action::CancelDownload => playback.cancel_download(),
-            Action::TogglePlayback => playback.toggle_playback(),
+            Action::TogglePlayback => panel.toggle_playback(),
             Action::SkipBack => playback.skip(-15.0),
             Action::SkipForward => playback.skip(30.0),
             Action::Replay => playback.confirm_replay(),
@@ -288,7 +294,6 @@ impl Model {
                 }
                 playback.set_is_expanded(false);
             }
-            Action::ToggleSeekMode => panel.toggle_seek_mode(),
             Action::PreviousChapter => panel.step_chapter(-1),
             Action::NextChapter => panel.step_chapter(1),
             Action::ScrubStart => panel.scrub_start(),
