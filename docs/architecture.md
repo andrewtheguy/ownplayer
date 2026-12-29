@@ -183,12 +183,13 @@ These are s3player's requirements alone. `radio_show_tools` is one importer, and
 `frontend/src/routes/router.tsx` defines the route tree under a single `RootLayout`:
 
 ```
-/                              → redirect to /stations
-/stations                      → StationsPage   (Continue listening + Recently Completed + station list)
+/                              → HomePage       (Favorites + Continue listening + Recently Completed)
+/stations                      → StationsPage   (station list)
 /stations/:station             → ShowsPage
 /shows/:show_id                → YearsPage
 /shows/:show_id/:year          → MonthsPage
 /shows/:show_id/:year/:month   → EpisodesPage
+/favorites/:show_id            → FavoritesPage  (a favorite show's latest episodes)
 /player/:episode_id            → PlayerPage
 /uploads                       → UploadsPage    (upload, list with upload dates newest first, delete)
 /uploads/play?key=             → UploadPlayerPage
@@ -257,12 +258,13 @@ PlayerPage mounts
 
 ### Home rows
 
-The stations page renders two horizontal rails above the stations grid:
+The home page (`/`) is what was listened to, as horizontal rails. The stations are on a page of their own, `/stations`, which the header links to.
 
+- **Favorites** — `GET /api/v1/shows/favorites` returns the shows marked as favorites.
 - **Continue listening** — `GET /api/v1/player/in-progress` returns incomplete episodes with enough saved duration and remaining playback time to resume.
 - **Recently Completed** — `GET /api/v1/player/recent-completed` returns completed episodes ordered by last playback.
 
-The two filters are mutually exclusive, so an episode should not appear in both.
+The two episode filters are mutually exclusive, so an episode should not appear in both. A rail with nothing in it is not shown; with all three empty the page says so and links to the stations.
 
 ## Tests
 

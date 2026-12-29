@@ -40,9 +40,10 @@ export function AppHeader() {
 
   return (
     <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur">
-      <div className="container mx-auto flex items-center justify-between gap-3 px-6 py-3">
+      {/* A phone has no room for one row: the links go under it. */}
+      <div className="container mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 py-3">
         <Link
-          to="/stations"
+          to="/"
           className="flex items-center gap-2 text-lg font-semibold tracking-tight"
         >
           <img
@@ -53,7 +54,16 @@ export function AppHeader() {
           />
           s3player
         </Link>
-        <div className="flex items-center gap-3">
+        <nav
+          aria-label="Main"
+          className="order-last flex w-full items-center gap-3 sm:order-none sm:ml-auto sm:w-auto"
+        >
+          <Link
+            to="/stations"
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            Stations
+          </Link>
           {server?.uploads_enabled && (
             <Link
               to="/uploads"
@@ -68,6 +78,8 @@ export function AppHeader() {
           >
             Status
           </Link>
+        </nav>
+        <div className="flex items-center gap-3">
           <span className="flex items-center gap-2 text-sm text-muted-foreground">
             <span
               aria-hidden="true"

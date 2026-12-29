@@ -1,6 +1,7 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { EpisodesPage } from '@/routes/episodes'
 import { FavoritesPage } from '@/routes/favorites'
+import { HomePage } from '@/routes/home'
 import { MonthsPage } from '@/routes/months'
 import { PlayerPage } from '@/routes/player'
 import { RootLayout } from '@/routes/root'
@@ -19,7 +20,7 @@ export function AppRouter() {
   return (
     <Routes>
       <Route element={<RootLayout />}>
-        <Route index element={<Navigate to="/stations" replace />} />
+        <Route index element={<HomePage />} />
         <Route path="stations" element={<StationsPage />} />
         <Route path="stations/:station" element={<ShowsPage />} />
         <Route path="shows/:show_id" element={<YearsPage />} />
