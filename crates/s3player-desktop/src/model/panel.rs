@@ -402,6 +402,10 @@ impl Panel {
                 Track::Episode { .. } => ("episode", " and moves it back to Continue listening"),
                 Track::Upload(_) => ("upload", ""),
             };
+            p.station = match track {
+                Track::Episode { show, .. } => show.station.to_uppercase().into(),
+                Track::Upload(_) => "".into(),
+            };
             p.show_name = track.name().into();
             p.episode_line = track.line().into();
             p.episode_title = track.title().unwrap_or_default().into();

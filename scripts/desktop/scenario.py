@@ -328,8 +328,10 @@ class Run:
                    f"the top bar leads back: {' › '.join(trail)} › {date}")
         self.narrow_window(date)
         app.find("EpisodePlay")
-        self.check(app.text("EpisodeShow") == show and app.text("EpisodeDate") in day,
-                   f"the details are of {show}, {app.text('EpisodeDate')} ({station}, {month})")
+        self.check(app.text("EpisodeName") == show and app.text("EpisodeLine").startswith(date)
+                   and app.text("EpisodeStation") == station.upper(),
+                   f"the details are of {show}, {app.text('EpisodeLine')} ({station}, {month})")
+        header = [app.text(f"Episode{part}") for part in ("Station", "Name", "Line")]
         self.wait_until(lambda: app.exists("EpisodeChapter_0") or app.exists("EpisodeNoChapters"),
                         "the chapters, or their absence")
         has_chapters = app.exists("EpisodeChapter_0")
@@ -345,8 +347,10 @@ class Run:
         self.check(app.text("PageTitle") == "Now playing" and app.exists("MenuStatus")
                    and app.text("PlayerTrackName") == show,
                    "Now playing opens between the header and the player bar")
-        self.say(f"playing: {app.text('PlayerShowName')}, {app.text('PlayerEpisode')}, "
-                 f"{app.text('PlayerAudioFormat')}")
+        self.say(f"playing: {app.text('PlayerName')}, {app.text('PlayerLine')}, "
+                 f"{app.text('PlayerFormat')}")
+        self.check([app.text(f"Player{part}") for part in ("Station", "Name", "Line")] == header,
+                   "Now playing shows the track as the episode's page does")
         self.hear_sound("playing")
         self.shot("playing")
 
@@ -444,7 +448,7 @@ class Run:
         app.key("escape")
         app.wait_text("PageTitle", f"^{re.escape(date)}$")
         _, progress = self.bar_position()
-        self.check(app.text("PlayerSessionBadge") == "Active" and not app.exists("PlayerShowName"),
+        self.check(app.text("PlayerSessionBadge") == "Active" and not app.exists("PlayerName"),
                    f"Escape leaves Now playing for the episode's page; the bar stays: "
                    f"{app.text('PlayerTrackName')}, {progress}, Active")
         self.shot("player-bar")
@@ -681,7 +685,7 @@ class Run:
         app.click(long_row)
         app.click("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 90)
-        self.check(app.text("PlayerShowName") == os.path.basename(long), "the player shows the file's name")
+        self.check(app.text("PlayerName") == os.path.basename(long), "the player shows the file's name")
         self.hear_sound("the upload", 3)
         app.set_value("PlayerTimelineSlider", 0.5)
         time.sleep(2)

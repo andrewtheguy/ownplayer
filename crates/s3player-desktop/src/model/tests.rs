@@ -528,7 +528,8 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
         assert_eq!(view.header.section, Section::Stations);
         assert_eq!(view.episode.show_name, "晨早新聞");
         assert_eq!(view.episode.title, "冬至特輯");
-        assert_eq!(view.episode.date, "2026-12-20");
+        assert_eq!(view.episode.station, "RADIO1");
+        assert_eq!(view.episode.line, "2026-12-20 · 06:00–07:00");
         let chapters: Vec<_> = view
             .episode_chapters
             .iter()
@@ -695,6 +696,24 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         assert_eq!(view.player.show_name, "晨早新聞");
         assert_eq!(view.player.episode_title, "冬至特輯");
         assert_eq!(view.player.episode_line, "2026-12-20 · 06:00–07:00");
+        // The header is that of the episode's page under it, word for word.
+        assert_eq!(view.page, Page::Episode);
+        assert_eq!(
+            (
+                &view.player.station,
+                &view.player.show_name,
+                &view.player.episode_title,
+                &view.player.episode_line
+            ),
+            (
+                &view.episode.station,
+                &view.episode.show_name,
+                &view.episode.title,
+                &view.episode.line
+            )
+        );
+        assert_eq!(view.player.station, "RADIO1");
+        assert!(view.episode.playing_here);
         assert!(view.player.live);
         assert_eq!(view.player.title, "Now playing");
         // The top bar names the page, which is no part of the sidebar's, and
@@ -1068,6 +1087,7 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
         assert_eq!(view.player.show_name, "memo.mp3");
         assert!(view.player.episode_line.starts_with("Uploaded 2026-12-2"));
         assert_eq!(view.player.episode_title, "");
+        assert_eq!(view.player.station, "");
         assert_eq!(view.player.format, "MP3");
         assert_eq!(view.player.details_text, "Show uploads");
         assert!(!view.player.has_chapters);

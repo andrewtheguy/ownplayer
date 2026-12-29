@@ -3,10 +3,10 @@
 // skips and claims playback; the page adds the chapters and their summaries.
 
 import { Palette, ProgressIndicator, ScrollView, Slider, Spinner } from "std-widgets.slint";
-import { Action, Badge, Bridge, ChapterState, Controls, Fields, PlayIcon, State } from "state.slint";
+import { Action, Badge, Bridge, Controls, Fields, PlayIcon, State } from "state.slint";
 import { Colors, Icons, Radius, Space, Type } from "theme.slint";
-import { AppButton, Banner, Bar, Level, Muted, Pill, Tappable } from "widgets.slint";
-import { Summaries } from "browse.slint";
+import { AppButton, Banner, Bar, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+import { ChapterList, Summaries, TrackHeader } from "track.slint";
 
 export component PlayerBar inherits Rectangle {
     // Too narrow for the timeline: a line along the top says how far it is.
@@ -231,43 +231,6 @@ export component PlayerBar inherits Rectangle {
     }
 }
 
-component ChapterRow inherits Tappable {
-    in property <ChapterState> chapter;
-    in property <int> index;
-    label: chapter.label;
-    accessible-id: chapter.id;
-    background: self.has-hover && self.enabled ? Colors.card-hover : transparent;
-    min-height: 36px;
-    clicked => {
-        Bridge.act(Action.seek-chapter, root.index, "", 0);
-    }
-    if root.chapter.current: Rectangle {
-        x: 0;
-        width: parent.width * Math.clamp(root.chapter.fraction, 0, 1);
-        border-radius: Radius.card;
-        background: Palette.accent-background.transparentize(75%);
-    }
-    HorizontalLayout {
-        padding-left: Space.m;
-        padding-right: Space.m;
-        padding-top: Space.s;
-        padding-bottom: Space.s;
-        spacing: Space.m;
-        Text {
-            text: root.chapter.title;
-            font-weight: root.chapter.current ? 600 : 400;
-            wrap: word-wrap;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-
-        Muted {
-            text: root.chapter.time;
-            vertical-alignment: center;
-        }
-    }
-}
-
 // The chapter the playhead is in, or the one browsed to, and where in it.
 component ChapterScrubber inherits Rectangle {
     border-radius: Radius.card;
@@ -352,8 +315,9 @@ component ChapterScrubber inherits Rectangle {
     }
 }
 
-// The Now playing page: what is loaded, its chapters and their summaries. It
-// has no play button of its own: the bar under it has.
+// The Now playing page: what is loaded, what can be done with it, its
+// chapters and their summaries, with the parts the episode's page shows an
+// episode with. It has no play button of its own: the bar under it has.
 export component NowPlaying inherits ScrollView {
     // As the browse pages.
     private property <length> margin: Space.l;
@@ -366,42 +330,13 @@ export component NowPlaying inherits ScrollView {
         width: Math.min(792px, root.visible-width - 2 * root.margin);
         height: self.preferred-height;
         spacing: Space.m;
-        VerticalLayout {
-            spacing: Space.xs;
-            Text {
-                text: State.player.show-name;
-                font-size: Type.heading;
-                font-weight: 600;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PlayerShowName";
-            }
-
-            if State.player.episode-title != "": Text {
-                text: State.player.episode-title;
-                font-size: Type.title;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PlayerEpisodeTitle";
-            }
-            HorizontalLayout {
-                alignment: start;
-                spacing: Space.s;
-                Muted {
-                    text: State.player.episode-line;
-                    font-size: Type.body;
-                    vertical-alignment: center;
-                    accessible-role: AccessibleRole.text;
-                    accessible-id: "PlayerEpisode";
-                }
-
-                if State.player.format != "": Pill {
-                    text: State.player.format;
-                    accessible-role: AccessibleRole.text;
-                    accessible-label: State.player.format;
-                    accessible-id: "PlayerAudioFormat";
-                }
-            }
+        TrackHeader {
+            prefix: "Player";
+            overline: State.player.station;
+            name: State.player.show-name;
+            title: State.player.episode-title;
+            line: State.player.episode-line;
+            format: State.player.format;
         }
 
         if State.player.status != "": Banner {
@@ -455,24 +390,6 @@ export component NowPlaying inherits ScrollView {
                 }
             }
         }
-        if State.player.live && State.player.has-chapters: ChapterScrubber { }
-        // Listed whoever plays it; they seek only while this device does.
-        if State.player.has-chapters: Rectangle {
-            border-radius: Radius.card;
-            background: Colors.card;
-            VerticalLayout {
-                padding: Space.xs;
-                for chapter[index] in State.player-chapters: ChapterRow {
-                    chapter: chapter;
-                    index: index;
-                    enabled: State.player.live;
-                }
-            }
-        }
-        if State.player-summaries.length > 0: Summaries {
-            summaries: State.player-summaries;
-            count: State.player.summary-count;
-        }
         HorizontalLayout {
             alignment: start;
             spacing: Space.s;
@@ -488,12 +405,26 @@ export component NowPlaying inherits ScrollView {
             }
             AppButton {
                 text: State.player.details-text;
-                plain: true;
                 accessible-id: "PlayerEpisodeDetails";
                 clicked => {
                     Bridge.act(Action.show-track-details, 0, "", 0);
                 }
             }
+        }
+
+        if State.player.has-chapters: SectionTitle {
+            text: "Chapters";
+        }
+        if State.player.live && State.player.has-chapters: ChapterScrubber { }
+        // Listed whoever plays it; they seek only while this device does.
+        if State.player.has-chapters: ChapterList {
+            chapters: State.player-chapters;
+            seeks: true;
+            enabled: State.player.live;
+        }
+        if State.player-summaries.length > 0: Summaries {
+            summaries: State.player-summaries;
+            count: State.player.summary-count;
         }
     }
 }

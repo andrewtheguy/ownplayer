@@ -61,6 +61,9 @@ export component AppButton inherits Rectangle {
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: root.round ? self.height / 2 : Radius.control;
+    // A button that is neither stands out from the page by its edge.
+    border-width: root.primary || root.plain ? 0 : 1px;
+    border-color: Colors.separator;
     opacity: root.enabled ? 1 : 0.45;
     background: !root.enabled ? root.fill : touch.pressed ? (root.plain ? Colors.card-hover : root.fill.darker(20%)) : touch.has-hover ? (root.plain ? Colors.card : root.fill.darker(8%)) : root.fill;
 

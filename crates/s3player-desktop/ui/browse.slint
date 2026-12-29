@@ -1,9 +1,10 @@
 // The browse pages.
 
 import { Palette, ScrollView } from "std-widgets.slint";
-import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, SendingState, State, SummaryState } from "state.slint";
+import { Action, Bridge, CardState, Fields, LoadPhase, Page, RowState, SendingState, State } from "state.slint";
 import { Colors, Icons, Radius, Space, Type } from "theme.slint";
-import { AppButton, Banner, Bar, Level, Muted, Pill, PlayingHere, SectionTitle, StateView, Tappable } from "widgets.slint";
+import { AppButton, Banner, Bar, Level, Muted, PlayingHere, SectionTitle, StateView, Tappable } from "widgets.slint";
+import { ChapterList, Summaries, TrackHeader } from "track.slint";
 
 component ListRow inherits Tappable {
     in property <RowState> entry;
@@ -181,31 +182,16 @@ component SendingRow inherits Rectangle {
     }
 }
 
-// What is above the list of uploads.
+// What is above the list of uploads: what can be uploaded (the button that
+// does it is the top bar's), and the files on their way.
 component UploadsTop inherits VerticalLayout {
     spacing: Space.s;
     padding-bottom: Space.s;
-    HorizontalLayout {
-        spacing: Space.m;
-        AppButton {
-            text: "Choose audio files…";
-            icon: Icons.upload;
-            has-icon: true;
-            primary: true;
-            accessible-id: "UploadsChoose";
-            clicked => {
-                Bridge.act(Action.choose-uploads, 0, "", 0);
-            }
-        }
-
-        Muted {
-            text: State.uploads.types;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            horizontal-stretch: 1;
-            accessible-role: AccessibleRole.text;
-            accessible-id: "UploadsTypes";
-        }
+    Muted {
+        text: State.uploads.types;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "UploadsTypes";
     }
 
     for file in State.sending: SendingRow {
@@ -355,180 +341,60 @@ component HomePage inherits VerticalLayout {
         error-id: "CompletedEmpty";
         empty-id: "CompletedEmpty";
     }
-    Muted {
-        text: State.version;
-        horizontal-alignment: center;
-        accessible-role: AccessibleRole.text;
-        accessible-id: "HomeVersion";
-    }
 }
 
-// One chapter summary, folded until it is asked for.
-export component SummaryFold inherits VerticalLayout {
-    in property <SummaryState> summary;
-    property <bool> open: false;
-    spacing: Space.xs;
-    Tappable {
-        label: root.summary.title;
-        accessible-id: root.summary.id;
-        accessible-expandable: true;
-        accessible-expanded: root.open;
-        height: 36px;
-        clicked => {
-            root.open = !root.open;
-        }
-        HorizontalLayout {
-            padding-left: Space.m;
-            padding-right: Space.m;
-            spacing: Space.s;
-            Text {
-                text: root.summary.title;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-
-            Image {
-                source: root.open ? Icons.chevron-up : Icons.chevron-down;
-                colorize: Colors.muted;
-                width: 16px;
-                height: 16px;
-                y: (parent.height - self.height) / 2;
-            }
-        }
-    }
-
-    if root.open: HorizontalLayout {
-        padding-left: Space.m;
-        padding-right: Space.m;
-        padding-bottom: Space.s;
-        TextInput {
-            text: root.summary.content;
-            read-only: true;
-            wrap: word-wrap;
-            single-line: false;
-            color: Palette.foreground;
-            accessible-label: root.summary.title;
-        }
-    }
-}
-
-export component Summaries inherits VerticalLayout {
-    in property <[SummaryState]> summaries;
-    in property <string> count;
-    spacing: Space.s;
-    HorizontalLayout {
-        SectionTitle {
-            text: "Chapter summaries";
-            horizontal-stretch: 1;
-        }
-
-        Muted {
-            text: root.count;
-            vertical-alignment: center;
-        }
-    }
-
-    for summary in root.summaries: SummaryFold {
-        summary: summary;
-    }
-}
-
+// An episode: what it is, what can be done with it, its chapters and their
+// summaries. The Now playing page shows a track with the same parts.
 component EpisodePage inherits VerticalLayout {
     spacing: Space.m;
-    Rectangle {
-        border-radius: Radius.card;
-        background: Colors.card;
-        VerticalLayout {
-            padding: Space.l;
-            spacing: Space.s;
-            Text {
-                text: State.episode.show-name;
-                font-size: Type.heading;
-                font-weight: 600;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "EpisodeShow";
-            }
+    TrackHeader {
+        prefix: "Episode";
+        overline: State.episode.station;
+        name: State.episode.show-name;
+        title: State.episode.title;
+        line: State.episode.line;
+        playing-here: State.episode.playing-here;
+        format: State.episode.format;
+        completed: State.episode.completed;
+    }
 
-            if State.episode.title != "": Text {
-                text: State.episode.title;
-                font-size: Type.title;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "EpisodeTitle";
+    if !State.episode.playing-here || !State.episode.completed: HorizontalLayout {
+        alignment: start;
+        spacing: Space.s;
+        if !State.episode.playing-here: AppButton {
+            text: State.episode.play-text;
+            icon: Icons.play;
+            has-icon: true;
+            primary: true;
+            accessible-id: "EpisodePlay";
+            clicked => {
+                Bridge.act(Action.play-episode, 0, "", 0);
             }
-
-            Text {
-                text: State.episode.date;
-                font-size: Type.body;
-                font-weight: 600;
-                color: Colors.muted;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "EpisodeDate";
-            }
-
-            Muted {
-                text: State.episode.caption;
-            }
-
-            if State.episode.playing-here: HorizontalLayout {
-                alignment: start;
-                spacing: Space.s;
-                PlayingHere {
-                    accessible-id: "EpisodePlayingHere";
-                }
-
-                if State.episode.format != "": Pill {
-                    text: State.episode.format;
-                }
-            }
-            if !State.episode.playing-here: AppButton {
-                text: State.episode.play-text;
-                icon: Icons.play;
-                has-icon: true;
-                primary: true;
-                min-height: 36px;
-                accessible-id: "EpisodePlay";
-                clicked => {
-                    Bridge.act(Action.play-episode, 0, "", 0);
-                }
-            }
-            if !State.episode.playing-here && State.episode.saved-position != "": Muted {
-                text: State.episode.saved-position;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "EpisodeSavedPosition";
-            }
-            if State.episode.completed: HorizontalLayout {
-                alignment: start;
-                Pill {
-                    text: "✓ Completed";
-                    tint: Colors.success;
-                    accessible-role: AccessibleRole.text;
-                    accessible-label: "Completed";
-                    accessible-id: "EpisodeCompleted";
-                }
-            }
-            if !State.episode.completed: AppButton {
-                text: "Mark as completed";
-                icon: Icons.check;
-                has-icon: true;
-                enabled: State.episode.can-mark;
-                accessible-id: "EpisodeMarkCompleted";
-                clicked => {
-                    Bridge.act(Action.mark-episode-completed, 0, "", 0);
-                }
-            }
-            if State.episode.mark-error != "": Text {
-                text: State.episode.mark-error;
-                color: Colors.error;
-                font-size: Type.caption;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "EpisodeMarkCompletedError";
+        }
+        if !State.episode.completed: AppButton {
+            text: "Mark as completed";
+            icon: Icons.check;
+            has-icon: true;
+            enabled: State.episode.can-mark;
+            accessible-id: "EpisodeMarkCompleted";
+            clicked => {
+                Bridge.act(Action.mark-episode-completed, 0, "", 0);
             }
         }
     }
-
+    if !State.episode.playing-here && State.episode.saved-position != "": Muted {
+        text: State.episode.saved-position;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "EpisodeSavedPosition";
+    }
+    if State.episode.mark-error != "": Text {
+        text: State.episode.mark-error;
+        color: Colors.error;
+        font-size: Type.caption;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-id: "EpisodeMarkCompletedError";
+    }
     SectionTitle {
         text: State.episode.details.phase == LoadPhase.loading || State.episode.details.phase == LoadPhase.failed ? "Details" : "Chapters";
     }
@@ -540,28 +406,8 @@ component EpisodePage inherits VerticalLayout {
         error-id: "EpisodeNoChapters";
         empty-id: "EpisodeNoChapters";
     }
-    if State.episode.details.phase == LoadPhase.ready: Rectangle {
-        border-radius: Radius.card;
-        background: Colors.card;
-        VerticalLayout {
-            padding: Space.s;
-            for chapter in State.episode-chapters: HorizontalLayout {
-                padding: Space.s;
-                spacing: Space.m;
-                Text {
-                    text: chapter.title;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
-                    accessible-role: AccessibleRole.text;
-                    accessible-id: chapter.id;
-                }
-
-                Muted {
-                    text: chapter.time;
-                    vertical-alignment: center;
-                }
-            }
-        }
+    if State.episode.details.phase == LoadPhase.ready: ChapterList {
+        chapters: State.episode-chapters;
     }
     if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: SectionTitle {
         text: "Chapter summaries";

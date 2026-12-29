@@ -193,11 +193,12 @@ export struct CardState {
 }
 
 export struct EpisodeState {
+    station: string,
     show-name: string,
     // The episode's own title. Empty when it has none.
     title: string,
-    date: string,
-    caption: string,
+    // When it aired.
+    line: string,
     // This device is playing it.
     playing-here: bool,
     format: string,
@@ -271,6 +272,8 @@ export struct PlayerState {
     // The page is shown in place of the browse page.
     expanded: bool,
     title: string,
+    // An episode's station. Empty for an upload.
+    station: string,
     // The show's name, or the upload's file name.
     show-name: string,
     // The episode's own title. Empty when it has none.

@@ -107,6 +107,7 @@ fn home_view() -> ViewState {
     ViewState {
         screen: Screen::Main,
         page: Page::Home,
+        version: "Version 1.2.3".into(),
         header: HeaderState {
             title: "Home".into(),
             section: Section::Home,
@@ -201,6 +202,60 @@ fn shows_view(count: usize) -> ViewState {
     }
 }
 
+/// An episode's page, opened from the home page: begun, with two chapters.
+fn episode_view() -> ViewState {
+    let chapter = |index: usize, title: &str, time: &str| ChapterState {
+        id: format!("EpisodeChapter_{index}").into(),
+        label: title.into(),
+        title: title.into(),
+        time: time.into(),
+        ..Default::default()
+    };
+    ViewState {
+        page: Page::Episode,
+        page_id: 5,
+        header: HeaderState {
+            title: "2026-12-20".into(),
+            section: Section::Home,
+            can_go_back: true,
+            ..Default::default()
+        },
+        crumbs: vec![CrumbState {
+            id: "Crumb_0".into(),
+            text: "Home".into(),
+        }],
+        episode: EpisodeState {
+            station: "RADIO1".into(),
+            show_name: "晨早新聞".into(),
+            title: "冬至特輯".into(),
+            line: "2026-12-20 · 06:00–07:00".into(),
+            play_text: "Resume".into(),
+            saved_position: "Saved position 0:30 / 2:00".into(),
+            can_mark: true,
+            details: SectionState {
+                phase: LoadPhase::Ready,
+                ..Default::default()
+            },
+            summaries: SectionState {
+                phase: LoadPhase::Ready,
+                ..Default::default()
+            },
+            summary_count: "1".into(),
+            ..Default::default()
+        },
+        episode_chapters: vec![
+            chapter(0, "開場", "0:00 - 1:00"),
+            chapter(1, "粵曲選段", "1:00 - 2:00"),
+        ],
+        episode_summaries: vec![SummaryState {
+            id: "Summary_1".into(),
+            title: "Chapter 01".into(),
+            content: "The **news**.".into(),
+        }],
+        ..home_view()
+    }
+}
+
 fn uploads_view() -> ViewState {
     let upload = |name: &str, caption: &str, fraction: f32| RowState {
         caption: caption.into(),
@@ -266,6 +321,7 @@ fn player_view() -> ViewState {
         player: PlayerState {
             expanded: true,
             title: "Now playing".into(),
+            station: "RADIO1".into(),
             show_name: "晨早新聞".into(),
             episode_title: "冬至特輯".into(),
             episode_line: "2026-12-20 · 06:00–07:00".into(),
@@ -386,6 +442,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert!(label(&window, "InProgress_10").contains("晨早新聞"));
         // The sidebar: the parts of the app by name, the one shown marked.
         assert_eq!(label(&window, "SidebarTitle"), "s3player");
+        assert_eq!(label(&window, "AppVersion"), "Version 1.2.3");
         assert_eq!(label(&window, "NavHome"), "Home");
         assert_eq!(label(&window, "NavStations"), "Stations");
         assert_eq!(label(&window, "MenuStatus"), "Status");
@@ -610,6 +667,10 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "SendingStatus_4"), "50%");
         assert_eq!(label(&window, "SendingStatus_7"), "Not a supported type.");
         assert_controls_are_named(&window, "uploads");
+        // What the page is for is in the top bar, beside Refresh.
+        let top = |id: &str| probe::find(&window, id).unwrap().absolute_position().y;
+        assert!((top("UploadsChoose") - top("NavRefresh")).abs() < 1.0);
+        assert_eq!(label(&window, "UploadsChoose"), "Choose audio files…");
         click(&window, "UploadsChoose");
         click(&window, "SendingDismiss_7");
         // The button on a row does not open the row.
@@ -632,6 +693,66 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
                 (Action::OpenRow, 0),
             ]
         );
+
+        // ---- An episode ----
+        presenter.show(episode_view());
+        settle().await;
+        assert_eq!(label(&window, "PageTitle"), "2026-12-20");
+        assert!(probe::find(&window, "UploadsChoose").is_none());
+        // The header: where it is from, what it is, when it aired.
+        let header = |prefix: &str| {
+            ["Station", "Name", "Title", "Line"]
+                .map(|part| label(&window, &format!("{prefix}{part}")))
+        };
+        let episode_header = header("Episode");
+        assert_eq!(
+            episode_header,
+            ["RADIO1", "晨早新聞", "冬至特輯", "2026-12-20 · 06:00–07:00"]
+        );
+        assert!(probe::find(&window, "EpisodePlayingHere").is_none());
+        assert!(probe::find(&window, "EpisodeCompleted").is_none());
+        // What can be done with it, side by side.
+        assert_eq!(label(&window, "EpisodePlay"), "Resume");
+        assert_eq!(
+            label(&window, "EpisodeSavedPosition"),
+            "Saved position 0:30 / 2:00"
+        );
+        assert!((top("EpisodePlay") - top("EpisodeMarkCompleted")).abs() < 1.0);
+        assert!(left_of("EpisodePlay") < left_of("EpisodeMarkCompleted"));
+        // Its chapters are read, not pressed: nothing is loaded to seek in.
+        let chapter = probe::find(&window, "EpisodeChapter_1").unwrap();
+        assert_eq!(chapter.accessible_role(), Some(AccessibleRole::Text));
+        assert_eq!(label(&window, "EpisodeChapter_1"), "粵曲選段");
+        assert!(probe::find(&window, "Summary_1").is_some());
+        assert_controls_are_named(&window, "episode");
+        click(&window, "EpisodeChapter_1");
+        click(&window, "EpisodePlay");
+        click(&window, "EpisodeMarkCompleted");
+        press_key(&window, "return", &["control"]).unwrap();
+        press_key(&window, "k", &["control"]).unwrap();
+        assert_eq!(
+            actions(&sent),
+            [
+                Action::PlayEpisode,
+                Action::MarkEpisodeCompleted,
+                Action::PlayEpisode,
+                Action::MarkEpisodeCompleted,
+            ]
+        );
+        // Played here and listened to: the marks say so, and neither button
+        // is offered.
+        let mut done = episode_view();
+        done.episode.playing_here = true;
+        done.episode.format = "M4A".into();
+        done.episode.completed = true;
+        presenter.show(done);
+        settle().await;
+        assert_eq!(label(&window, "EpisodePlayingHere"), "Playing here");
+        assert_eq!(label(&window, "EpisodeFormat"), "M4A");
+        assert_eq!(label(&window, "EpisodeCompleted"), "Completed");
+        assert!(probe::find(&window, "EpisodePlay").is_none());
+        assert!(probe::find(&window, "EpisodeMarkCompleted").is_none());
+        assert!(probe::find(&window, "EpisodeSavedPosition").is_none());
 
         // ---- A dialog takes the keyboard ----
         let mut asking = home_view();
@@ -703,6 +824,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PlayerBack15"), "Back 15 seconds");
         // And the sidebar its entries, as icons that still say what they are.
         assert!(probe::find(&window, "SidebarTitle").is_none());
+        assert!(probe::find(&window, "AppVersion").is_none());
         assert_eq!(label(&window, "NavStations"), "Stations");
         assert_eq!(label(&window, "MenuSignOut"), "Sign out");
         assert_controls_are_named(&window, "a narrow window");
@@ -768,7 +890,16 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PageTitle"), "Now playing");
         assert_eq!(label(&window, "PlayerOpen"), "Close Now playing");
         assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
-        assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
+        // The track's header is the episode's page's: the same parts, saying
+        // the same.
+        assert_eq!(header("Player"), episode_header);
+        assert_eq!(label(&window, "PlayerFormat"), "M4A");
+        assert!(probe::find(&window, "PlayerPlayingHere").is_none());
+        // What can be done with it, side by side, as on the episode's page.
+        assert!((top("PlayerMarkCompleted") - top("PlayerEpisodeDetails")).abs() < 1.0);
+        // Its chapters are buttons here: they seek in what is loaded.
+        let chapter = probe::find(&window, "PlayerChapter_1").unwrap();
+        assert_eq!(chapter.accessible_role(), Some(AccessibleRole::Button));
         // The browse page is gone from under it; the sidebar, which marks no
         // part of the app now, the top bar and the player bar stay.
         assert!(probe::find(&window, "InProgress_10").is_none());

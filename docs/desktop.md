@@ -108,6 +108,13 @@ One system, so that a screen added later looks like the others:
   page between the top bar and the bar, not a screen of its own: it adds the
   chapters, their scrubber and their summaries, and has no play button. Back
   or Escape leaves it for the page under it.
+- **One track, shown one way.** An episode's page and Now playing show a
+  track with the same parts (`ui/track.slint`): `TrackHeader` (station, name,
+  title, when it aired, and its marks), `ChapterList` and `Summaries`. The
+  chapters are buttons that seek only on Now playing, where the track is
+  loaded. What can be done with the track is a row of buttons under the
+  header; what a whole page is for (choosing files, on Uploads) is in the top
+  bar.
 - **"Playing here".** What this device is playing is marked with the one
   `PlayingHere` part, on a card, a row and an episode's page. It says
   "here" because the player session may be another device's: the mark is

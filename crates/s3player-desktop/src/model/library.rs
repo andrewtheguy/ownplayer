@@ -1694,20 +1694,15 @@ impl Library {
     fn view_episode(&self, page: &EpisodePage, view: &mut ViewState) {
         let (episode, show) = (page.episode(), page.show());
         let playing_here = self.is_playing_here(&TrackId::Episode(episode.id));
-        let slot = time_slot(episode.time_slot.as_deref());
         let resumable = page
             .progress
             .as_ref()
             .filter(|progress| !progress.completed && progress.position_ms > 0);
         view.page = Page::Episode;
+        view.episode.station = show.station.to_uppercase().into();
         view.episode.show_name = show.name.as_str().into();
         view.episode.title = episode.title.as_deref().unwrap_or_default().into();
-        view.episode.date = day(episode.aired_on).into();
-        view.episode.caption = if slot.is_empty() {
-            show.station.as_str().into()
-        } else {
-            format!("{} · {slot}", show.station).into()
-        };
+        view.episode.line = aired_line(episode).into();
         view.episode.playing_here = playing_here;
         view.episode.format = if playing_here {
             self.playback

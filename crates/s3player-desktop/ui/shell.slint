@@ -2,9 +2,9 @@
 // app, and the top bar, which says where the page shown is and leads back.
 
 import { Palette } from "std-widgets.slint";
-import { Action, Bridge, Section, State } from "state.slint";
+import { Action, Bridge, Page, Section, State } from "state.slint";
 import { Colors, Icons, Radius, Space, Type } from "theme.slint";
-import { AppButton, NavItem, Tappable } from "widgets.slint";
+import { AppButton, Muted, NavItem, Tappable } from "widgets.slint";
 
 export component Sidebar inherits Rectangle {
     // The icons alone: the window is too narrow for their names.
@@ -79,6 +79,17 @@ export component Sidebar inherits Rectangle {
             accessible-id: "MenuSignOut";
             clicked => {
                 Bridge.act(Action.ask-sign-out, 0, "", 0);
+            }
+        }
+
+        if !root.compact: HorizontalLayout {
+            padding-left: Space.m;
+            padding-top: Space.xs;
+            Muted {
+                text: State.version;
+                overflow: elide;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "AppVersion";
             }
         }
     }
@@ -192,6 +203,20 @@ export component TopBar inherits Rectangle {
             horizontal-stretch: 1;
         }
 
+        // What the page is for, where it is one thing: sending files.
+        if State.page == Page.uploads && !State.player.expanded: AppButton {
+            text: root.tight ? "Upload…" : "Choose audio files…";
+            icon: Icons.upload;
+            has-icon: true;
+            primary: true;
+            label: "Choose audio files…";
+            accessible-id: "UploadsChoose";
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            clicked => {
+                Bridge.act(Action.choose-uploads, 0, "", 0);
+            }
+        }
         AppButton {
             icon: Icons.refresh;
             has-icon: true;
