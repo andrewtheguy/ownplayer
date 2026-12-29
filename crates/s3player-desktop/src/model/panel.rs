@@ -368,7 +368,7 @@ impl Panel {
         let p = &mut view.player;
 
         p.expanded = playback.is_expanded();
-        p.title = track.as_ref().map_or("Now Playing", Track::name).into();
+        p.title = track.as_ref().map_or("Now playing", Track::name).into();
         p.has_episode = track.is_some();
         if let Some(track) = &track {
             let (noun, moves) = match track {
@@ -379,8 +379,8 @@ impl Panel {
             p.episode_line = track.line().into();
             p.episode_title = track.title().unwrap_or_default().into();
             p.details_text = match track {
-                Track::Episode { .. } => "Show Episode Details",
-                Track::Upload(_) => "Show Uploads",
+                Track::Episode { .. } => "Show episode details",
+                Track::Upload(_) => "Show uploads",
             }
             .into();
             p.unplayable_title = format!("Cannot play this {noun}").into();
@@ -539,7 +539,7 @@ impl Panel {
                         false,
                     ),
                     SessionState::Inactive => (
-                        "Start Playback claims playback on this device.".to_owned(),
+                        "Start playback claims playback on this device.".to_owned(),
                         false,
                         false,
                         false,

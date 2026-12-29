@@ -2,11 +2,12 @@
 
 import { Palette, ProgressIndicator, ScrollView, Slider, Spinner } from "std-widgets.slint";
 import { Action, Badge, Bridge, ChapterState, Controls, Fields, MiniAction, PlayIcon, State } from "state.slint";
-import { AppButton, Banner, Bar, Colors, Icons, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+import { Colors, Icons, Radius, Space, Type } from "theme.slint";
+import { AppButton, Banner, Bar, Level, Muted, Pill, Tappable } from "widgets.slint";
 import { Summaries } from "browse.slint";
 
 export component MiniBar inherits Rectangle {
-    height: 68px;
+    height: 76px;
     background: Palette.alternate-background;
 
     Rectangle {
@@ -21,13 +22,13 @@ export component MiniBar inherits Rectangle {
         value: State.mini.fraction;
     }
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 12px;
-        padding-top: 6px;
-        padding-bottom: 4px;
-        spacing: 10px;
+        padding-left: Space.m;
+        padding-right: Space.m;
+        padding-top: Space.s;
+        padding-bottom: Space.xs;
+        spacing: Space.m;
         if State.mini.has-episode: Tappable {
-            label: "Open now playing";
+            label: "Open Now playing";
             accessible-id: "MiniOpen";
             background: self.has-hover ? Colors.card : transparent;
             horizontal-stretch: 1;
@@ -35,16 +36,16 @@ export component MiniBar inherits Rectangle {
                 Bridge.act(Action.expand, 0, "", 0);
             }
             VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
+                padding-left: Space.s;
+                padding-right: Space.s;
                 alignment: center;
-                spacing: 1px;
+                spacing: Space.xs;
                 HorizontalLayout {
                     alignment: start;
-                    spacing: 4px;
+                    spacing: Space.xs;
                     Text {
-                        text: State.mini.completed ? "Completed" : "Now Playing";
-                        font-size: 11px;
+                        text: State.mini.completed ? "Completed" : "Now playing";
+                        font-size: Type.caption;
                         color: State.mini.completed ? Colors.success : Colors.muted;
                     }
 
@@ -73,13 +74,13 @@ export component MiniBar inherits Rectangle {
             }
         }
         if !State.mini.has-episode: VerticalLayout {
-            padding-left: 8px;
+            padding-left: Space.s;
             alignment: center;
-            spacing: 1px;
+            spacing: Space.xs;
             horizontal-stretch: 1;
             Muted {
                 text: "Session";
-                font-size: 11px;
+                font-size: Type.caption;
             }
 
             Text {
@@ -139,7 +140,7 @@ export component MiniBar inherits Rectangle {
             }
         }
         if State.mini.action == MiniAction.take-over: AppButton {
-            text: "Take Over";
+            text: "Take over";
             primary: true;
             accessible-id: "MiniTakeOver";
             y: (parent.height - self.height) / 2;
@@ -164,15 +165,15 @@ component ChapterRow inherits Tappable {
     if root.chapter.current: Rectangle {
         x: 0;
         width: parent.width * Math.clamp(root.chapter.fraction, 0, 1);
-        border-radius: 8px;
+        border-radius: Radius.card;
         background: Palette.accent-background.transparentize(75%);
     }
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
+        padding-left: Space.m;
+        padding-right: Space.m;
+        padding-top: Space.s;
+        padding-bottom: Space.s;
+        spacing: Space.m;
         Text {
             text: root.chapter.title;
             font-weight: root.chapter.current ? 600 : 400;
@@ -189,7 +190,7 @@ component ChapterRow inherits Tappable {
 }
 
 component Scrubber inherits VerticalLayout {
-    spacing: 6px;
+    spacing: Space.s;
     if State.player.has-chapters: HorizontalLayout {
         alignment: end;
         AppButton {
@@ -202,7 +203,7 @@ component Scrubber inherits VerticalLayout {
         }
     }
     if State.player.chapter-mode: HorizontalLayout {
-        spacing: 6px;
+        spacing: Space.s;
         AppButton {
             icon: Icons.previous;
             has-icon: true;
@@ -308,13 +309,13 @@ component Scrubber inherits VerticalLayout {
 component PlayerControls inherits Rectangle {
     height: State.player.controls == Controls.busy ? 76px : 48px;
     if State.player.controls == Controls.busy: Rectangle {
-        border-radius: 8px;
+        border-radius: Radius.card;
         background: Colors.card;
         VerticalLayout {
-            padding: 10px;
-            spacing: 8px;
+            padding: Space.m;
+            spacing: Space.s;
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Space.s;
                 Text {
                     text: State.player.download-text;
                     vertical-alignment: center;
@@ -339,7 +340,7 @@ component PlayerControls inherits Rectangle {
         }
     }
     if State.player.controls == Controls.take-over: AppButton {
-        text: "Take Over Playback";
+        text: "Take over playback";
         primary: true;
         accessible-id: "PlayerTakeOver";
         clicked => {
@@ -347,7 +348,7 @@ component PlayerControls inherits Rectangle {
         }
     }
     if State.player.controls == Controls.start: AppButton {
-        text: "Start Playback";
+        text: "Start playback";
         icon: Icons.play;
         has-icon: true;
         primary: true;
@@ -372,7 +373,7 @@ component PlayerControls inherits Rectangle {
         }
     }
     if State.player.controls == Controls.transport: HorizontalLayout {
-        spacing: 10px;
+        spacing: Space.m;
         AppButton {
             text: "−15 s";
             icon: Icons.back;
@@ -420,12 +421,12 @@ export component NowPlaying inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             height: 48px;
-            padding-left: 16px;
-            padding-right: 10px;
-            spacing: 8px;
+            padding-left: Space.l;
+            padding-right: Space.m;
+            spacing: Space.s;
             Text {
                 text: State.player.title;
-                font-size: 17px;
+                font-size: Type.title;
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
@@ -461,12 +462,12 @@ export component NowPlaying inherits Rectangle {
                 y: 16px;
                 width: Math.min(768px, body.visible-width - 32px);
                 height: self.preferred-height;
-                spacing: 12px;
+                spacing: Space.m;
                 if State.player.has-episode: VerticalLayout {
-                    spacing: 4px;
+                    spacing: Space.xs;
                     Text {
                         text: State.player.show-name;
-                        font-size: 22px;
+                        font-size: Type.heading;
                         font-weight: 600;
                         wrap: word-wrap;
                         accessible-role: AccessibleRole.text;
@@ -475,7 +476,7 @@ export component NowPlaying inherits Rectangle {
 
                     if State.player.episode-title != "": Text {
                         text: State.player.episode-title;
-                        font-size: 15px;
+                        font-size: Type.title;
                         wrap: word-wrap;
                         accessible-role: AccessibleRole.text;
                         accessible-id: "PlayerEpisodeTitle";
@@ -483,10 +484,10 @@ export component NowPlaying inherits Rectangle {
 
                     HorizontalLayout {
                         alignment: start;
-                        spacing: 8px;
+                        spacing: Space.s;
                         Muted {
                             text: State.player.episode-line;
-                            font-size: 13px;
+                            font-size: Type.body;
                             vertical-alignment: center;
                             accessible-role: AccessibleRole.text;
                             accessible-id: "PlayerEpisode";
@@ -515,7 +516,7 @@ export component NowPlaying inherits Rectangle {
                 PlayerControls { }
 
                 if State.player.unplayable: VerticalLayout {
-                    spacing: 4px;
+                    spacing: Space.xs;
                     Text {
                         text: State.player.unplayable-title;
                         font-weight: 600;
@@ -531,7 +532,7 @@ export component NowPlaying inherits Rectangle {
                     }
                 }
                 if State.player.replay: VerticalLayout {
-                    spacing: 6px;
+                    spacing: Space.s;
                     Text {
                         text: State.player.replay-title;
                         font-weight: 600;
@@ -562,10 +563,10 @@ export component NowPlaying inherits Rectangle {
                 }
                 if State.player.live: Scrubber { }
                 if State.player.live && State.player.has-chapters: Rectangle {
-                    border-radius: 8px;
+                    border-radius: Radius.card;
                     background: Colors.card;
                     VerticalLayout {
-                        padding: 4px;
+                        padding: Space.xs;
                         for chapter[index] in State.player-chapters: ChapterRow {
                             chapter: chapter;
                             index: index;
@@ -577,7 +578,7 @@ export component NowPlaying inherits Rectangle {
                     count: State.player.summary-count;
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Space.m;
                     Text {
                         text: State.player.status;
                         color: State.player.status-error ? Colors.error : State.player.status-warning ? Colors.warning : Colors.muted;

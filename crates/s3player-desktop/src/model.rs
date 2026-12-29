@@ -302,8 +302,9 @@ impl Model {
                     title: "Status".to_owned(),
                     message: String::new(),
                     primary: Some("Refresh".to_owned()),
+                    destructive: false,
                     secondary: None,
-                    close: "Done".to_owned(),
+                    close: "Close".to_owned(),
                 }) {
                     self.status.refresh();
                 }
@@ -313,7 +314,8 @@ impl Model {
                     purpose: Purpose::SignOut,
                     title: "Sign out?".to_owned(),
                     message: "You'll need to enter the password again to sign back in.".to_owned(),
-                    primary: Some("Sign Out".to_owned()),
+                    primary: Some("Sign out".to_owned()),
+                    destructive: true,
                     secondary: None,
                     close: "Cancel".to_owned(),
                 });
@@ -327,8 +329,9 @@ impl Model {
                     message: "Files are still being uploaded. What is not finished is lost."
                         .to_owned(),
                     primary: Some("Quit".to_owned()),
+                    destructive: true,
                     secondary: None,
-                    close: "Keep Uploading".to_owned(),
+                    close: "Keep uploading".to_owned(),
                 });
             }
             Action::DialogPrimary => match self.dialogs.current().map(|dialog| dialog.purpose) {
@@ -394,9 +397,9 @@ impl Model {
         view.login.error = auth.error_message().unwrap_or_default().into();
         view.login.busy = auth.is_logging_in();
         view.login.submit_text = match (auth.is_logging_in(), p2p) {
-            (false, _) => "Sign In",
+            (false, _) => "Sign in",
             (true, true) => "Connecting…",
-            (true, false) => "Signing In…",
+            (true, false) => "Signing in…",
         }
         .into();
         view.login.version = view.version.as_str().into();
@@ -413,7 +416,7 @@ impl Model {
             Gate::P2pFailed => {
                 view.gate.title = "Couldn't start P2P".into();
                 view.gate.message = auth.p2p_start_error().unwrap_or_default().into();
-                view.gate.secondary = "Sign Out".into();
+                view.gate.secondary = "Sign out".into();
                 view.gate.secondary_id = "GateSignOut".into();
             }
             Gate::ValidationFailed => {
@@ -422,7 +425,7 @@ impl Model {
                     .player_session_validation_error()
                     .unwrap_or_default()
                     .into();
-                view.gate.secondary = "Clear and Continue".into();
+                view.gate.secondary = "Clear and continue".into();
                 view.gate.secondary_id = "GateClear".into();
             }
             Gate::Login | Gate::Main => {}
@@ -449,6 +452,7 @@ impl Model {
             view.dialog.title = dialog.title.into();
             view.dialog.message = dialog.message.into();
             view.dialog.primary = dialog.primary.unwrap_or_default().into();
+            view.dialog.destructive = dialog.destructive;
             view.dialog.secondary = dialog.secondary.unwrap_or_default().into();
             view.dialog.close = dialog.close.into();
         }

@@ -7,6 +7,7 @@ import { GateScreen, LoginScreen } from "gate.slint";
 import { Header, PageHost } from "browse.slint";
 import { MiniBar, NowPlaying } from "player.slint";
 import { DialogLayer } from "dialogs.slint";
+import { Type } from "theme.slint";
 
 export * from "state.slint";
 
@@ -21,6 +22,7 @@ export component AppWindow inherits Window {
     // missing and show as blanks. This is Windows' own Traditional Chinese UI
     // font, whose Latin letters match Segoe UI. Empty is the system default.
     default-font-family: Platform.os == OperatingSystemType.windows ? "Microsoft JhengHei UI" : "";
+    default-font-size: Type.body;
     preferred-width: 900px;
     preferred-height: 820px;
     min-width: 480px;
@@ -97,7 +99,7 @@ export component AppWindow inherits Window {
                 root.act(Action.resume);
             }
         } else if (root.main && State.page == Page.episode) {
-            if (!State.episode.now-playing) {
+            if (!State.episode.playing-here) {
                 root.act(Action.play-episode);
             }
         } else if (root.main && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {

@@ -2,13 +2,14 @@
 
 import { AboutSlint, Palette, ScrollView } from "std-widgets.slint";
 import { Action, Bridge, DialogKind, PathState, State } from "state.slint";
-import { AppButton, Colors, Icons, Muted, Pill, SectionTitle } from "widgets.slint";
+import { Colors, Icons, Radius, Space, Type } from "theme.slint";
+import { AppButton, Muted, Pill, SectionTitle } from "widgets.slint";
 
 component StatusRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
     in property <string> id;
-    spacing: 12px;
+    spacing: Space.m;
     Text {
         text: root.label;
         vertical-alignment: center;
@@ -32,7 +33,7 @@ component StatusHeading inherits HorizontalLayout {
     in property <string> refresh-label;
     in property <string> refresh-id;
     callback refresh();
-    spacing: 8px;
+    spacing: Space.s;
     SectionTitle {
         text: root.text;
         vertical-alignment: center;
@@ -54,7 +55,7 @@ component StatusHeading inherits HorizontalLayout {
 }
 
 component StatusBody inherits VerticalLayout {
-    spacing: 8px;
+    spacing: Space.s;
     StatusHeading {
         text: "Version";
         refresh-label: "Ask the server again";
@@ -121,7 +122,7 @@ component StatusBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: Space.s;
         connection := TextInput {
             text: State.status.connection-value;
             read-only: true;
@@ -169,7 +170,7 @@ component StatusBody inherits VerticalLayout {
         accessible-id: "StatusNoPath";
     }
     for path in State.status-paths: HorizontalLayout {
-        spacing: 8px;
+        spacing: Space.s;
         Rectangle {
             width: 8px;
             height: 8px;
@@ -204,9 +205,10 @@ component StatusBody inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: center;
+        // Tall enough for its last line, the address.
         AboutSlint {
             width: 150px;
-            height: 84px;
+            height: 104px;
         }
     }
 }
@@ -219,18 +221,18 @@ export component DialogLayer inherits Rectangle {
     card := Rectangle {
         width: Math.min(State.dialog.kind == DialogKind.status ? 560px : 440px, root.width - 48px);
         height: Math.min(content.preferred-height, root.height - 48px);
-        border-radius: 10px;
+        border-radius: Radius.card;
         border-width: 1px;
         border-color: Palette.border;
         background: Palette.background;
         accessible-role: groupbox;
         accessible-label: State.dialog.title;
         content := VerticalLayout {
-            padding: 18px;
-            spacing: 12px;
+            padding: Space.l;
+            spacing: Space.m;
             Text {
                 text: State.dialog.title;
-                font-size: 18px;
+                font-size: Type.heading;
                 font-weight: 600;
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
@@ -257,13 +259,13 @@ export component DialogLayer inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: end;
-                spacing: 8px;
-                if State.dialog.primary != "": AppButton {
-                    text: State.dialog.primary;
-                    primary: true;
-                    accessible-id: "PrimaryButton";
+                spacing: Space.s;
+                // The way out first, what the dialog is for last.
+                AppButton {
+                    text: State.dialog.close;
+                    accessible-id: "CloseButton";
                     clicked => {
-                        Bridge.act(Action.dialog-primary, 0, "", 0);
+                        Bridge.act(Action.dialog-close, 0, "", 0);
                     }
                 }
                 if State.dialog.secondary != "": AppButton {
@@ -273,11 +275,13 @@ export component DialogLayer inherits Rectangle {
                         Bridge.act(Action.dialog-secondary, 0, "", 0);
                     }
                 }
-                AppButton {
-                    text: State.dialog.close;
-                    accessible-id: "CloseButton";
+                if State.dialog.primary != "": AppButton {
+                    text: State.dialog.primary;
+                    primary: true;
+                    destructive: State.dialog.destructive;
+                    accessible-id: "PrimaryButton";
                     clicked => {
-                        Bridge.act(Action.dialog-close, 0, "", 0);
+                        Bridge.act(Action.dialog-primary, 0, "", 0);
                     }
                 }
             }

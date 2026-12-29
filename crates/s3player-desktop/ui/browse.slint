@@ -1,15 +1,16 @@
 // The browse pages and the header above them.
 
-import { Palette, ScrollView, Spinner } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, SendingState, State, SummaryState } from "state.slint";
-import { AppButton, Banner, Bar, Colors, Icons, Level, Muted, Pill, SectionTitle, Tappable } from "widgets.slint";
+import { Colors, Icons, Radius, Space, Type } from "theme.slint";
+import { AppButton, Banner, Bar, Level, Muted, Pill, PlayingHere, SectionTitle, StateView, Tappable } from "widgets.slint";
 
 export component Header inherits Rectangle {
     height: 48px;
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 4px;
+        padding-left: Space.s;
+        padding-right: Space.s;
+        spacing: Space.xs;
         AppButton {
             icon: Icons.chevron-left;
             has-icon: true;
@@ -40,7 +41,7 @@ export component Header inherits Rectangle {
 
         Text {
             text: State.header.title;
-            font-size: 17px;
+            font-size: Type.title;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -93,7 +94,7 @@ export component Header inherits Rectangle {
             icon: Icons.sign-out;
             has-icon: true;
             plain: true;
-            label: "Sign Out";
+            label: "Sign out";
             accessible-id: "MenuSignOut";
             y: (parent.height - self.height) / 2;
             height: 32px;
@@ -107,53 +108,6 @@ export component Header inherits Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: Colors.separator;
-    }
-}
-
-// What stands in for a list that is not there: loading, failed, or empty.
-export component SectionBody inherits VerticalLayout {
-    in property <SectionState> section;
-    in property <string> retry-id;
-    in property <string> message-id;
-    in property <Action> retry;
-    spacing: 8px;
-    if root.section.phase == LoadPhase.loading: HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        Spinner {
-            indeterminate: true;
-            width: 20px;
-            height: 20px;
-        }
-
-        Muted {
-            text: root.section.message;
-            vertical-alignment: center;
-        }
-    }
-    if root.section.phase == LoadPhase.failed: Text {
-        text: root.section.message;
-        color: Colors.error;
-        wrap: word-wrap;
-        accessible-role: AccessibleRole.text;
-        accessible-id: root.message-id;
-    }
-    if root.section.phase == LoadPhase.failed: HorizontalLayout {
-        alignment: start;
-        AppButton {
-            text: "Retry";
-            accessible-id: root.retry-id;
-            clicked => {
-                Bridge.act(root.retry, 0, "", 0);
-            }
-        }
-    }
-    if root.section.phase == LoadPhase.empty && root.section.message != "": Muted {
-        text: root.section.message;
-        font-size: 13px;
-        wrap: word-wrap;
-        accessible-role: AccessibleRole.text;
-        accessible-id: root.message-id;
     }
 }
 
@@ -175,21 +129,21 @@ component ListRow inherits Tappable {
         Bridge.act(Action.open-row, root.index, "", 0);
     }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
+        padding-left: Space.l;
+        padding-right: Space.m;
+        padding-top: Space.s;
+        padding-bottom: Space.s;
+        spacing: Space.m;
         VerticalLayout {
             alignment: center;
-            spacing: 3px;
+            spacing: Space.xs;
             horizontal-stretch: 1;
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Space.s;
                 alignment: start;
                 Text {
                     text: root.entry.title;
-                    font-size: 14px;
+                    font-size: Type.body;
                     overflow: elide;
                     vertical-alignment: center;
                 }
@@ -202,7 +156,7 @@ component ListRow inherits Tappable {
 
             if root.entry.subtitle != "": Text {
                 text: root.entry.subtitle;
-                font-size: 13px;
+                font-size: Type.body;
                 overflow: elide;
             }
             // In a layout of its own: the bar's width is not the row's.
@@ -219,6 +173,12 @@ component ListRow inherits Tappable {
             }
         }
 
+        if root.entry.playing-here: VerticalLayout {
+            alignment: center;
+            PlayingHere {
+                accessible-id: root.entry.playing-id;
+            }
+        }
         if root.entry.badge != "": VerticalLayout {
             alignment: center;
             Pill {
@@ -262,9 +222,9 @@ component ListRow inherits Tappable {
 // The rows of the page, each under its heading where it has one.
 component Rows inherits VerticalLayout {
     callback reached(top: length, height: length);
-    spacing: 6px;
+    spacing: Space.s;
     for row[index] in State.rows: VerticalLayout {
-        spacing: 6px;
+        spacing: Space.s;
         if row.heading != "": SectionTitle {
             text: row.heading;
         }
@@ -281,21 +241,21 @@ component Rows inherits VerticalLayout {
 // A file on its way to the server.
 component SendingRow inherits Rectangle {
     in property <SendingState> file;
-    border-radius: 8px;
+    border-radius: Radius.card;
     background: Colors.card;
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
+        padding-left: Space.l;
+        padding-right: Space.m;
+        padding-top: Space.s;
+        padding-bottom: Space.s;
+        spacing: Space.m;
         VerticalLayout {
             alignment: center;
-            spacing: 4px;
+            spacing: Space.xs;
             horizontal-stretch: 1;
             Text {
                 text: root.file.name;
-                font-size: 14px;
+                font-size: Type.body;
                 overflow: elide;
                 accessible-role: AccessibleRole.text;
                 accessible-id: root.file.id;
@@ -307,7 +267,7 @@ component SendingRow inherits Rectangle {
             Text {
                 text: root.file.text;
                 color: root.file.failed ? Colors.error : Colors.muted;
-                font-size: 12px;
+                font-size: Type.caption;
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
                 accessible-id: root.file.status-id;
@@ -331,12 +291,12 @@ component SendingRow inherits Rectangle {
 
 // What is above the list of uploads.
 component UploadsTop inherits VerticalLayout {
-    spacing: 8px;
-    padding-bottom: 6px;
+    spacing: Space.s;
+    padding-bottom: Space.s;
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Space.m;
         AppButton {
-            text: "Choose Audio Files…";
+            text: "Choose audio files…";
             icon: Icons.upload;
             has-icon: true;
             primary: true;
@@ -370,6 +330,8 @@ component Card inherits Tappable {
     in property <CardState> card;
     in property <int> index;
     in property <Action> open;
+    // The button that takes the card off its rail.
+    private property <length> remove-size: 24px;
     width: 240px;
     height: 148px;
     label: card.label;
@@ -378,17 +340,17 @@ component Card inherits Tappable {
         Bridge.act(root.open, root.index, "", 0);
     }
     VerticalLayout {
-        padding: 12px;
-        padding-right: root.card.remove-id != "" ? 34px : 12px;
-        spacing: 3px;
+        padding: Space.m;
+        padding-right: root.card.remove-id != "" ? Space.s + root.remove-size + Space.xs : Space.m;
+        spacing: Space.xs;
         if root.card.overline != "": Muted {
             text: root.card.overline;
-            font-size: 11px;
+            font-size: Type.caption;
             overflow: elide;
         }
         Text {
             text: root.card.title;
-            font-size: 14px;
+            font-size: Type.body;
             font-weight: 600;
             wrap: word-wrap;
             overflow: elide;
@@ -398,7 +360,7 @@ component Card inherits Tappable {
 
         if root.card.subtitle != "": Text {
             text: root.card.subtitle;
-            font-size: 12px;
+            font-size: Type.caption;
             overflow: elide;
         }
         Muted {
@@ -410,12 +372,9 @@ component Card inherits Tappable {
             vertical-stretch: 1;
         }
 
-        if root.card.now-playing: HorizontalLayout {
+        if root.card.playing-here: HorizontalLayout {
             alignment: start;
-            Pill {
-                text: "Now Playing";
-                tint: Palette.accent-background;
-            }
+            PlayingHere { }
         }
         if root.card.fraction >= 0: Bar {
             value: root.card.fraction;
@@ -427,12 +386,12 @@ component Card inherits Tappable {
     }
 
     if root.card.remove-id != "": AppButton {
-        x: parent.width - self.width - 6px;
-        y: 6px;
-        width: 24px;
-        height: 24px;
-        min-height: 24px;
-        border-radius: 12px;
+        x: parent.width - self.width - Space.s;
+        y: Space.s;
+        width: root.remove-size;
+        height: root.remove-size;
+        min-height: root.remove-size;
+        round: true;
         icon: Icons.close;
         has-icon: true;
         icon-size: 12px;
@@ -455,7 +414,7 @@ component Rail inherits ScrollView {
         x: 0;
         y: 0;
         height: 148px;
-        spacing: 10px;
+        spacing: Space.m;
         alignment: start;
         for card[index] in root.cards: Card {
             card: card;
@@ -467,7 +426,7 @@ component Rail inherits ScrollView {
 
 component HomePage inherits VerticalLayout {
     callback reached(top: length, height: length);
-    spacing: 10px;
+    spacing: Space.m;
     if State.has-favorites: SectionTitle {
         text: "Favorites";
     }
@@ -483,35 +442,38 @@ component HomePage inherits VerticalLayout {
         cards: State.in-progress;
         open: Action.open-in-progress;
     }
-    if State.in-progress-section.phase != LoadPhase.ready: SectionBody {
+    if State.in-progress-section.phase != LoadPhase.ready: StateView {
         section: State.in-progress-section;
         retry: Action.retry-rails;
         retry-id: "InProgressRetry";
-        message-id: "InProgressEmpty";
+        error-id: "InProgressEmpty";
+        empty-id: "InProgressEmpty";
     }
     SectionTitle {
-        text: "Recently Completed";
+        text: "Recently completed";
     }
 
     if State.completed-section.phase == LoadPhase.ready: Rail {
         cards: State.completed;
         open: Action.open-completed;
     }
-    if State.completed-section.phase != LoadPhase.ready: SectionBody {
+    if State.completed-section.phase != LoadPhase.ready: StateView {
         section: State.completed-section;
         retry: Action.retry-rails;
         retry-id: "CompletedRetry";
-        message-id: "CompletedEmpty";
+        error-id: "CompletedEmpty";
+        empty-id: "CompletedEmpty";
     }
     SectionTitle {
         text: "Stations";
     }
 
-    if State.list.phase != LoadPhase.ready: SectionBody {
+    if State.list.phase != LoadPhase.ready: StateView {
         section: State.list;
         retry: Action.retry-stations;
         retry-id: "StationsRetry";
-        message-id: "StationsEmpty";
+        error-id: "StationsEmpty";
+        empty-id: "StationsEmpty";
     }
     Rows {
         reached(top, height) => {
@@ -531,7 +493,7 @@ component HomePage inherits VerticalLayout {
 export component SummaryFold inherits VerticalLayout {
     in property <SummaryState> summary;
     property <bool> open: false;
-    spacing: 4px;
+    spacing: Space.xs;
     Tappable {
         label: root.summary.title;
         accessible-id: root.summary.id;
@@ -542,9 +504,9 @@ export component SummaryFold inherits VerticalLayout {
             root.open = !root.open;
         }
         HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 10px;
-            spacing: 8px;
+            padding-left: Space.m;
+            padding-right: Space.m;
+            spacing: Space.s;
             Text {
                 text: root.summary.title;
                 vertical-alignment: center;
@@ -562,9 +524,9 @@ export component SummaryFold inherits VerticalLayout {
     }
 
     if root.open: HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-bottom: 6px;
+        padding-left: Space.m;
+        padding-right: Space.m;
+        padding-bottom: Space.s;
         TextInput {
             text: root.summary.content;
             read-only: true;
@@ -579,7 +541,7 @@ export component SummaryFold inherits VerticalLayout {
 export component Summaries inherits VerticalLayout {
     in property <[SummaryState]> summaries;
     in property <string> count;
-    spacing: 6px;
+    spacing: Space.s;
     HorizontalLayout {
         SectionTitle {
             text: "Chapter summaries";
@@ -598,16 +560,16 @@ export component Summaries inherits VerticalLayout {
 }
 
 component EpisodePage inherits VerticalLayout {
-    spacing: 12px;
+    spacing: Space.m;
     Rectangle {
-        border-radius: 8px;
+        border-radius: Radius.card;
         background: Colors.card;
         VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
+            padding: Space.l;
+            spacing: Space.s;
             Text {
                 text: State.episode.show-name;
-                font-size: 18px;
+                font-size: Type.heading;
                 font-weight: 600;
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
@@ -616,7 +578,7 @@ component EpisodePage inherits VerticalLayout {
 
             if State.episode.title != "": Text {
                 text: State.episode.title;
-                font-size: 15px;
+                font-size: Type.title;
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
                 accessible-id: "EpisodeTitle";
@@ -624,7 +586,7 @@ component EpisodePage inherits VerticalLayout {
 
             Text {
                 text: State.episode.date;
-                font-size: 14px;
+                font-size: Type.body;
                 font-weight: 600;
                 color: Colors.muted;
                 accessible-role: AccessibleRole.text;
@@ -635,22 +597,18 @@ component EpisodePage inherits VerticalLayout {
                 text: State.episode.caption;
             }
 
-            if State.episode.now-playing: HorizontalLayout {
+            if State.episode.playing-here: HorizontalLayout {
                 alignment: start;
-                spacing: 8px;
-                Pill {
-                    text: "Now Playing";
-                    tint: Palette.accent-background;
-                    accessible-role: AccessibleRole.text;
-                    accessible-label: "Now Playing";
-                    accessible-id: "EpisodeNowPlaying";
+                spacing: Space.s;
+                PlayingHere {
+                    accessible-id: "EpisodePlayingHere";
                 }
 
                 if State.episode.format != "": Pill {
                     text: State.episode.format;
                 }
             }
-            if !State.episode.now-playing: AppButton {
+            if !State.episode.playing-here: AppButton {
                 text: State.episode.play-text;
                 icon: Icons.play;
                 has-icon: true;
@@ -661,7 +619,7 @@ component EpisodePage inherits VerticalLayout {
                     Bridge.act(Action.play-episode, 0, "", 0);
                 }
             }
-            if !State.episode.now-playing && State.episode.saved-position != "": Muted {
+            if !State.episode.playing-here && State.episode.saved-position != "": Muted {
                 text: State.episode.saved-position;
                 accessible-role: AccessibleRole.text;
                 accessible-id: "EpisodeSavedPosition";
@@ -689,7 +647,7 @@ component EpisodePage inherits VerticalLayout {
             if State.episode.mark-error != "": Text {
                 text: State.episode.mark-error;
                 color: Colors.error;
-                font-size: 12px;
+                font-size: Type.caption;
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
                 accessible-id: "EpisodeMarkCompletedError";
@@ -701,20 +659,21 @@ component EpisodePage inherits VerticalLayout {
         text: State.episode.details.phase == LoadPhase.loading || State.episode.details.phase == LoadPhase.failed ? "Details" : "Chapters";
     }
 
-    if State.episode.details.phase != LoadPhase.ready: SectionBody {
+    if State.episode.details.phase != LoadPhase.ready: StateView {
         section: State.episode.details;
         retry: Action.retry-page;
         retry-id: "EpisodeRetry";
-        message-id: "EpisodeNoChapters";
+        error-id: "EpisodeNoChapters";
+        empty-id: "EpisodeNoChapters";
     }
     if State.episode.details.phase == LoadPhase.ready: Rectangle {
-        border-radius: 8px;
+        border-radius: Radius.card;
         background: Colors.card;
         VerticalLayout {
-            padding: 6px;
+            padding: Space.s;
             for chapter in State.episode-chapters: HorizontalLayout {
-                padding: 8px;
-                spacing: 10px;
+                padding: Space.s;
+                spacing: Space.m;
                 Text {
                     text: chapter.title;
                     wrap: word-wrap;
@@ -733,7 +692,7 @@ component EpisodePage inherits VerticalLayout {
     if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: SectionTitle {
         text: "Chapter summaries";
     }
-    if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: SectionBody {
+    if State.episode.summaries.phase == LoadPhase.loading || State.episode.summaries.phase == LoadPhase.failed: StateView {
         section: State.episode.summaries;
         retry: Action.retry-summaries;
         retry-id: "SummariesRetry";
@@ -746,26 +705,30 @@ component EpisodePage inherits VerticalLayout {
 
 // The page on top of the stack, in a column that scrolls.
 export component PageHost inherits ScrollView {
+    // What is left free around the column.
+    private property <length> margin: Space.l;
+    // The page is a list of rows, with nothing else that says how it loads.
+    private property <bool> list: State.page != Page.home && State.page != Page.episode;
     horizontal-scrollbar-policy: always-off;
     content-width: self.visible-width;
-    content-height: column.preferred-height + 28px;
+    content-height: column.preferred-height + 2 * root.margin;
     content-y <=> Fields.page-offset;
 
     // Scroll no further than it takes to show what lies there in the window.
     function reveal(top: length, height: length) {
-        if (top < root.absolute-position.y + 14px) {
-            root.content-y = Math.min(0px, root.content-y + root.absolute-position.y + 14px - top);
-        } else if (top + height > root.absolute-position.y + root.visible-height - 14px) {
-            root.content-y += root.absolute-position.y + root.visible-height - 14px - top - height;
+        if (top < root.absolute-position.y + root.margin) {
+            root.content-y = Math.min(0px, root.content-y + root.absolute-position.y + root.margin - top);
+        } else if (top + height > root.absolute-position.y + root.visible-height - root.margin) {
+            root.content-y += root.absolute-position.y + root.visible-height - root.margin - top - height;
         }
     }
 
     column := VerticalLayout {
-        x: Math.max(14px, (root.visible-width - self.width) / 2);
-        y: 14px;
-        width: Math.min(792px, root.visible-width - 28px);
+        x: Math.max(root.margin, (root.visible-width - self.width) / 2);
+        y: root.margin;
+        width: Math.min(792px, root.visible-width - 2 * root.margin);
         height: self.preferred-height;
-        spacing: 6px;
+        spacing: Space.s;
         if State.page == Page.home: HomePage {
             reached(top, height) => {
                 root.reveal(top, height);
@@ -773,50 +736,15 @@ export component PageHost inherits ScrollView {
         }
         if State.page == Page.episode: EpisodePage { }
         if State.page == Page.uploads: UploadsTop { }
-        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.loading: HorizontalLayout {
-            alignment: center;
-            padding-top: 40px;
-            Spinner {
-                indeterminate: true;
-                width: 32px;
-                height: 32px;
-            }
+        if root.list && State.list.phase != LoadPhase.ready: StateView {
+            page: true;
+            section: State.list;
+            retry: Action.retry-page;
+            retry-id: "PageRetry";
+            error-id: "PageError";
+            empty-id: "PageEmpty";
         }
-        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.failed: VerticalLayout {
-            padding-top: 40px;
-            spacing: 10px;
-            Muted {
-                text: State.list.message;
-                font-size: 13px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PageError";
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                AppButton {
-                    text: "Retry";
-                    accessible-id: "PageRetry";
-                    clicked => {
-                        Bridge.act(Action.retry-page, 0, "", 0);
-                    }
-                }
-            }
-        }
-        if State.page != Page.home && State.page != Page.episode && State.list.phase == LoadPhase.empty: VerticalLayout {
-            padding-top: 40px;
-            Muted {
-                text: State.list.message;
-                font-size: 13px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-                accessible-id: "PageEmpty";
-            }
-        }
-        if State.page != Page.home && State.page != Page.episode: Rows {
+        if root.list: Rows {
             reached(top, height) => {
                 root.reveal(top, height);
             }

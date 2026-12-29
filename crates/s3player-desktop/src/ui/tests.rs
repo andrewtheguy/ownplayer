@@ -85,7 +85,7 @@ fn login_view() -> ViewState {
         screen: Screen::Login,
         login: LoginState {
             subtitle: "Enter the server's URL and the site password.".into(),
-            submit_text: "Sign In".into(),
+            submit_text: "Sign in".into(),
             version: "Version 1.0.0".into(),
             ..Default::default()
         },
@@ -128,6 +128,7 @@ fn home_view() -> ViewState {
             label: "晨早新聞, 2026-12-20".into(),
             title: "晨早新聞".into(),
             fraction: 0.25,
+            playing_here: true,
             remove_id: "InProgressRemove_10".into(),
             remove_label: "Remove 晨早新聞 from Continue listening".into(),
             ..Default::default()
@@ -187,7 +188,11 @@ fn uploads_view() -> ViewState {
         sending(7, "d.txt", "Not a supported type.", true),
     ];
     view.rows = vec![
-        upload("b.ogg", "Uploaded 2026-12-28 15:30  ·  1:00 / 2:00", 0.5),
+        RowState {
+            playing_here: true,
+            playing_id: "UploadPlayingHere_b.ogg".into(),
+            ..upload("b.ogg", "Uploaded 2026-12-28 15:30  ·  1:00 / 2:00", 0.5)
+        },
         upload("a.mp3", "Uploaded 2026-12-27 08:00", -1.0),
     ];
     view
@@ -210,7 +215,7 @@ fn player_view() -> ViewState {
             show_name: "晨早新聞".into(),
             episode_title: "冬至特輯".into(),
             episode_line: "2026-12-20 · 06:00–07:00".into(),
-            details_text: "Show Episode Details".into(),
+            details_text: "Show episode details".into(),
             format: "M4A".into(),
             controls: Controls::Transport,
             can_skip: true,
@@ -268,7 +273,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         // ---- Sign-in ----
         presenter.show(login_view());
         settle().await;
-        assert_eq!(label(&window, "LoginSubmit"), "Sign In");
+        assert_eq!(label(&window, "LoginSubmit"), "Sign in");
         assert!(probe::find(&window, "LoginHost").is_some());
         assert!(probe::find(&window, "LoginServerId").is_none());
         assert_controls_are_named(&window, "login");
@@ -484,6 +489,9 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             ".m4a, .ogg, .mp3, up to 5 GB each"
         );
         assert!(probe::find(&window, "UploadsTruncated").is_some());
+        // The one this device plays says so, and only that one.
+        assert_eq!(label(&window, "UploadPlayingHere_b.ogg"), "Playing here");
+        assert!(probe::find(&window, "UploadPlayingHere_a.mp3").is_none());
         assert_eq!(label(&window, "SendingStatus_4"), "50%");
         assert_eq!(label(&window, "SendingStatus_7"), "Not a supported type.");
         assert_controls_are_named(&window, "uploads");
@@ -516,14 +524,18 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             kind: DialogKind::Message,
             title: "Sign out?".into(),
             message: "The app forgets this server.".into(),
-            primary: "Sign Out".into(),
+            primary: "Sign out".into(),
+            destructive: true,
             close: "Cancel".into(),
             ..Default::default()
         };
         presenter.show(asking);
         settle().await;
-        assert_eq!(label(&window, "PrimaryButton"), "Sign Out");
+        assert_eq!(label(&window, "PrimaryButton"), "Sign out");
         assert_eq!(label(&window, "CloseButton"), "Cancel");
+        // The way out first, what the dialog is for last.
+        let left_of = |id: &str| probe::find(&window, id).unwrap().absolute_position().x;
+        assert!(left_of("CloseButton") < left_of("PrimaryButton"));
         assert!(probe::find(&window, "SecondaryButton").is_none());
         assert_controls_are_named(&window, "dialog");
         press_key(&window, "r", &["control"]).unwrap();
@@ -546,7 +558,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
         assert_eq!(
             label(&window, "PlayerEpisodeDetails"),
-            "Show Episode Details"
+            "Show episode details"
         );
         assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
         assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");

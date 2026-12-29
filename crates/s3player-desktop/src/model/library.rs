@@ -1162,8 +1162,9 @@ impl Library {
             purpose: Purpose::RemoveInProgress(entry.clone()),
             title: "Remove from Continue listening?".to_owned(),
             message: entry.show_name,
-            primary: Some("Mark as Completed".to_owned()),
-            secondary: Some("Delete Progress".to_owned()),
+            primary: Some("Mark as completed".to_owned()),
+            destructive: false,
+            secondary: Some("Delete progress".to_owned()),
             close: "Cancel".to_owned(),
         });
     }
@@ -1241,6 +1242,7 @@ impl Library {
                 upload.uploaded_line()
             ),
             primary: Some("Delete".to_owned()),
+            destructive: true,
             secondary: None,
             close: "Cancel".to_owned(),
             purpose: Purpose::DeleteUpload(upload),
@@ -1289,7 +1291,7 @@ impl Library {
 
     // ---- What the pages show ----
 
-    fn is_now_playing(&self, track: &TrackId) -> bool {
+    fn is_playing_here(&self, track: &TrackId) -> bool {
         self.playback.session_state() == SessionState::Active
             && self.playback.current_track_id().as_ref() == Some(track)
     }
@@ -1429,9 +1431,10 @@ impl Library {
                     .into_iter()
                     .flatten()
                     .map(|ListedUpload { upload, progress }| {
-                        let now_playing = self.is_now_playing(&TrackId::Upload(upload.key.clone()));
+                        let playing_here =
+                            self.is_playing_here(&TrackId::Upload(upload.key.clone()));
                         // What is played here is further on than the list says.
-                        let current = now_playing
+                        let current = playing_here
                             .then(|| self.playback.current_progress())
                             .flatten();
                         let (listened, fraction) =
@@ -1445,7 +1448,8 @@ impl Library {
                             label: format!("{}, {caption}", upload.filename).into(),
                             title: upload.filename.as_str().into(),
                             caption: caption.into(),
-                            badge: if now_playing { "Now Playing" } else { "" }.into(),
+                            playing_here,
+                            playing_id: format!("UploadPlayingHere_{}", upload.key).into(),
                             fraction,
                             plays: true,
                             delete_id: format!("UploadDelete_{}", upload.key).into(),
@@ -1500,9 +1504,9 @@ impl Library {
             .collect();
         view.has_favorites = !view.favorites.is_empty();
         let card = |entry: &RecentEpisode, completed: bool| {
-            let now_playing = self.is_now_playing(&TrackId::Episode(entry.id));
+            let playing_here = self.is_playing_here(&TrackId::Episode(entry.id));
             let duration = entry.duration_ms.unwrap_or(0);
-            let (footer, fraction) = if now_playing {
+            let (footer, fraction) = if playing_here {
                 (String::new(), -1.0)
             } else if completed {
                 (completed_text(Some(&entry.last_played_at), now), -1.0)
@@ -1533,7 +1537,7 @@ impl Library {
                 ))
                 .into(),
                 footer: footer.into(),
-                now_playing,
+                playing_here,
                 fraction,
                 remove_id: if completed {
                     "".into()
@@ -1572,7 +1576,7 @@ impl Library {
 
     fn view_episode(&self, page: &EpisodePage, view: &mut ViewState) {
         let (episode, show) = (page.episode(), page.show());
-        let now_playing = self.is_now_playing(&TrackId::Episode(episode.id));
+        let playing_here = self.is_playing_here(&TrackId::Episode(episode.id));
         let slot = time_slot(episode.time_slot.as_deref());
         let resumable = page
             .progress
@@ -1587,8 +1591,8 @@ impl Library {
         } else {
             format!("{} · {slot}", show.station).into()
         };
-        view.episode.now_playing = now_playing;
-        view.episode.format = if now_playing {
+        view.episode.playing_here = playing_here;
+        view.episode.format = if playing_here {
             self.playback
                 .current_audio_format()
                 .unwrap_or_default()
@@ -1600,7 +1604,7 @@ impl Library {
         view.episode.play_text = if resumable.is_some() {
             "Resume".into()
         } else {
-            "Play Episode".into()
+            "Play episode".into()
         };
         view.episode.saved_position = resumable
             .map(|progress| match progress.duration_ms {

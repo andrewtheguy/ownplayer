@@ -26,6 +26,8 @@ pub struct Dialog {
     pub title: String,
     pub message: String,
     pub primary: Option<String>,
+    /// The primary button deletes or ends something.
+    pub destructive: bool,
     pub secondary: Option<String>,
     pub close: String,
 }
@@ -63,6 +65,7 @@ impl Dialogs {
             title: title.to_owned(),
             message: message.to_owned(),
             primary: None,
+            destructive: false,
             secondary: None,
             close: "OK".to_owned(),
         });

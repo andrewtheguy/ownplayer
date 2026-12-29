@@ -77,6 +77,27 @@ The sign-in token and the P2P key are sealed in the settings file with a key
 kept in the system's keychain ("s3player Safe Storage": the macOS Keychain, the
 Windows Credential Manager, the Secret Service on Linux).
 
+## The window's look
+
+One system, so that a screen added later looks like the others:
+
+- **Tokens.** Text sizes (`Type`), gaps and paddings (`Space`), corners
+  (`Radius`) and colours (`Colors`) are in `ui/theme.slint`. A screen uses
+  those, not a literal: a literal size is the size of a thing (an icon, a
+  bar), never a choice of look.
+- **Parts.** Buttons, pills, banners, rows and cards are in
+  `ui/widgets.slint`. Loading, failed and empty are one part, `StateView`,
+  on every screen. A choice between a few is a `Segmented`.
+- **Words.** Labels, headings and buttons are in sentence case ("Sign out",
+  "Recently completed").
+- **Dialogs.** The way out is first, what the dialog is for last, and a button
+  that deletes or ends something is drawn as destructive (`Dialog::destructive`).
+- **"Playing here".** What this device is playing is marked with the one
+  `PlayingHere` part, on a card, a row and an episode's page. It says
+  "here" because the player session may be another device's: the mark is
+  shown only while this app holds the session, and never for what another
+  device plays.
+
 ## Keyboard
 
 Every control has an `accessible-id`, an accessible label and a way to reach it

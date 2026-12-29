@@ -557,8 +557,9 @@ fn an_episode_in_progress_is_taken_out_only_with_the_player_session() {
         f.act_on(Action::RemoveInProgress, 0);
         let view = f.view();
         assert_eq!(view.dialog.title, "Remove from Continue listening?");
-        assert_eq!(view.dialog.primary, "Mark as Completed");
-        assert_eq!(view.dialog.secondary, "Delete Progress");
+        assert_eq!(view.dialog.primary, "Mark as completed");
+        assert!(!view.dialog.destructive);
+        assert_eq!(view.dialog.secondary, "Delete progress");
         f.act(Action::DialogSecondary);
         let view = f
             .until("the card to go", |view| {
@@ -670,6 +671,42 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
 }
 
 #[test]
+fn what_plays_is_marked_only_while_this_device_holds_the_session() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.in_progress.borrow_mut() = vec![recent_json(10, 30_000)];
+        f.open_episode().await;
+        assert!(!f.view().episode.playing_here);
+
+        f.act(Action::PlayEpisode);
+        f.until("the transport", |view| view.player.play_label == "Pause")
+            .await;
+        f.act(Action::Collapse);
+        assert!(f.view().episode.playing_here);
+        f.act(Action::Home);
+        let view = f
+            .until("the card", |view| {
+                view.page == Page::Home && !view.in_progress.is_empty()
+            })
+            .await;
+        assert!(view.in_progress[0].playing_here);
+
+        // Another device takes the session: the episode is still the one
+        // loaded here, and nothing says that it plays here.
+        f.auth.set_player_session_token(None);
+        let view = f.view();
+        assert_eq!(view.mini.badge, Badge::Displaced);
+        assert!(view.mini.has_episode);
+        assert!(!view.in_progress[0].playing_here);
+        f.act_on(Action::OpenInProgress, 0);
+        let view = f
+            .until("the episode", |view| view.page == Page::Episode)
+            .await;
+        assert!(!view.episode.playing_here);
+    });
+}
+
+#[test]
 fn the_status_dialog_asks_the_server_for_its_version() {
     run(async {
         let f = Fixture::new(true, true);
@@ -697,6 +734,8 @@ fn signing_out_asks_first() {
         f.act(Action::AskSignOut);
         let view = f.view();
         assert_eq!(view.dialog.kind, DialogKind::Message);
+        assert_eq!(view.dialog.primary, "Sign out");
+        assert!(view.dialog.destructive);
         assert_eq!(view.screen, Screen::Main);
         f.act(Action::DialogClose);
         assert_eq!(f.view().screen, Screen::Main);
@@ -897,7 +936,7 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
         assert!(view.player.episode_line.starts_with("Uploaded 2026-12-2"));
         assert_eq!(view.player.episode_title, "");
         assert_eq!(view.player.format, "MP3");
-        assert_eq!(view.player.details_text, "Show Uploads");
+        assert_eq!(view.player.details_text, "Show uploads");
         assert!(!view.player.has_chapters);
         assert!(f.server.calls_to("GET", "/chapter_summaries").is_empty());
 
@@ -915,7 +954,9 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
             })
             .await;
         assert!(!view.player.expanded);
-        assert_eq!(view.rows[0].badge, "Now Playing");
+        assert!(view.rows[0].playing_here);
+        assert!(view.rows[0].playing_id.starts_with("UploadPlayingHere_"));
+        assert_eq!(view.rows[0].badge, "");
         assert_eq!(view.rows[0].fraction, 0.75);
 
         // Its row opens the player again and starts nothing.
@@ -936,6 +977,7 @@ fn an_upload_is_deleted_only_once_confirmed() {
         f.act_on(Action::AskDeleteUpload, 0);
         let view = f.view();
         assert_eq!(view.dialog.title, "Delete this upload?");
+        assert!(view.dialog.destructive);
         assert!(view.dialog.message.starts_with("b.mp3\nUploaded 2026-"));
         f.act(Action::DialogClose);
         assert!(f.server.calls_to("DELETE", "").is_empty());

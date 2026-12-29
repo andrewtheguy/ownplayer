@@ -386,7 +386,7 @@ class Run:
         app.find("PlayerTakeOver", 20)
         peak, _ = self.listen(2)
         self.check(peak < 0.005,
-                   f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take Over")
+                   f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take over")
         app.invoke("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 60)
 
@@ -526,7 +526,7 @@ class Run:
         app.wait_gone(card)
         app.find("InProgressEmpty")
         self.check(not self.api("GET", "player/in-progress")["episodes"],
-                   "Delete Progress removes the position from the server")
+                   "Delete progress removes the position from the server")
 
         # ---- Favorites ----
         app.invoke(f"Station_{station}")
@@ -561,7 +561,7 @@ class Run:
             "the server to hold the completion")
         app.key("0", "control")
         self.check(show["name"] in app.text(f"Completed_{episode['id']}", 30),
-                   f"Ctrl+0 goes home, and Recently Completed shows {show['name']}")
+                   f"Ctrl+0 goes home, and Recently completed shows {show['name']}")
         self.shot("home-completed")
 
         # ---- Unfavorite ----

@@ -127,6 +127,9 @@ export struct RowState {
     subtitle: string,
     caption: string,
     badge: string,
+    // This device is playing it: the id of the mark that says so.
+    playing-here: bool,
+    playing-id: string,
     // How far it was listened to; below zero when that is not shown.
     fraction: float,
     // 0: no star, 1: not a favourite, 2: a favourite.
@@ -171,7 +174,8 @@ export struct CardState {
     subtitle: string,
     caption: string,
     footer: string,
-    now-playing: bool,
+    // This device is playing it.
+    playing-here: bool,
     fraction: float,
     // The id of its dismiss button; empty when it has none.
     remove-id: string,
@@ -184,7 +188,8 @@ export struct EpisodeState {
     title: string,
     date: string,
     caption: string,
-    now-playing: bool,
+    // This device is playing it.
+    playing-here: bool,
     format: string,
     play-text: string,
     saved-position: string,
@@ -293,6 +298,8 @@ export struct DialogState {
     message: string,
     // Empty: no such button.
     primary: string,
+    // The first button deletes or ends something.
+    destructive: bool,
     secondary: string,
     close: string,
 }

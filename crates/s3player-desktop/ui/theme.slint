@@ -1,0 +1,72 @@
+// The one scale of sizes, spaces, corners and colours every screen is drawn
+// with, and the icons. A size that is not here is the size of a thing (an
+// icon, a bar), not a choice of look.
+
+import { Palette } from "std-widgets.slint";
+
+// Text sizes. `body` is the window's default.
+export global Type {
+    out property <length> caption: 12px;
+    out property <length> body: 14px;
+    out property <length> title: 16px;
+    out property <length> heading: 20px;
+    out property <length> display: 28px;
+}
+
+// Gaps and paddings.
+export global Space {
+    out property <length> xs: 4px;
+    out property <length> s: 8px;
+    out property <length> m: 12px;
+    out property <length> l: 16px;
+    out property <length> xl: 24px;
+}
+
+// Corners: of a control, and of what holds controls (a row, a card, a dialog).
+export global Radius {
+    out property <length> control: 6px;
+    out property <length> card: 10px;
+}
+
+export global Colors {
+    out property <color> success: Palette.color-scheme == ColorScheme.dark ? #47cd89 : #08752f;
+    out property <color> error: Palette.color-scheme == ColorScheme.dark ? #f97066 : #b42318;
+    out property <color> warning: Palette.color-scheme == ColorScheme.dark ? #fdb022 : #b54708;
+    out property <color> muted: Palette.color-scheme == ColorScheme.dark ? #9a9da3 : #667085;
+    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #ffffff10 : #00000008;
+    out property <color> card-hover: Palette.color-scheme == ColorScheme.dark ? #ffffff1c : #00000012;
+    out property <color> separator: Palette.color-scheme == ColorScheme.dark ? #ffffff1f : #0000001a;
+    // The fill of a button that deletes or ends something, and the text on it.
+    out property <color> danger: Palette.color-scheme == ColorScheme.dark ? #d92d20 : #b42318;
+    out property <color> on-danger: #ffffff;
+}
+
+export global Icons {
+    out property <image> play: @image-url("icons/play.svg");
+    out property <image> pause: @image-url("icons/pause.svg");
+    out property <image> back: @image-url("icons/back.svg");
+    out property <image> forward: @image-url("icons/forward.svg");
+    out property <image> chevron-left: @image-url("icons/chevron-left.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> chevron-up: @image-url("icons/chevron-up.svg");
+    out property <image> home: @image-url("icons/home.svg");
+    out property <image> star: @image-url("icons/star.svg");
+    out property <image> star-filled: @image-url("icons/star-filled.svg");
+    out property <image> close: @image-url("icons/close.svg");
+    out property <image> more: @image-url("icons/more.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> check-circle: @image-url("icons/check-circle.svg");
+    out property <image> info: @image-url("icons/info.svg");
+    out property <image> warning: @image-url("icons/warning.svg");
+    out property <image> refresh: @image-url("icons/refresh.svg");
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> sign-out: @image-url("icons/sign-out.svg");
+    out property <image> previous: @image-url("icons/previous.svg");
+    out property <image> next: @image-url("icons/next.svg");
+    out property <image> radio: @image-url("icons/radio.svg");
+    out property <image> clock: @image-url("icons/clock.svg");
+    out property <image> offline: @image-url("icons/offline.svg");
+    out property <image> upload: @image-url("icons/upload.svg");
+    out property <image> trash: @image-url("icons/trash.svg");
+}

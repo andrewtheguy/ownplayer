@@ -2,10 +2,11 @@
 
 import { LineEdit, Palette, Spinner, ScrollView } from "std-widgets.slint";
 import { Action, Bridge, Fields, State } from "state.slint";
-import { AppButton, Colors, Icons, Muted } from "widgets.slint";
+import { Colors, Icons, Space, Type } from "theme.slint";
+import { AppButton, Muted, Segmented } from "widgets.slint";
 
 component FieldLabel inherits Text {
-    font-size: 12px;
+    font-size: Type.caption;
     font-weight: 600;
     color: Palette.foreground;
 }
@@ -19,54 +20,37 @@ export component LoginScreen inherits Rectangle {
             y: Math.max(24px, (parent.content-height - self.preferred-height) / 2);
             width: Math.min(488px, parent.content-width - 48px);
             height: self.preferred-height;
-            spacing: 10px;
+            spacing: Space.m;
 
             Text {
-                text: "S3 Player";
-                font-size: 28px;
+                text: "s3player";
+                font-size: Type.display;
                 font-weight: 700;
                 accessible-role: AccessibleRole.text;
             }
 
             Muted {
                 text: State.login.subtitle;
-                font-size: 13px;
+                font-size: Type.body;
                 wrap: word-wrap;
             }
 
-            HorizontalLayout {
-                spacing: 8px;
+            Segmented {
                 accessible-role: groupbox;
                 accessible-label: "Connection";
-                AppButton {
-                    text: "API URL";
-                    accessible-id: "LoginModeUrl";
-                    primary: !State.login.p2p;
-                    enabled: !State.login.busy;
-                    horizontal-stretch: 1;
-                    accessible-checkable: true;
-                    accessible-checked: !State.login.p2p;
-                    clicked => {
-                        Bridge.act(Action.mode-url, 0, "", 0);
-                    }
-                }
-
-                AppButton {
-                    text: "P2P (experimental)";
-                    accessible-id: "LoginModeP2P";
-                    primary: State.login.p2p;
-                    enabled: !State.login.busy;
-                    horizontal-stretch: 1;
-                    accessible-checkable: true;
-                    accessible-checked: State.login.p2p;
-                    clicked => {
-                        Bridge.act(Action.mode-p2p, 0, "", 0);
-                    }
+                choices: [
+                    { id: "LoginModeUrl", text: "API URL" },
+                    { id: "LoginModeP2P", text: "P2P (experimental)" },
+                ];
+                current: State.login.p2p ? 1 : 0;
+                enabled: !State.login.busy;
+                chosen(index) => {
+                    Bridge.act(index == 1 ? Action.mode-p2p : Action.mode-url, 0, "", 0);
                 }
             }
 
             if !State.login.p2p: VerticalLayout {
-                spacing: 4px;
+                spacing: Space.xs;
                 FieldLabel {
                     text: "Host";
                 }
@@ -85,7 +69,7 @@ export component LoginScreen inherits Rectangle {
                 }
             }
             if State.login.p2p: VerticalLayout {
-                spacing: 4px;
+                spacing: Space.xs;
                 FieldLabel {
                     text: "Server endpoint ID";
                 }
@@ -109,7 +93,7 @@ export component LoginScreen inherits Rectangle {
                 }
             }
             VerticalLayout {
-                spacing: 4px;
+                spacing: Space.xs;
                 FieldLabel {
                     text: "Password";
                 }
@@ -136,7 +120,7 @@ export component LoginScreen inherits Rectangle {
                 accessible-id: "LoginError";
             }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Space.s;
                 if State.login.busy: Spinner {
                     indeterminate: true;
                     width: 24px;
@@ -144,7 +128,7 @@ export component LoginScreen inherits Rectangle {
                 }
                 AppButton {
                     text: State.login.submit-text;
-                    label: "Sign In";
+                    label: "Sign in";
                     accessible-id: "LoginSubmit";
                     primary: true;
                     enabled: !State.login.busy;
@@ -174,7 +158,7 @@ export component GateScreen inherits Rectangle {
             alignment: center;
             VerticalLayout {
                 width: Math.min(480px, root.width - 48px);
-                spacing: 12px;
+                spacing: Space.m;
                 alignment: center;
                 if State.gate.title == "": HorizontalLayout {
                     alignment: center;
@@ -195,7 +179,7 @@ export component GateScreen inherits Rectangle {
                 }
                 if State.gate.title != "": Text {
                     text: State.gate.title;
-                    font-size: 18px;
+                    font-size: Type.heading;
                     font-weight: 600;
                     horizontal-alignment: center;
                     wrap: word-wrap;
@@ -204,7 +188,7 @@ export component GateScreen inherits Rectangle {
                 }
                 Muted {
                     text: State.gate.message;
-                    font-size: 13px;
+                    font-size: Type.body;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                     accessible-role: AccessibleRole.text;
@@ -213,7 +197,7 @@ export component GateScreen inherits Rectangle {
 
                 if State.gate.title != "": HorizontalLayout {
                     alignment: center;
-                    spacing: 8px;
+                    spacing: Space.s;
                     AppButton {
                         text: "Retry";
                         icon: Icons.refresh;
