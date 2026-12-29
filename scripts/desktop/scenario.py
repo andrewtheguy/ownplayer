@@ -277,6 +277,24 @@ class Run:
         peak, _ = self.listen(seconds)
         self.check(peak < 0.005, f"{name} is silent (peak {peak:.4f})")
 
+    def narrow_window(self, title):
+        """The sidebar is a rail of icons in a narrow window, and the top bar keeps the page's name."""
+        app = self.app
+        wide = app.call("window")["width"]
+        app.call("resize", width=520, height=640)
+        time.sleep(1)
+        if app.call("window")["width"] >= wide:
+            self.say("(the window did not resize here: the narrow sidebar is not checked)")
+            return
+        app.wait_gone("SidebarTitle")
+        self.check(app.text("NavStations") == "Stations" and app.text("PageTitle") == title
+                   and not app.exists("Crumb_0") and app.exists("Crumb_3"),
+                   f"a narrow window keeps the sidebar's entries, the page's name and the one "
+                   f"under it ({app.text('Crumb_3')})")
+        self.shot("narrow")
+        app.call("resize", width=900, height=820)
+        app.find("SidebarTitle")
+
     # ---- Scenarios ----
 
     def smoke(self):
@@ -288,7 +306,13 @@ class Run:
         self.sign_in_through_the_form()
 
         # ---- Browse ----
-        self.wait_page("Stations", "Station_", "home")
+        # It starts on Home; the sidebar leads to the stations.
+        app.wait_text("PageTitle", "^Home$", 60)
+        self.check(not self.rows("Station_") and app.text("NavStations") == "Stations",
+                   "Home lists no stations: the sidebar leads to them")
+        self.shot("home")
+        app.click("NavStations")
+        self.wait_page("Stations", "Station_", "stations")
         station = self.open_row("Station_", self.o.station)
         self.wait_page(station, "Show_", "shows")
         show = self.open_row("Show_", self.o.show)
@@ -296,7 +320,13 @@ class Run:
         month = self.open_row("Month_")
         self.wait_page(month, "Episode_", "episodes")
         day = self.open_row("Episode_", self.o.day)
-        app.wait_text("PageTitle", "^Episode$")
+        # The page is named by its date, and the top bar says where it is.
+        date = day.split()[0]
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
+        trail = [app.text(f"Crumb_{index}") for index in range(4)]
+        self.check(trail == ["Stations", station, show, month],
+                   f"the top bar leads back: {' › '.join(trail)} › {date}")
+        self.narrow_window(date)
         app.find("EpisodePlay")
         self.check(app.text("EpisodeShow") == show and app.text("EpisodeDate") in day,
                    f"the details are of {show}, {app.text('EpisodeDate')} ({station}, {month})")
@@ -412,7 +442,7 @@ class Run:
 
         # ---- Leaving Now playing, and the status dialog ----
         app.key("escape")
-        app.wait_text("PageTitle", "^Episode$")
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
         _, progress = self.bar_position()
         self.check(app.text("PlayerSessionBadge") == "Active" and not app.exists("PlayerShowName"),
                    f"Escape leaves Now playing for the episode's page; the bar stays: "
@@ -422,8 +452,13 @@ class Run:
         app.click("PlayerOpen")
         app.wait_text("PageTitle", "^Now playing$")
         app.click("NavBack")
-        app.wait_text("PageTitle", "^Episode$")
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
         self.say("ok: the bar opens Now playing, and Back leaves it")
+        # A crumb leads straight back to its page.
+        app.click("Crumb_2")
+        self.wait_page(show, "Month_", "crumb")
+        self.check(not app.exists("Crumb_2") and app.text("Crumb_1") == station,
+                   f"the show's crumb leads back to its months, under {station}")
         app.click("MenuStatus")
         server_version = app.wait_text("StatusServerVersion", r"^\d+\.", 30)
         self.say(f"status: app {app.text('StatusAppVersion')}, server {server_version}, "
@@ -466,7 +501,7 @@ class Run:
         # ---- Start again: the sign-in, the episode and the session are still there ----
         self.stop_app()
         self.start_app()
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
         resume_at, resume_text = self.bar_position(30)
         self.check(abs(resume_at - paused_at) <= 2,
                    f"after a restart the player bar shows where it was left ({resume_text})")
@@ -479,7 +514,7 @@ class Run:
         app.wait_text("PageTitle", "^Now playing$")
         self.hear_sound("resumed", 3)
         app.key("b", "control")
-        app.wait_text("PageTitle", "^Stations$")
+        app.wait_text("PageTitle", "^Home$")
         now, text = self.bar_position()
         self.check(resume_at <= now <= resume_at + 15, f"it resumes from there ({text})")
         app.invoke("PlayerPlayPause")
@@ -512,7 +547,7 @@ class Run:
         self.say(f"{show['name']} of {episode['aired_on']} (episode {episode['id']}) is 30 s in, from another device")
 
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
 
         # ---- Continue listening ----
         card = f"InProgress_{episode['id']}"
@@ -544,6 +579,7 @@ class Run:
                    "Delete progress removes the position from the server")
 
         # ---- Favorites ----
+        app.click("NavStations")
         app.invoke(f"Station_{station}")
         app.wait_text("PageTitle", f"^{re.escape(station)}$")
         star = f"ShowFavorite_{show['id']}"
@@ -567,7 +603,9 @@ class Run:
 
         # ---- Mark as completed ----
         app.invoke(f"Episode_{episode['id']}")
-        app.wait_text("PageTitle", "^Episode$")
+        app.wait_text("PageTitle", f"^{re.escape(episode['aired_on'])}$")
+        self.check(app.text("Crumb_0") == "Home" and app.text("Crumb_1") == show["name"],
+                   f"opened from a favorite, it is under Home › {show['name']}")
         app.click("EpisodeMarkCompleted")
         app.find("EpisodeCompleted", 30)
         self.shot("completed")
@@ -580,11 +618,12 @@ class Run:
         self.shot("home-completed")
 
         # ---- Unfavorite ----
+        app.key("s", "control")
         app.invoke(f"Station_{station}")
         app.invoke(star)
         app.wait_text(star, "^Favorite show$")
         app.invoke("NavHome")
-        app.wait_text("PageTitle", "^Stations$")
+        app.wait_text("PageTitle", "^Home$")
         app.wait_gone(favorite)
         self.say("ok: unfavoriting takes the show off Home")
 
@@ -610,7 +649,7 @@ class Run:
             file.write("not audio")
 
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
         app.click("NavUploads")
         app.wait_text("PageTitle", "^Uploads$")
         app.find("UploadsChoose")
@@ -662,7 +701,7 @@ class Run:
         self.stop_app()
         # The launch arguments hold for one run.
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
         resume_at, text = self.bar_position(30)
         self.check(app.text("PlayerTrackName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
                    f"after a restart the player bar has the upload where it was left ({text})")

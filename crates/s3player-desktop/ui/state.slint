@@ -3,7 +3,11 @@
 
 export enum Screen { login, waiting, failure, main }
 
-export enum Page { home, shows, months, episodes, recent, episode, uploads }
+export enum Page { home, stations, shows, months, episodes, recent, episode, uploads }
+
+// The parts of the app the sidebar leads to. `none` while the Now playing
+// page is shown: it belongs to none of them.
+export enum Section { none, home, stations, uploads }
 
 export enum LoadPhase { loading, failed, empty, ready }
 
@@ -19,9 +23,11 @@ export enum Action {
     login,
     gate-retry,
     gate-secondary,
-    // Browsing. `index` is the row or the card.
+    // Browsing. `index` is the row, the card or the crumb.
     back,
     home,
+    open-stations,
+    open-crumb,
     refresh,
     open-row,
     toggle-favorite,
@@ -29,7 +35,6 @@ export enum Action {
     open-in-progress,
     open-completed,
     remove-in-progress,
-    retry-stations,
     retry-rails,
     retry-page,
     retry-summaries,
@@ -97,10 +102,18 @@ export struct GateState {
 }
 
 export struct HeaderState {
+    // What the page is called.
     title: string,
+    section: Section,
     can-go-back: bool,
     refreshing: bool,
     has-uploads: bool,
+}
+
+// A page under the one shown, in the top bar: a way back to it.
+export struct CrumbState {
+    id: string,
+    text: string,
 }
 
 // A part of a page that is loaded on its own.
@@ -122,7 +135,8 @@ export struct RowState {
     // Below the title: an episode's own title. Empty when it has none.
     subtitle: string,
     caption: string,
-    badge: string,
+    // How many it holds, in words: "12 shows".
+    count: string,
     // This device is playing it: the id of the mark that says so.
     playing-here: bool,
     playing-id: string,
@@ -339,6 +353,7 @@ export global State {
     in property <LoginState> login;
     in property <GateState> gate;
     in property <HeaderState> header;
+    in property <[CrumbState]> crumbs;
     in property <Page> page;
     // The page's list; on the home page, the stations.
     in property <SectionState> list;

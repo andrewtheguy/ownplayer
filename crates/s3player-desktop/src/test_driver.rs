@@ -14,6 +14,7 @@
 //! | `{"op":"ids"}` | `ids`: every accessible id on screen |
 //! | `{"op":"window"}` | `visible`, `minimized`, `width`, `height` |
 //! | `{"op":"minimize"}` | minimizes the window |
+//! | `{"op":"resize","width":520,"height":640}` | asks for that size, in logical pixels |
 //! | `{"op":"screenshot"}` | `width`, `height`, `rgba` (base64) |
 //!
 //! Every answer has `ok`; a failed one has `error`.
@@ -63,6 +64,10 @@ enum Request {
     Ids,
     Window,
     Minimize,
+    Resize {
+        width: f32,
+        height: f32,
+    },
     Screenshot,
 }
 
@@ -199,6 +204,12 @@ fn handle(window: &AppWindow, request: Request) -> anyhow::Result<Value> {
         }
         Request::Minimize => {
             window.window().set_minimized(true);
+            Ok(json!({}))
+        }
+        Request::Resize { width, height } => {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width, height));
             Ok(json!({}))
         }
         Request::Screenshot => {

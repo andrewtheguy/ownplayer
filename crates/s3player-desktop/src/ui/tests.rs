@@ -108,17 +108,10 @@ fn home_view() -> ViewState {
         screen: Screen::Main,
         page: Page::Home,
         header: HeaderState {
-            title: "Stations".into(),
+            title: "Home".into(),
+            section: Section::Home,
             ..Default::default()
         },
-        list: SectionState {
-            phase: LoadPhase::Ready,
-            ..Default::default()
-        },
-        rows: vec![
-            row("Station_radio1", "radio1"),
-            row("Station_radio2", "radio2"),
-        ],
         in_progress_section: SectionState {
             phase: LoadPhase::Ready,
             ..Default::default()
@@ -162,6 +155,52 @@ fn home_view() -> ViewState {
     }
 }
 
+fn stations_view() -> ViewState {
+    ViewState {
+        page: Page::Stations,
+        page_id: 1,
+        header: HeaderState {
+            title: "Stations".into(),
+            section: Section::Stations,
+            ..Default::default()
+        },
+        list: SectionState {
+            phase: LoadPhase::Ready,
+            ..Default::default()
+        },
+        rows: vec![
+            RowState {
+                count: "2 shows".into(),
+                ..row("Station_radio1", "radio1")
+            },
+            row("Station_radio2", "radio2"),
+        ],
+        ..home_view()
+    }
+}
+
+/// A station's shows, as many as `count`, with the way back to the stations.
+fn shows_view(count: usize) -> ViewState {
+    ViewState {
+        page: Page::Shows,
+        page_id: 2,
+        header: HeaderState {
+            title: "radio1".into(),
+            section: Section::Stations,
+            can_go_back: true,
+            ..Default::default()
+        },
+        crumbs: vec![CrumbState {
+            id: "Crumb_0".into(),
+            text: "Stations".into(),
+        }],
+        rows: (0..count)
+            .map(|i| row(&format!("Show_{i}"), &format!("Show {i}")))
+            .collect(),
+        ..stations_view()
+    }
+}
+
 fn uploads_view() -> ViewState {
     let upload = |name: &str, caption: &str, fraction: f32| RowState {
         caption: caption.into(),
@@ -187,7 +226,7 @@ fn uploads_view() -> ViewState {
     view.page_id = 3;
     view.header = HeaderState {
         title: "Uploads".into(),
-        can_go_back: true,
+        section: Section::Uploads,
         has_uploads: true,
         ..Default::default()
     };
@@ -218,6 +257,12 @@ fn player_view() -> ViewState {
         fraction: 0.5,
     };
     ViewState {
+        header: HeaderState {
+            title: "Now playing".into(),
+            section: Section::None,
+            can_go_back: true,
+            ..Default::default()
+        },
         player: PlayerState {
             expanded: true,
             title: "Now playing".into(),
@@ -337,9 +382,22 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         // ---- Home ----
         presenter.show(home_view());
         settle().await;
-        assert_eq!(label(&window, "PageTitle"), "Stations");
-        assert_eq!(label(&window, "Station_radio2"), "radio2");
+        assert_eq!(label(&window, "PageTitle"), "Home");
         assert!(label(&window, "InProgress_10").contains("晨早新聞"));
+        // The sidebar: the parts of the app by name, the one shown marked.
+        assert_eq!(label(&window, "SidebarTitle"), "s3player");
+        assert_eq!(label(&window, "NavHome"), "Home");
+        assert_eq!(label(&window, "NavStations"), "Stations");
+        assert_eq!(label(&window, "MenuStatus"), "Status");
+        assert_eq!(label(&window, "MenuSignOut"), "Sign out");
+        let current = |id: &str| {
+            let item = probe::find(&window, id).unwrap();
+            item.accessible_checked() == Some(true)
+        };
+        assert!(current("NavHome") && !current("NavStations"));
+        // Home is a root: nothing under it, and nowhere to go back to.
+        assert!(probe::find(&window, "Crumb_0").is_none());
+        assert!(probe::find(&window, "Station_radio1").is_none());
         // The player bar: what is loaded, and the one set of controls.
         assert_eq!(label(&window, "PlayerTrackName"), "晨早新聞");
         assert_eq!(
@@ -353,12 +411,10 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PlayerOpen"), "Open Now playing");
         assert_controls_are_named(&window, "home");
 
-        invoke(&window, "Station_radio2");
         invoke(&window, "InProgressRemove_10");
         invoke(&window, "InProgress_10");
-        // By mouse: a row, and the button that lies on a card, which must
-        // not open the card.
-        click(&window, "Station_radio1");
+        // By mouse: the button that lies on a card, which must not open the
+        // card.
         click(&window, "InProgressRemove_10");
         click(&window, "PlayerPlayPause");
         click(&window, "PlayerOpen");
@@ -366,20 +422,49 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(
             got,
             [
-                (Action::OpenRow, 1),
                 (Action::RemoveInProgress, 0),
                 (Action::OpenInProgress, 0),
-                (Action::OpenRow, 0),
                 (Action::RemoveInProgress, 0),
                 (Action::TogglePlayback, 0),
                 (Action::Expand, 0),
             ]
         );
+        // The sidebar, by mouse and by its keys.
+        click(&window, "NavStations");
+        click(&window, "NavHome");
+        click(&window, "MenuStatus");
+        click(&window, "MenuSignOut");
+        press_key(&window, "s", &["control"]).unwrap();
+        press_key(&window, "0", &["control"]).unwrap();
+        assert_eq!(
+            actions(&sent),
+            [
+                Action::OpenStations,
+                Action::Home,
+                Action::OpenStatus,
+                Action::AskSignOut,
+                Action::OpenStations,
+                Action::Home,
+            ]
+        );
+
+        // ---- Stations ----
+        presenter.show(stations_view());
+        settle().await;
+        assert_eq!(label(&window, "PageTitle"), "Stations");
+        assert_eq!(label(&window, "Station_radio2"), "radio2");
+        assert!(current("NavStations") && !current("NavHome"));
+        assert!(probe::find(&window, "InProgress_10").is_none());
+        assert_controls_are_named(&window, "stations");
+        invoke(&window, "Station_radio2");
+        click(&window, "Station_radio1");
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(got, [(Action::OpenRow, 1), (Action::OpenRow, 0)]);
 
         // A row that stays the same stays the element it was.
         let before = probe::find(&window, "Station_radio1").unwrap();
-        let mut again = home_view();
-        again.rows[1].badge = "3".into();
+        let mut again = stations_view();
+        again.rows[1].count = "3 shows".into();
         presenter.show(again);
         settle().await;
         assert!(before.is_valid());
@@ -396,8 +481,9 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         press_key(&window, "r", &["control"]).unwrap();
         press_key(&window, "x", &["control", "shift"]).unwrap();
         press_key(&window, "e", &["control"]).unwrap();
-        // Home has nowhere to go back to.
+        // A root has nowhere to go back to.
         press_key(&window, "b", &["control"]).unwrap();
+        click(&window, "NavBack");
         let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
         assert_eq!(
             got,
@@ -427,16 +513,26 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             top > header.absolute_position().y + header.size().height
                 && bottom < bar.absolute_position().y
         };
-        let mut long = home_view();
-        long.page = Page::Shows;
-        long.page_id = 1;
-        long.rows = (0..60)
-            .map(|i| row(&format!("Show_{i}"), &format!("Show {i}")))
-            .collect();
+        let long = shows_view(60);
         presenter.show(long.clone());
         settle().await;
         assert!(in_view(&window, "Show_0"));
         assert!(!in_view(&window, "Show_49"));
+        // The top bar: the page's name, and before it the way back.
+        assert_eq!(label(&window, "PageTitle"), "radio1");
+        assert_eq!(label(&window, "Crumb_0"), "Stations");
+        assert!(current("NavStations"));
+        let left_of = |id: &str| probe::find(&window, id).unwrap().absolute_position().x;
+        assert!(left_of("NavBack") < left_of("Crumb_0"));
+        assert!(left_of("Crumb_0") < left_of("PageTitle"));
+        click(&window, "Crumb_0");
+        click(&window, "NavBack");
+        press_key(&window, "left", &["alt"]).unwrap();
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(
+            got,
+            [(Action::OpenCrumb, 0), (Action::Back, 0), (Action::Back, 0)]
+        );
 
         // The page follows the row the keyboard is on, both ways.
         for _ in 0..50 {
@@ -455,7 +551,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         // it was, with the player opened over it in between too.
         let mut next = long.clone();
         next.page = Page::Months;
-        next.page_id = 2;
+        next.page_id = 3;
         next.rows.truncate(30);
         presenter.show(next.clone());
         settle().await;
@@ -553,7 +649,6 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PrimaryButton"), "Sign out");
         assert_eq!(label(&window, "CloseButton"), "Cancel");
         // The way out first, what the dialog is for last.
-        let left_of = |id: &str| probe::find(&window, id).unwrap().absolute_position().x;
         assert!(left_of("CloseButton") < left_of("PrimaryButton"));
         assert!(probe::find(&window, "SecondaryButton").is_none());
         assert_controls_are_named(&window, "dialog");
@@ -606,21 +701,79 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert!(probe::find(&window, "PlayerTimelineSlider").is_none());
         assert_eq!(label(&window, "PlayerPlayPause"), "Play");
         assert_eq!(label(&window, "PlayerBack15"), "Back 15 seconds");
+        // And the sidebar its entries, as icons that still say what they are.
+        assert!(probe::find(&window, "SidebarTitle").is_none());
+        assert_eq!(label(&window, "NavStations"), "Stations");
+        assert_eq!(label(&window, "MenuSignOut"), "Sign out");
+        assert_controls_are_named(&window, "a narrow window");
+        // A way back too long for the top bar gives way to the page's name:
+        // the crumbs are cut short, and in a narrow window only the last is
+        // left; the name and Refresh stay whole.
+        let mut deep = shows_view(1);
+        deep.header.title = "2026-12-20".into();
+        deep.crumbs = [
+            "Stations",
+            "radio1",
+            "晨早新聞與時事評論節目",
+            "December 2026",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, text)| CrumbState {
+            id: format!("Crumb_{index}").into(),
+            text: (*text).into(),
+        })
+        .collect();
+        let edges = |id: &str| {
+            let element = probe::find(&window, id).unwrap();
+            let left = element.absolute_position().x;
+            (left, left + element.size().width)
+        };
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1400.0, 600.0));
+        presenter.show(deep);
+        settle().await;
+        let roomy = edges("PageTitle");
+        let crumb = edges("Crumb_2");
+        let width = |(left, right): (f32, f32)| right - left;
+        for size in [800.0, 480.0] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(size, 600.0));
+            settle().await;
+            let (title, refresh) = (edges("PageTitle"), edges("NavRefresh"));
+            assert_eq!(width(title), width(roomy), "at {size}");
+            assert!(title.1 <= refresh.0 && refresh.1 <= size, "at {size}");
+            assert!(edges("Crumb_3").1 <= title.0, "at {size}");
+            if size > 480.0 {
+                assert!(width(edges("Crumb_2")) < width(crumb));
+            } else {
+                assert!(probe::find(&window, "Crumb_2").is_none());
+                assert_eq!(label(&window, "Crumb_3"), "December 2026");
+            }
+        }
+        click(&window, "Crumb_3");
+        let got: Vec<_> = take(&sent).into_iter().map(|(a, i, ..)| (a, i)).collect();
+        assert_eq!(got, [(Action::OpenCrumb, 3)]);
+        presenter.show(home_view());
         window
             .window()
             .set_size(slint::LogicalSize::new(900.0, 820.0));
         settle().await;
 
-        // ---- Now playing: a page between the header and the bar ----
+        // ---- Now playing: a page between the top bar and the player bar ----
         presenter.show(player_view());
         settle().await;
         assert_eq!(label(&window, "PageTitle"), "Now playing");
         assert_eq!(label(&window, "PlayerOpen"), "Close Now playing");
         assert_eq!(label(&window, "PlayerPlayPause"), "Pause");
         assert_eq!(label(&window, "PlayerEpisodeTitle"), "冬至特輯");
-        // The browse page is gone from under it, the header and the bar stay.
-        assert!(probe::find(&window, "Station_radio1").is_none());
+        // The browse page is gone from under it; the sidebar, which marks no
+        // part of the app now, the top bar and the player bar stay.
+        assert!(probe::find(&window, "InProgress_10").is_none());
         assert!(probe::find(&window, "MenuStatus").is_some());
+        assert!(!current("NavHome") && !current("NavStations"));
         assert!(probe::find(&window, "PlayerTimelineSlider").is_some());
         assert_eq!(
             label(&window, "PlayerEpisodeDetails"),
@@ -629,7 +782,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         assert_eq!(label(&window, "PlayerChapterTitle"), "Chapter 1 of 2: 開場");
         assert_eq!(label(&window, "PlayerChapterElapsed"), "0:30");
         assert_controls_are_named(&window, "now playing");
-        // Back, in the header, leaves it; so does the bar's own block.
+        // Back, in the top bar, leaves it; so does the bar's own block.
         click(&window, "NavBack");
         click(&window, "PlayerOpen");
         assert_eq!(actions(&sent), [Action::Back, Action::Collapse]);
@@ -663,7 +816,7 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         press_key(&window, "left", &["control"]).unwrap();
         press_key(&window, "p", &["control"]).unwrap();
         press_key(&window, "k", &["control"]).unwrap();
-        // The rows of the page under it are out of reach; the header is not.
+        // The rows of the page under it are out of reach; the top bar is not.
         press_key(&window, "down", &["control"]).unwrap();
         press_key(&window, "return", &["control"]).unwrap();
         press_key(&window, "r", &["control"]).unwrap();

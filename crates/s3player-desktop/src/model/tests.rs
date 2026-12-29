@@ -18,7 +18,7 @@ use crate::stores::{PendingProgressStore, SnapshotStore};
 use crate::testing::{
     Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
 };
-use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, Page, Screen};
+use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, Page, Screen, Section};
 
 const SHOW: &str = r#"{"id":1,"station":"radio1","name":"晨早新聞","episode_count":2}"#;
 const CHAPTERS: &str =
@@ -316,13 +316,22 @@ impl Fixture {
         self.view()
     }
 
-    /// Home, with its stations and rails loaded.
+    /// Home, with its rails loaded.
     async fn home(&self) -> ViewState {
         self.until("home", |view| {
             view.screen == Screen::Main
                 && view.page == Page::Home
-                && view.list.phase == LoadPhase::Ready
                 && view.in_progress_section.phase != LoadPhase::Loading
+        })
+        .await
+    }
+
+    /// From home to the stations, with their list loaded.
+    async fn stations(&self) -> ViewState {
+        self.home().await;
+        self.act(Action::OpenStations);
+        self.until("the stations", |view| {
+            view.page == Page::Stations && view.list.phase == LoadPhase::Ready
         })
         .await
     }
@@ -350,9 +359,10 @@ impl Fixture {
         self.model.handle(Command::Upload(paths.collect()));
     }
 
-    /// From home down to the one episode's page, with its details loaded.
+    /// From the stations down to the one episode's page, with its details
+    /// loaded.
     async fn open_episode(&self) -> ViewState {
-        self.home().await;
+        self.stations().await;
         self.act_on(Action::OpenRow, 0);
         self.until("the shows", |view| {
             view.page == Page::Shows && !view.rows.is_empty()
@@ -374,6 +384,14 @@ impl Fixture {
         })
         .await
     }
+}
+
+/// The names of the pages under the one shown, the root first.
+fn crumbs(view: &ViewState) -> Vec<&str> {
+    view.crumbs
+        .iter()
+        .map(|crumb| crumb.text.as_str())
+        .collect()
 }
 
 fn ids(rows: &[crate::ui::RowState]) -> Vec<String> {
@@ -405,9 +423,11 @@ fn a_launch_without_a_sign_in_shows_the_form_and_signs_in_through_it() {
 
         f.type_into(Action::PasswordEdited, "right");
         f.act(Action::Login);
+        // It starts on the home page: a root, with nothing to go back to.
         let view = f.home().await;
-        assert_eq!(ids(&view.rows), ["Station_radio1", "Station_radio2"]);
-        assert_eq!(view.header.title, "Stations");
+        assert_eq!(view.header.title, "Home");
+        assert_eq!(view.header.section, Section::Home);
+        assert!(view.crumbs.is_empty() && view.rows.is_empty());
         assert!(!view.header.can_go_back);
         // A new sign-in holds no player session, and has nothing loaded: the
         // bar offers the session alone, and there is no page to open.
@@ -436,8 +456,17 @@ fn a_launch_without_a_sign_in_shows_the_form_and_signs_in_through_it() {
 fn browsing_goes_down_to_an_episode_and_back_up() {
     run(async {
         let f = Fixture::new(true, true);
-        let view = f.home().await;
+        // The stations are a root of their own: nothing to go back to.
+        let view = f.stations().await;
+        assert_eq!(ids(&view.rows), ["Station_radio1", "Station_radio2"]);
         assert_eq!(view.rows[0].title, "radio1");
+        assert_eq!(view.rows[0].count, "1 show");
+        assert_eq!(view.header.title, "Stations");
+        assert_eq!(view.header.section, Section::Stations);
+        assert!(view.crumbs.is_empty());
+        assert!(!view.header.can_go_back);
+        f.act(Action::Back);
+        assert_eq!(f.view().page, Page::Stations);
 
         f.act_on(Action::OpenRow, 0);
         let view = f
@@ -446,9 +475,11 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
             })
             .await;
         assert_eq!(view.header.title, "radio1");
+        assert_eq!(crumbs(&view), ["Stations"]);
         assert!(view.header.can_go_back);
         assert_eq!(ids(&view.rows), ["Show_1"]);
         assert_eq!(view.rows[0].title, "晨早新聞");
+        assert_eq!(view.rows[0].count, "2 episodes");
 
         f.act_on(Action::OpenRow, 0);
         let view = f
@@ -459,6 +490,12 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
         assert_eq!(view.header.title, "晨早新聞");
         // The oldest month first, whatever order the server gave them in.
         assert_eq!(ids(&view.rows), ["Month_2026_11", "Month_2026_12"]);
+        // Each by its name, under its year.
+        assert_eq!(view.rows[0].heading, "2026");
+        assert_eq!(view.rows[0].title, "November");
+        assert_eq!(view.rows[1].heading, "");
+        assert_eq!(view.rows[1].title, "December");
+        assert_eq!(view.rows[1].label, "December 2026");
 
         f.act_on(Action::OpenRow, 1);
         let view = f
@@ -467,6 +504,8 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
             })
             .await;
         assert_eq!(ids(&view.rows), ["Episode_10"]);
+        assert_eq!(view.header.title, "December 2026");
+        assert_eq!(crumbs(&view), ["Stations", "radio1", "晨早新聞"]);
         assert_eq!(view.rows[0].title, "2026-12-20");
         assert_eq!(view.rows[0].subtitle, "冬至特輯");
         assert_eq!(view.rows[0].label, "2026-12-20 冬至特輯");
@@ -479,7 +518,14 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
                     && !view.episode_summaries.is_empty()
             })
             .await;
-        assert_eq!(view.header.title, "Episode");
+        // The top bar says where the episode is, all the way from the root.
+        assert_eq!(view.header.title, "2026-12-20");
+        assert_eq!(
+            crumbs(&view),
+            ["Stations", "radio1", "晨早新聞", "December 2026"]
+        );
+        assert_eq!(view.crumbs[0].id, "Crumb_0");
+        assert_eq!(view.header.section, Section::Stations);
         assert_eq!(view.episode.show_name, "晨早新聞");
         assert_eq!(view.episode.title, "冬至特輯");
         assert_eq!(view.episode.date, "2026-12-20");
@@ -499,9 +545,23 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
 
         f.act(Action::Back);
         assert_eq!(f.view().page, Page::Episodes);
+        // A crumb leads straight back to its page, which is as it was left.
+        f.act_on(Action::OpenCrumb, 1);
+        let view = f.view();
+        assert_eq!(view.page, Page::Shows);
+        assert_eq!(ids(&view.rows), ["Show_1"]);
+        assert_eq!(crumbs(&view), ["Stations"]);
+        // The sidebar's entry leads to the root of its part of the app.
+        f.act_on(Action::OpenRow, 0);
+        assert_eq!(f.view().page, Page::Months);
+        f.act(Action::OpenStations);
+        let view = f.view();
+        assert_eq!(view.page, Page::Stations);
+        assert!(!view.header.can_go_back);
         f.act(Action::Home);
         let view = f.view();
         assert_eq!(view.page, Page::Home);
+        assert_eq!(view.header.section, Section::Home);
         assert!(!view.header.can_go_back);
     });
 }
@@ -510,7 +570,7 @@ fn browsing_goes_down_to_an_episode_and_back_up() {
 fn a_star_is_filled_at_once_and_emptied_again_when_the_server_refuses() {
     run(async {
         let f = Fixture::new(true, true);
-        f.home().await;
+        f.stations().await;
         f.act_on(Action::OpenRow, 0);
         let view = f
             .until("the shows", |view| {
@@ -637,6 +697,12 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         assert_eq!(view.player.episode_line, "2026-12-20 · 06:00–07:00");
         assert!(view.player.live);
         assert_eq!(view.player.title, "Now playing");
+        // The top bar names the page, which is no part of the sidebar's, and
+        // Back leaves it.
+        assert_eq!(view.header.title, "Now playing");
+        assert_eq!(view.header.section, Section::None);
+        assert!(view.crumbs.is_empty());
+        assert!(view.header.can_go_back);
         assert_eq!(view.player.status, "");
         // The bar has the same track, and the whole of its timeline.
         assert!(view.transport.has_track);
@@ -755,6 +821,17 @@ fn what_plays_is_marked_only_while_this_device_holds_the_session() {
             .until("the episode", |view| view.page == Page::Episode)
             .await;
         assert!(!view.episode.playing_here);
+        // Opened from a home card, it is under home, with its month's list
+        // between: that one says whose month it is.
+        f.act(Action::Collapse);
+        let view = f.view();
+        assert_eq!(view.header.title, "2026-12-20");
+        assert_eq!(crumbs(&view), ["Home", "晨早新聞 · December 2026"]);
+        assert_eq!(view.header.section, Section::Home);
+        f.act_on(Action::OpenCrumb, 0);
+        let view = f.view();
+        assert_eq!(view.page, Page::Home);
+        assert!(!view.header.can_go_back);
     });
 }
 
@@ -834,7 +911,11 @@ fn uploads_are_listed_newest_first_with_how_far_each_was_listened_to() {
 
         let view = f.open_uploads().await;
 
+        // A root, like home and the stations.
         assert_eq!(view.header.title, "Uploads");
+        assert_eq!(view.header.section, Section::Uploads);
+        assert!(view.crumbs.is_empty());
+        assert!(!view.header.can_go_back);
         assert!(view.uploads.truncated);
         let titles: Vec<_> = view.rows.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(titles, ["done.mp3", "half.ogg", "old.m4a"]);
@@ -1008,7 +1089,7 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
         assert!(!view.player.expanded);
         assert!(view.rows[0].playing_here);
         assert!(view.rows[0].playing_id.starts_with("UploadPlayingHere_"));
-        assert_eq!(view.rows[0].badge, "");
+        assert_eq!(view.rows[0].count, "");
         assert_eq!(view.rows[0].fraction, 0.75);
 
         // Its row opens the player again and starts nothing.

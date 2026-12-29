@@ -50,6 +50,7 @@ pub struct Presenter {
     /// How far the pages under the one shown are scrolled, by their
     /// [`ViewState::page_id`].
     offsets: BTreeMap<u64, f32>,
+    crumbs: List<CrumbState>,
     rows: List<RowState>,
     favorites: List<CardState>,
     in_progress: List<CardState>,
@@ -89,6 +90,7 @@ impl Presenter {
             last: ViewState::default(),
             edits_sent,
             offsets: BTreeMap::new(),
+            crumbs: List::new(|model| state.set_crumbs(model)),
             rows: List::new(|model| state.set_rows(model)),
             favorites: List::new(|model| state.set_favorites(model)),
             in_progress: List::new(|model| state.set_in_progress(model)),
@@ -139,6 +141,7 @@ impl Presenter {
         if view.version != last.version {
             state.set_version(view.version.as_str().into());
         }
+        self.crumbs.show(&view.crumbs);
         self.rows.show(&view.rows);
         self.favorites.show(&view.favorites);
         self.in_progress.show(&view.in_progress);

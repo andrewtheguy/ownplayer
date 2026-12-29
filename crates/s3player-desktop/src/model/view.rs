@@ -2,9 +2,9 @@
 //! handed to the window's.
 
 use crate::ui::{
-    CardState, ChapterState, DialogState, EpisodeState, GateState, HeaderState, LoginState, Page,
-    PathState, PlayerState, RowState, Screen, SectionState, SendingState, StatusState,
-    SummaryState, TransportState, UploadsState,
+    CardState, ChapterState, CrumbState, DialogState, EpisodeState, GateState, HeaderState,
+    LoginState, Page, PathState, PlayerState, RowState, Screen, SectionState, SendingState,
+    StatusState, SummaryState, TransportState, UploadsState,
 };
 
 /// What the user edits or drags, as the app has it.
@@ -26,6 +26,8 @@ pub struct ViewState {
     pub login: LoginState,
     pub gate: GateState,
     pub header: HeaderState,
+    /// The pages under the one shown, the root first.
+    pub crumbs: Vec<CrumbState>,
     pub page: Page,
     /// Which page of the stack it is; 0 is the home page. A page above
     /// another has the higher number, and none is used twice.

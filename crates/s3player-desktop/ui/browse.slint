@@ -1,117 +1,9 @@
-// The browse pages and the header above them.
+// The browse pages.
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Action, Bridge, CardState, ChapterState, Fields, LoadPhase, Page, RowState, SectionState, SendingState, State, SummaryState } from "state.slint";
 import { Colors, Icons, Radius, Space, Type } from "theme.slint";
 import { AppButton, Banner, Bar, Level, Muted, Pill, PlayingHere, SectionTitle, StateView, Tappable } from "widgets.slint";
-
-export component Header inherits Rectangle {
-    // There is a page to go back to: the one under this, or under Now playing.
-    private property <bool> can-leave: State.header.can-go-back || State.player.expanded;
-    height: 48px;
-    HorizontalLayout {
-        padding-left: Space.s;
-        padding-right: Space.s;
-        spacing: Space.xs;
-        AppButton {
-            icon: Icons.chevron-left;
-            has-icon: true;
-            plain: true;
-            label: "Back";
-            accessible-id: "NavBack";
-            enabled: root.can-leave;
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.back, 0, "", 0);
-            }
-        }
-
-        AppButton {
-            icon: Icons.home;
-            has-icon: true;
-            plain: true;
-            label: "Home";
-            accessible-id: "NavHome";
-            enabled: root.can-leave;
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.home, 0, "", 0);
-            }
-        }
-
-        Text {
-            text: State.player.expanded ? State.player.title : State.header.title;
-            font-size: Type.title;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-            accessible-role: AccessibleRole.text;
-            accessible-id: "PageTitle";
-        }
-
-        if State.header.has-uploads: AppButton {
-            icon: Icons.upload;
-            has-icon: true;
-            plain: true;
-            label: "Uploads";
-            accessible-id: "NavUploads";
-            enabled: State.page != Page.uploads || State.player.expanded;
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.open-uploads, 0, "", 0);
-            }
-        }
-        AppButton {
-            icon: Icons.refresh;
-            has-icon: true;
-            plain: true;
-            label: "Refresh";
-            accessible-id: "NavRefresh";
-            enabled: State.player.expanded || !State.header.refreshing;
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.refresh, 0, "", 0);
-            }
-        }
-
-        AppButton {
-            icon: Icons.info;
-            has-icon: true;
-            plain: true;
-            label: "Status";
-            accessible-id: "MenuStatus";
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.open-status, 0, "", 0);
-            }
-        }
-
-        AppButton {
-            icon: Icons.sign-out;
-            has-icon: true;
-            plain: true;
-            label: "Sign out";
-            accessible-id: "MenuSignOut";
-            y: (parent.height - self.height) / 2;
-            height: 32px;
-            clicked => {
-                Bridge.act(Action.ask-sign-out, 0, "", 0);
-            }
-        }
-    }
-
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Colors.separator;
-    }
-}
 
 component ListRow inherits Tappable {
     in property <RowState> entry;
@@ -181,11 +73,9 @@ component ListRow inherits Tappable {
                 accessible-id: root.entry.playing-id;
             }
         }
-        if root.entry.badge != "": VerticalLayout {
-            alignment: center;
-            Pill {
-                text: root.entry.badge;
-            }
+        if root.entry.count != "": Muted {
+            text: root.entry.count;
+            vertical-alignment: center;
         }
         if root.entry.star > 0: AppButton {
             icon: root.entry.star == 2 ? Icons.star-filled : Icons.star;
@@ -427,15 +317,7 @@ component Rail inherits ScrollView {
 }
 
 component HomePage inherits VerticalLayout {
-    callback reached(top: length, height: length);
     spacing: Space.m;
-    if State.has-favorites: SectionTitle {
-        text: "Favorites";
-    }
-    if State.has-favorites: Rail {
-        cards: State.favorites;
-        open: Action.open-favorite;
-    }
     SectionTitle {
         text: "Continue listening";
     }
@@ -450,6 +332,13 @@ component HomePage inherits VerticalLayout {
         retry-id: "InProgressRetry";
         error-id: "InProgressEmpty";
         empty-id: "InProgressEmpty";
+    }
+    if State.has-favorites: SectionTitle {
+        text: "Favorites";
+    }
+    if State.has-favorites: Rail {
+        cards: State.favorites;
+        open: Action.open-favorite;
     }
     SectionTitle {
         text: "Recently completed";
@@ -466,23 +355,6 @@ component HomePage inherits VerticalLayout {
         error-id: "CompletedEmpty";
         empty-id: "CompletedEmpty";
     }
-    SectionTitle {
-        text: "Stations";
-    }
-
-    if State.list.phase != LoadPhase.ready: StateView {
-        section: State.list;
-        retry: Action.retry-stations;
-        retry-id: "StationsRetry";
-        error-id: "StationsEmpty";
-        empty-id: "StationsEmpty";
-    }
-    Rows {
-        reached(top, height) => {
-            root.reached(top, height);
-        }
-    }
-
     Muted {
         text: State.version;
         horizontal-alignment: center;
@@ -731,11 +603,7 @@ export component PageHost inherits ScrollView {
         width: Math.min(792px, root.visible-width - 2 * root.margin);
         height: self.preferred-height;
         spacing: Space.s;
-        if State.page == Page.home: HomePage {
-            reached(top, height) => {
-                root.reveal(top, height);
-            }
-        }
+        if State.page == Page.home: HomePage { }
         if State.page == Page.episode: EpisodePage { }
         if State.page == Page.uploads: UploadsTop { }
         if root.list && State.list.phase != LoadPhase.ready: StateView {

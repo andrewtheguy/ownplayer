@@ -92,10 +92,20 @@ One system, so that a screen added later looks like the others:
   "Recently completed").
 - **Dialogs.** The way out is first, what the dialog is for last, and a button
   that deletes or ends something is drawn as destructive (`Dialog::destructive`).
+- **A place for everything.** The sidebar (`ui/shell.slint`) leads to the
+  parts of the app, each a root with nothing to go back to: Home (what was
+  listened to), Stations, and Uploads where the server has them. It is a rail
+  of icons in a window under 760 px wide. The top bar says where the page
+  shown is: its name, and before it the pages on the way from the root, each
+  a way back (`Library::crumbs`). Where they do not all fit they are cut
+  short, the first ones first, and never the page's name; under 580 px only
+  the page just under this one is left. A page is named for what it shows
+  ("December 2026", an episode's date), and a row says what it counts
+  ("12 shows").
 - **One player.** The player bar under every page is the one place that
   plays, pauses, skips, seeks along the whole track and claims playback
   (`TransportState`, made once in `src/model/panel.rs`). Now playing is a
-  page between the header and the bar, not a screen of its own: it adds the
+  page between the top bar and the bar, not a screen of its own: it adds the
   chapters, their scrubber and their summaries, and has no play button. Back
   or Escape leaves it for the page under it.
 - **"Playing here".** What this device is playing is marked with the one
@@ -121,6 +131,7 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 | Ctrl+K | Mark as completed |
 | Ctrl+B, Alt+Left | Back; from Now playing, to the page under it |
 | Ctrl+0 | Home |
+| Ctrl+S | Stations |
 | Ctrl+R, F5 | Refresh; on Now playing, its chapters and summaries |
 | Ctrl+Down, Ctrl+Up | Select a row |
 | Ctrl+Return | Open the selected row, play the episode, or a dialog's first button |

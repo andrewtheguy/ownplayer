@@ -267,6 +267,43 @@ export component Tappable inherits Rectangle {
     @children
 }
 
+// An entry of the sidebar: an icon and a name, or in a narrow sidebar the
+// icon alone. `current` marks the part of the app that is shown.
+export component NavItem inherits Tappable {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> current: false;
+    in property <bool> compact: false;
+    private property <color> ink: root.current ? Palette.accent-background : Palette.foreground;
+    label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.current;
+    height: 36px;
+    border-radius: Radius.control;
+    background: root.current ? Colors.card-hover : self.has-hover ? Colors.card : transparent;
+    HorizontalLayout {
+        padding-left: root.compact ? (root.width - 18px) / 2 : Space.m;
+        padding-right: root.compact ? 0 : Space.m;
+        spacing: Space.m;
+        alignment: start;
+        Image {
+            source: root.icon;
+            colorize: root.ink;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if !root.compact: Text {
+            text: root.text;
+            color: root.ink;
+            font-weight: root.current ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 // The heading of a section of a screen.
 export component SectionTitle inherits Text {
     font-size: Type.title;

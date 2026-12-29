@@ -13,6 +13,30 @@ pub fn plural(count: i64, noun: &str) -> String {
     }
 }
 
+/// The month of that number, from 1: `December`. Nothing for a number that
+/// is no month.
+pub fn month_name(month: u32) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    month
+        .checked_sub(1)
+        .and_then(|index| NAMES.get(index as usize))
+        .copied()
+        .unwrap_or_default()
+}
+
 /// Milliseconds as a clock: `1:02:03`, `0:05`.
 pub fn format_ms(ms: i64) -> String {
     clock(ms.max(0) as f64 / 1000.0)
@@ -54,6 +78,14 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn months_are_named() {
+        assert_eq!(month_name(1), "January");
+        assert_eq!(month_name(12), "December");
+        assert_eq!(month_name(0), "");
+        assert_eq!(month_name(13), "");
+    }
 
     #[test]
     fn counts_are_worded_with_their_noun() {

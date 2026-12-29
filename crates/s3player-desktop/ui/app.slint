@@ -4,7 +4,8 @@
 import { Palette } from "std-widgets.slint";
 import { Action, Bridge, Controls, DialogKind, Fields, Page, Screen, State } from "state.slint";
 import { GateScreen, LoginScreen } from "gate.slint";
-import { Header, PageHost } from "browse.slint";
+import { PageHost } from "browse.slint";
+import { Sidebar, TopBar } from "shell.slint";
 import { NowPlaying, PlayerBar } from "player.slint";
 import { DialogLayer } from "dialogs.slint";
 import { Type } from "theme.slint";
@@ -34,12 +35,11 @@ export component AppWindow inherits Window {
     private property <bool> dialog-open: State.dialog.kind != DialogKind.none;
     // The Now playing page is shown in place of the browse page.
     private property <bool> expanded: root.main && State.player.expanded;
-    // The header and the player bar take the keyboard: no dialog over them.
+    // The sidebar, the top bar and the player bar take the keyboard: no dialog
+    // over them.
     private property <bool> open: root.main && !root.dialog-open;
     // And so do the rows of the browse page.
     private property <bool> browsing: root.open && !root.expanded;
-    // There is a page to go back to: the one under this, or under Now playing.
-    private property <bool> can-leave: State.header.can-go-back || root.expanded;
     private property <bool> transport: root.open && State.transport.controls == Controls.transport;
     private property <Screen> screen: State.screen;
     private property <Page> page: State.page;
@@ -92,14 +92,21 @@ export component AppWindow inherits Window {
         }
     }
 
-    function leave(action: Action) {
-        if (root.open && root.can-leave) {
+    // What the sidebar and the top bar offer.
+    function go(action: Action) {
+        if (root.open) {
             root.act(action);
         }
     }
 
+    function back() {
+        if (root.open && State.header.can-go-back) {
+            root.act(Action.back);
+        }
+    }
+
     function refresh() {
-        if (root.open && (root.expanded || !State.header.refreshing)) {
+        if (root.open && !State.header.refreshing) {
             root.act(Action.refresh);
         }
     }
@@ -231,25 +238,32 @@ export component AppWindow inherits Window {
             }
         }
 
-        // The header's.
+        // The top bar's and the sidebar's.
         KeyBinding {
             keys: @keys(Control + "b");
             activated => {
-                root.leave(Action.back);
+                root.back();
             }
         }
 
         KeyBinding {
             keys: @keys(Alt + LeftArrow);
             activated => {
-                root.leave(Action.back);
+                root.back();
             }
         }
 
         KeyBinding {
             keys: @keys(Control + "0");
             activated => {
-                root.leave(Action.home);
+                root.go(Action.home);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "s");
+            activated => {
+                root.go(Action.open-stations);
             }
         }
 
@@ -270,8 +284,8 @@ export component AppWindow inherits Window {
         KeyBinding {
             keys: @keys(Control + "u");
             activated => {
-                if (root.open && State.header.has-uploads) {
-                    root.act(Action.open-uploads);
+                if (State.header.has-uploads) {
+                    root.go(Action.open-uploads);
                 }
             }
         }
@@ -279,18 +293,14 @@ export component AppWindow inherits Window {
         KeyBinding {
             keys: @keys(Control + "i");
             activated => {
-                if (root.open) {
-                    root.act(Action.open-status);
-                }
+                root.go(Action.open-status);
             }
         }
 
         KeyBinding {
             keys: @keys(Control + Shift + "x");
             activated => {
-                if (root.open) {
-                    root.act(Action.ask-sign-out);
-                }
+                root.go(Action.ask-sign-out);
             }
         }
 
@@ -345,17 +355,29 @@ export component AppWindow inherits Window {
 
         if State.screen == Screen.login: LoginScreen { }
         if State.screen == Screen.waiting || State.screen == Screen.failure: GateScreen { }
-        // The header and the player bar stay; between them, the browse page
-        // or, over it, the Now playing page.
+        // The sidebar, the top bar and the player bar stay; between them,
+        // the browse page or, over it, the Now playing page.
         if root.main: VerticalLayout {
-            Header { }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Sidebar {
+                    compact: root.width < 760px;
+                }
 
-            if !State.player.expanded: PageHost {
-                vertical-stretch: 1;
+                VerticalLayout {
+                    TopBar {
+                        tight: root.width < 580px;
+                    }
+
+                    if !State.player.expanded: PageHost {
+                        vertical-stretch: 1;
+                    }
+                    if State.player.expanded: NowPlaying {
+                        vertical-stretch: 1;
+                    }
+                }
             }
-            if State.player.expanded: NowPlaying {
-                vertical-stretch: 1;
-            }
+
             PlayerBar { }
         }
         if root.main && root.dialog-open: DialogLayer { }

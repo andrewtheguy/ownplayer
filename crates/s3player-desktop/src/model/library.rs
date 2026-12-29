@@ -1,7 +1,8 @@
-//! The browse pages: the stations and what was listened to, a station's
-//! shows, a show's months, a month's episodes, a favourite's recent episodes,
-//! one episode, and the uploads. A stack of them with the home page at the bottom; each
-//! keeps what it loaded while it is on the stack.
+//! The browse pages: what was listened to, the stations, a station's shows, a
+//! show's months, a month's episodes, a favourite's recent episodes, one
+//! episode, and the uploads. A stack of them above one of three roots: the
+//! home page (an empty stack), the stations or the uploads (the stack's first
+//! page). Each keeps what it loaded while it is on the stack.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -10,7 +11,7 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike, Utc};
 
 use super::dialogs::{Dialog, Dialogs, Purpose};
-use super::format::{completed_text, format_ms, plural};
+use super::format::{completed_text, format_ms, month_name, plural};
 use super::uploads::{UploadQueue, types_text};
 use super::view::ViewState;
 use crate::api::{Api, ApiError, ApiErrorKind};
@@ -23,7 +24,10 @@ use crate::catalog::{
 use crate::changes::Changes;
 use crate::playback::{Playback, SessionState};
 use crate::start;
-use crate::ui::{CardState, ChapterState, LoadPhase, Page, RowState, SectionState, SummaryState};
+use crate::ui::{
+    CardState, ChapterState, CrumbState, LoadPhase, Page, RowState, Section, SectionState,
+    SummaryState,
+};
 
 /// How many episodes each of the home page's rails asks for.
 const RAIL_LIMIT: u32 = 10;
@@ -124,6 +128,8 @@ impl EpisodePage {
 }
 
 enum Kind {
+    /// The stations, which the home page loads: a root.
+    Stations,
     Shows {
         station: String,
         shows: Load<Vec<Show>>,
@@ -146,6 +152,7 @@ enum Kind {
         episodes: Load<Vec<ShowEpisode>>,
     },
     Episode(Box<EpisodePage>),
+    /// A root.
     Uploads {
         /// The newest first.
         uploads: Load<Vec<ListedUpload>>,
@@ -154,6 +161,37 @@ enum Kind {
         /// one would bring back what was deleted since.
         asked: u64,
     },
+}
+
+impl Kind {
+    /// It is where a section of the app starts, not a page under another.
+    fn is_root(&self) -> bool {
+        matches!(self, Kind::Stations | Kind::Uploads { .. })
+    }
+
+    /// What the page is called, in its own heading and on the way back to it.
+    /// `below` is the page under it.
+    fn title(&self, below: Option<&Kind>) -> String {
+        match self {
+            Kind::Stations => "Stations".to_owned(),
+            Kind::Shows { station, .. } => station.clone(),
+            Kind::Months { show, .. } => show.name.clone(),
+            Kind::Episodes {
+                show, year, month, ..
+            } => {
+                let month = format!("{} {year}", month_name(*month));
+                // Reached past the show's own page, the month alone says
+                // nothing of whose it is.
+                match below {
+                    Some(Kind::Months { .. }) => month,
+                    _ => format!("{} · {month}", show.name),
+                }
+            }
+            Kind::Recent { name, .. } => name.clone(),
+            Kind::Episode(page) => day(page.episode().aired_on),
+            Kind::Uploads { .. } => "Uploads".to_owned(),
+        }
+    }
 }
 
 struct Entry {
@@ -213,7 +251,7 @@ pub struct Library {
     queue: Rc<UploadQueue>,
     changes: Changes,
     home: RefCell<Home>,
-    /// The pages above the home page.
+    /// The pages above the home page; the first may be another root.
     stack: RefCell<Vec<Entry>>,
     next_id: Cell<u64>,
     /// Counts sign-outs: what was asked for before one is not shown after it.
@@ -376,8 +414,29 @@ impl Library {
 
     // ---- The stack ----
 
+    /// How many of the stack's pages are the root: one, or none under the
+    /// home page.
+    fn root_len(&self) -> usize {
+        usize::from(
+            self.stack
+                .borrow()
+                .first()
+                .is_some_and(|entry| entry.kind.is_root()),
+        )
+    }
+
+    /// There is a page under this one: a root has none.
     pub fn can_go_back(&self) -> bool {
-        !self.stack.borrow().is_empty()
+        self.stack.borrow().len() > self.root_len()
+    }
+
+    /// The part of the app the page on top belongs to.
+    pub fn section(&self) -> Section {
+        match self.stack.borrow().first().map(|entry| &entry.kind) {
+            Some(Kind::Stations) => Section::Stations,
+            Some(Kind::Uploads { .. }) => Section::Uploads,
+            _ => Section::Home,
+        }
     }
 
     pub fn is_refreshing(&self) -> bool {
@@ -415,14 +474,40 @@ impl Library {
     }
 
     pub fn back(&self) {
-        if self.stack.borrow_mut().pop().is_some() {
+        if self.can_go_back() {
+            self.stack.borrow_mut().pop();
             self.reappear();
         }
     }
 
+    /// The home page, with nothing above it.
     pub fn go_home(&self) {
         if !self.stack.borrow().is_empty() {
             self.stack.borrow_mut().clear();
+            self.reappear();
+        }
+    }
+
+    /// The stations, with nothing above them.
+    pub fn open_stations(&self) {
+        if self.section() == Section::Stations {
+            let changed = self.stack.borrow().len() > 1;
+            if changed {
+                self.stack.borrow_mut().truncate(1);
+                self.reappear();
+            }
+            return;
+        }
+        self.stack.borrow_mut().clear();
+        self.navigate(Kind::Stations);
+    }
+
+    /// Back to the page the crumb at `index` names: the root first, then the
+    /// pages on the way from it to the one on top.
+    pub fn open_crumb(&self, index: usize) {
+        let keep = self.root_len() + index;
+        if keep < self.stack.borrow().len() {
+            self.stack.borrow_mut().truncate(keep);
             self.reappear();
         }
     }
@@ -449,15 +534,12 @@ impl Library {
         self.page(id, |kind| matches!(kind, Kind::Uploads { .. })) == Some(true)
     }
 
-    /// The uploads' page. `replacing_stack` puts it directly above the home
-    /// page.
-    pub fn open_uploads(&self, replacing_stack: bool) {
+    /// The uploads, with nothing above them.
+    pub fn open_uploads(&self) {
         if self.top().is_some_and(|id| self.is_uploads(id)) {
             return;
         }
-        if replacing_stack {
-            self.stack.borrow_mut().clear();
-        }
+        self.stack.borrow_mut().clear();
         self.navigate(Kind::Uploads {
             uploads: Load::Loading,
             truncated: false,
@@ -495,19 +577,6 @@ impl Library {
     /// Open the row at `index` of the page on top.
     pub fn open_row(&self, index: usize) {
         let Some(id) = self.top() else {
-            let station = self
-                .home
-                .borrow()
-                .stations
-                .ready()
-                .and_then(|stations| stations.get(index))
-                .map(|station| station.id.clone());
-            if let Some(station) = station {
-                self.navigate(Kind::Shows {
-                    station,
-                    shows: Load::Loading,
-                });
-            }
             return;
         };
         enum Open {
@@ -516,6 +585,14 @@ impl Library {
             Upload(Upload),
         }
         let open = self.page(id, |kind| match kind {
+            Kind::Stations => {
+                let home = self.home.borrow();
+                let station = home.stations.ready()?.get(index)?;
+                Some(Open::Page(Kind::Shows {
+                    station: station.id.clone(),
+                    shows: Load::Loading,
+                }))
+            }
             Kind::Shows { station, shows } => {
                 let show = shows.ready()?.get(index)?;
                 Some(Open::Page(Kind::Months {
@@ -791,6 +868,7 @@ impl Library {
 
     async fn reload_page(self: Rc<Self>, id: u64) {
         enum Request {
+            Stations,
             Shows(String),
             Months(i64),
             Episodes(i64, i32, u32),
@@ -799,6 +877,7 @@ impl Library {
             Uploads(u64),
         }
         let request = self.update(id, |kind| match kind {
+            Kind::Stations => Request::Stations,
             Kind::Shows { station, shows } => {
                 *shows = Load::Loading;
                 Request::Shows(station.clone())
@@ -842,10 +921,12 @@ impl Library {
         let Some(request) = request else {
             return;
         };
+        let generation = self.generation.get();
         let Some(client) = self.auth.create_client() else {
             self.update(id, |kind| {
                 let error = NOT_SIGNED_IN.to_owned();
                 match kind {
+                    Kind::Stations => self.home.borrow_mut().stations = Load::Failed(error),
                     Kind::Shows { shows, .. } => *shows = Load::Failed(error),
                     Kind::Months { months, .. } => *months = Load::Failed(error),
                     Kind::Episodes { episodes, .. } => *episodes = Load::Failed(error),
@@ -857,6 +938,17 @@ impl Library {
             return;
         };
         match request {
+            Request::Stations => {
+                // What is on screen stays while it is asked for again.
+                self.update_home(generation, |home| {
+                    if !home.stations.is_ready() {
+                        home.stations = Load::Loading;
+                    }
+                });
+                if let Some(stations) = self.settle(client.stations().await) {
+                    self.update_home(generation, |home| home.stations = stations);
+                }
+            }
             Request::Shows(station) => {
                 let Some(loaded) = self.settle(client.shows(&station).await) else {
                     return;
@@ -1296,16 +1388,39 @@ impl Library {
             && self.playback.current_track_id().as_ref() == Some(track)
     }
 
-    pub fn title(&self) -> String {
-        match self.stack.borrow().last().map(|entry| &entry.kind) {
-            None => "Stations".to_owned(),
-            Some(Kind::Shows { station, .. }) => station.clone(),
-            Some(Kind::Months { show, .. }) => show.name.clone(),
-            Some(Kind::Episodes { year, month, .. }) => format!("{year}-{month:02}"),
-            Some(Kind::Recent { name, .. }) => name.clone(),
-            Some(Kind::Episode(_)) => "Episode".to_owned(),
-            Some(Kind::Uploads { .. }) => "Uploads".to_owned(),
+    /// The way from the root to the page on top, by name: the root first, the
+    /// page itself last.
+    fn trail(&self) -> Vec<String> {
+        let stack = self.stack.borrow();
+        let mut trail = Vec::with_capacity(stack.len() + 1);
+        if self.root_len() == 0 {
+            trail.push("Home".to_owned());
         }
+        let mut below = None;
+        for entry in stack.iter() {
+            trail.push(entry.kind.title(below));
+            below = Some(&entry.kind);
+        }
+        trail
+    }
+
+    /// What the page on top is called.
+    pub fn title(&self) -> String {
+        self.trail().pop().unwrap_or_default()
+    }
+
+    /// The pages under the one on top, the root first: each a way back.
+    pub fn crumbs(&self) -> Vec<CrumbState> {
+        let mut trail = self.trail();
+        trail.pop();
+        trail
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| CrumbState {
+                id: format!("Crumb_{index}").into(),
+                text: text.into(),
+            })
+            .collect()
     }
 
     pub fn view(&self, view: &mut ViewState, now: DateTime<Utc>) {
@@ -1313,6 +1428,25 @@ impl Library {
         view.page_id = stack.last().map_or(0, |entry| entry.id);
         match stack.last().map(|entry| &entry.kind) {
             None => self.view_home(view, now),
+            Some(Kind::Stations) => {
+                let home = self.home.borrow();
+                view.page = Page::Stations;
+                view.list = home.stations.section("", "No stations indexed yet.");
+                view.rows = home
+                    .stations
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .map(|station| RowState {
+                        id: format!("Station_{}", station.id).into(),
+                        label: station.id.as_str().into(),
+                        title: station.id.as_str().into(),
+                        count: plural(station.show_count, "show").into(),
+                        fraction: -1.0,
+                        ..RowState::default()
+                    })
+                    .collect();
+            }
             Some(Kind::Shows { shows, .. }) => {
                 view.page = Page::Shows;
                 view.list = shows.section("", "No shows for this station.");
@@ -1324,7 +1458,7 @@ impl Library {
                         id: format!("Show_{}", show.id).into(),
                         label: show.name.as_str().into(),
                         title: show.name.as_str().into(),
-                        badge: show.episode_count.to_string().into(),
+                        count: plural(show.episode_count, "episode").into(),
                         fraction: -1.0,
                         star: if show.is_favorite { 2 } else { 1 },
                         star_id: format!("ShowFavorite_{}", show.id).into(),
@@ -1344,14 +1478,14 @@ impl Library {
                         let first_of_year = year.replace(bucket.year) != Some(bucket.year);
                         RowState {
                             id: format!("Month_{}_{:02}", bucket.year, bucket.month).into(),
-                            label: format!("{}-{:02}", bucket.year, bucket.month).into(),
+                            label: format!("{} {}", month_name(bucket.month), bucket.year).into(),
                             heading: if first_of_year {
                                 bucket.year.to_string().into()
                             } else {
                                 "".into()
                             },
-                            title: format!("{:02}", bucket.month).into(),
-                            badge: bucket.episode_count.to_string().into(),
+                            title: month_name(bucket.month).into(),
+                            count: plural(bucket.episode_count, "episode").into(),
                             fraction: -1.0,
                             ..RowState::default()
                         }
@@ -1465,23 +1599,6 @@ impl Library {
     fn view_home(&self, view: &mut ViewState, now: DateTime<Utc>) {
         let home = self.home.borrow();
         view.page = Page::Home;
-        view.list = home
-            .stations
-            .section("Loading stations…", "No stations indexed yet.");
-        view.rows = home
-            .stations
-            .ready()
-            .into_iter()
-            .flatten()
-            .map(|station| RowState {
-                id: format!("Station_{}", station.id).into(),
-                label: station.id.as_str().into(),
-                title: station.id.as_str().into(),
-                badge: station.show_count.to_string().into(),
-                fraction: -1.0,
-                ..RowState::default()
-            })
-            .collect();
         view.favorites = home
             .favorites
             .ready()

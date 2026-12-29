@@ -32,7 +32,7 @@ use crate::catalog::Track;
 use crate::changes::Changes;
 use crate::media_controls::RemoteCommand;
 use crate::playback::Playback;
-use crate::ui::{Action, DialogKind, Screen};
+use crate::ui::{Action, DialogKind, Screen, Section};
 use crate::{VERSION, start};
 
 /// What the window, or the system's media controls, ask for.
@@ -243,9 +243,20 @@ impl Model {
             // it, and going anywhere else does too.
             Action::Back if playback.is_expanded() => playback.set_is_expanded(false),
             Action::Back => library.back(),
+            // The sidebar's: each leaves Now playing for its part of the app.
             Action::Home => {
                 playback.set_is_expanded(false);
                 library.go_home();
+            }
+            Action::OpenStations => {
+                playback.set_is_expanded(false);
+                library.open_stations();
+            }
+            // The top bar has no crumbs over Now playing.
+            Action::OpenCrumb => {
+                if !playback.is_expanded() {
+                    library.open_crumb(index);
+                }
             }
             Action::Refresh if playback.is_expanded() => panel.refresh(),
             Action::Refresh => library.refresh(),
@@ -255,7 +266,7 @@ impl Model {
             Action::OpenInProgress => library.open_card(Rail::InProgress, index),
             Action::OpenCompleted => library.open_card(Rail::Completed, index),
             Action::RemoveInProgress => library.ask_remove(index),
-            Action::RetryStations | Action::RetryPage => library.retry(),
+            Action::RetryPage => library.retry(),
             Action::RetryRails => library.retry_rails(),
             Action::RetrySummaries => library.retry_summaries(),
             Action::PlayEpisode => library.play_episode(),
@@ -263,7 +274,7 @@ impl Model {
             Action::OpenUploads => {
                 if library.has_uploads() {
                     playback.set_is_expanded(false);
-                    library.open_uploads(false);
+                    library.open_uploads();
                 }
             }
             Action::ChooseUploads => self.shell.choose_audio_files(),
@@ -289,7 +300,7 @@ impl Model {
                     Some(Track::Episode { episode, show }) => {
                         library.open_episode(episode, show, true);
                     }
-                    Some(Track::Upload(_)) => library.open_uploads(true),
+                    Some(Track::Upload(_)) => library.open_uploads(),
                     None => return,
                 }
                 playback.set_is_expanded(false);
@@ -439,13 +450,23 @@ impl Model {
             return view;
         }
 
-        view.header.title = self.library.title().into();
-        view.header.can_go_back = self.library.can_go_back();
-        view.header.refreshing = self.library.is_refreshing();
         view.header.has_uploads = self.library.has_uploads();
         view.confirm_close = self.uploads.is_busy();
         self.library.view(&mut view, Utc::now());
         self.panel.view(&mut view);
+        if view.player.expanded {
+            // Now playing lies over the browse pages and is none of them:
+            // the top bar names it, and Back leaves it.
+            view.header.title = view.player.title.clone();
+            view.header.section = Section::None;
+            view.header.can_go_back = true;
+        } else {
+            view.header.title = self.library.title().into();
+            view.header.section = self.library.section();
+            view.header.can_go_back = self.library.can_go_back();
+            view.header.refreshing = self.library.is_refreshing();
+            view.crumbs = self.library.crumbs();
+        }
 
         if let Some(dialog) = self.dialogs.current() {
             if dialog.purpose == Purpose::Status {
