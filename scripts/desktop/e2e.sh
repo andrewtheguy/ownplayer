@@ -86,8 +86,11 @@ if [[ "$(uname -s)" == Linux && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]
     export DISPLAY="$display" SLINT_BACKEND="${SLINT_BACKEND:-winit-software}"
 fi
 
+# The episode to play is one the dev stack gives chapters and a title, so that
+# the chapter list and its scrubber are driven too.
 for mode in "${modes[@]}"; do
     python3 scripts/desktop/scenario.py all --app "$app" --api "http://127.0.0.1:${port}" \
-        --mode "$mode" --server-id "$server_id" --port "$driver_port" --out "${out}/${mode}"
+        --mode "$mode" --server-id "$server_id" --port "$driver_port" --out "${out}/${mode}" \
+        --show Morning --day 2026-12-20 --chapters
 done
 info "passed: ${modes[*]}"

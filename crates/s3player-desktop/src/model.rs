@@ -1,6 +1,6 @@
 //! What the window shows and what its controls do, without the window: the
-//! sign-in and waiting screens, the browse pages, the mini bar, the player
-//! and the dialogs, over the sign-in and playback state.
+//! sign-in and waiting screens, the browse pages, the player bar, the Now
+//! playing page and the dialogs, over the sign-in and playback state.
 //!
 //! Lives on the app's thread. The window sends it [`Command`]s and is handed
 //! a [`ViewState`] whenever something changed.
@@ -32,7 +32,7 @@ use crate::catalog::Track;
 use crate::changes::Changes;
 use crate::media_controls::RemoteCommand;
 use crate::playback::Playback;
-use crate::ui::{Action, DialogKind, Screen};
+use crate::ui::{Action, DialogKind, Screen, Section};
 use crate::{VERSION, start};
 
 /// What the window, or the system's media controls, ask for.
@@ -239,8 +239,26 @@ impl Model {
                 _ => {}
             },
 
+            // The Now playing page lies over the browse pages: Back leaves
+            // it, and going anywhere else does too.
+            Action::Back if playback.is_expanded() => playback.set_is_expanded(false),
             Action::Back => library.back(),
-            Action::Home => library.go_home(),
+            // The sidebar's: each leaves Now playing for its part of the app.
+            Action::Home => {
+                playback.set_is_expanded(false);
+                library.go_home();
+            }
+            Action::OpenStations => {
+                playback.set_is_expanded(false);
+                library.open_stations();
+            }
+            // The top bar has no crumbs over Now playing.
+            Action::OpenCrumb => {
+                if !playback.is_expanded() {
+                    library.open_crumb(index);
+                }
+            }
+            Action::Refresh if playback.is_expanded() => panel.refresh(),
             Action::Refresh => library.refresh(),
             Action::OpenRow => library.open_row(index),
             Action::ToggleFavorite => library.toggle_favorite(index),
@@ -248,32 +266,31 @@ impl Model {
             Action::OpenInProgress => library.open_card(Rail::InProgress, index),
             Action::OpenCompleted => library.open_card(Rail::Completed, index),
             Action::RemoveInProgress => library.ask_remove(index),
-            Action::RetryStations | Action::RetryPage => library.retry(),
+            Action::RetryPage => library.retry(),
             Action::RetryRails => library.retry_rails(),
             Action::RetrySummaries => library.retry_summaries(),
             Action::PlayEpisode => library.play_episode(),
             Action::MarkEpisodeCompleted => library.mark_episode_completed(),
             Action::OpenUploads => {
                 if library.has_uploads() {
-                    library.open_uploads(false);
+                    playback.set_is_expanded(false);
+                    library.open_uploads();
                 }
             }
             Action::ChooseUploads => self.shell.choose_audio_files(),
             Action::DismissSending => self.uploads.dismiss(index as i32),
             Action::AskDeleteUpload => library.ask_delete_upload(index),
 
-            Action::Expand => playback.set_is_expanded(true),
-            Action::Collapse => playback.set_is_expanded(false),
-            Action::ClaimSession => {
-                let playback = playback.clone();
-                start(async move { playback.claim_session().await });
+            // Only what is loaded has a Now playing page.
+            Action::Expand => {
+                if playback.current_track_id().is_some() {
+                    playback.set_is_expanded(true);
+                }
             }
-            Action::MiniPlayPause => panel.mini_play_pause(),
-            Action::TakeOver => playback.request_take_over(),
-            Action::StartPlayback => playback.request_activate(),
-            Action::Resume => playback.resume_from_snapshot(),
+            Action::Collapse => playback.set_is_expanded(false),
+            Action::TakeOver => panel.claim(),
             Action::CancelDownload => playback.cancel_download(),
-            Action::TogglePlayback => playback.toggle_playback(),
+            Action::TogglePlayback => panel.toggle_playback(),
             Action::SkipBack => playback.skip(-15.0),
             Action::SkipForward => playback.skip(30.0),
             Action::Replay => playback.confirm_replay(),
@@ -283,12 +300,11 @@ impl Model {
                     Some(Track::Episode { episode, show }) => {
                         library.open_episode(episode, show, true);
                     }
-                    Some(Track::Upload(_)) => library.open_uploads(true),
+                    Some(Track::Upload(_)) => library.open_uploads(),
                     None => return,
                 }
                 playback.set_is_expanded(false);
             }
-            Action::ToggleSeekMode => panel.toggle_seek_mode(),
             Action::PreviousChapter => panel.step_chapter(-1),
             Action::NextChapter => panel.step_chapter(1),
             Action::ScrubStart => panel.scrub_start(),
@@ -302,8 +318,9 @@ impl Model {
                     title: "Status".to_owned(),
                     message: String::new(),
                     primary: Some("Refresh".to_owned()),
+                    destructive: false,
                     secondary: None,
-                    close: "Done".to_owned(),
+                    close: "Close".to_owned(),
                 }) {
                     self.status.refresh();
                 }
@@ -313,7 +330,8 @@ impl Model {
                     purpose: Purpose::SignOut,
                     title: "Sign out?".to_owned(),
                     message: "You'll need to enter the password again to sign back in.".to_owned(),
-                    primary: Some("Sign Out".to_owned()),
+                    primary: Some("Sign out".to_owned()),
+                    destructive: true,
                     secondary: None,
                     close: "Cancel".to_owned(),
                 });
@@ -327,8 +345,9 @@ impl Model {
                     message: "Files are still being uploaded. What is not finished is lost."
                         .to_owned(),
                     primary: Some("Quit".to_owned()),
+                    destructive: true,
                     secondary: None,
-                    close: "Keep Uploading".to_owned(),
+                    close: "Keep uploading".to_owned(),
                 });
             }
             Action::DialogPrimary => match self.dialogs.current().map(|dialog| dialog.purpose) {
@@ -394,9 +413,9 @@ impl Model {
         view.login.error = auth.error_message().unwrap_or_default().into();
         view.login.busy = auth.is_logging_in();
         view.login.submit_text = match (auth.is_logging_in(), p2p) {
-            (false, _) => "Sign In",
+            (false, _) => "Sign in",
             (true, true) => "Connecting…",
-            (true, false) => "Signing In…",
+            (true, false) => "Signing in…",
         }
         .into();
         view.login.version = view.version.as_str().into();
@@ -413,7 +432,7 @@ impl Model {
             Gate::P2pFailed => {
                 view.gate.title = "Couldn't start P2P".into();
                 view.gate.message = auth.p2p_start_error().unwrap_or_default().into();
-                view.gate.secondary = "Sign Out".into();
+                view.gate.secondary = "Sign out".into();
                 view.gate.secondary_id = "GateSignOut".into();
             }
             Gate::ValidationFailed => {
@@ -422,7 +441,7 @@ impl Model {
                     .player_session_validation_error()
                     .unwrap_or_default()
                     .into();
-                view.gate.secondary = "Clear and Continue".into();
+                view.gate.secondary = "Clear and continue".into();
                 view.gate.secondary_id = "GateClear".into();
             }
             Gate::Login | Gate::Main => {}
@@ -431,13 +450,23 @@ impl Model {
             return view;
         }
 
-        view.header.title = self.library.title().into();
-        view.header.can_go_back = self.library.can_go_back();
-        view.header.refreshing = self.library.is_refreshing();
         view.header.has_uploads = self.library.has_uploads();
         view.confirm_close = self.uploads.is_busy();
         self.library.view(&mut view, Utc::now());
         self.panel.view(&mut view);
+        if view.player.expanded {
+            // Now playing lies over the browse pages and is none of them:
+            // the top bar names it, and Back leaves it.
+            view.header.title = view.player.title.clone();
+            view.header.section = Section::None;
+            view.header.can_go_back = true;
+        } else {
+            view.header.title = self.library.title().into();
+            view.header.section = self.library.section();
+            view.header.can_go_back = self.library.can_go_back();
+            view.header.refreshing = self.library.is_refreshing();
+            view.crumbs = self.library.crumbs();
+        }
 
         if let Some(dialog) = self.dialogs.current() {
             if dialog.purpose == Purpose::Status {
@@ -449,6 +478,7 @@ impl Model {
             view.dialog.title = dialog.title.into();
             view.dialog.message = dialog.message.into();
             view.dialog.primary = dialog.primary.unwrap_or_default().into();
+            view.dialog.destructive = dialog.destructive;
             view.dialog.secondary = dialog.secondary.unwrap_or_default().into();
             view.dialog.close = dialog.close.into();
         }

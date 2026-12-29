@@ -1,51 +1,14 @@
-// The small parts every screen is made of.
+// The small parts every screen is made of. Their sizes and colours are the
+// theme's (theme.slint).
 
-import { Palette } from "std-widgets.slint";
-
-export global Colors {
-    out property <color> success: Palette.color-scheme == ColorScheme.dark ? #47cd89 : #08752f;
-    out property <color> error: Palette.color-scheme == ColorScheme.dark ? #f97066 : #b42318;
-    out property <color> warning: Palette.color-scheme == ColorScheme.dark ? #fdb022 : #b54708;
-    out property <color> muted: Palette.color-scheme == ColorScheme.dark ? #9a9da3 : #667085;
-    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #ffffff10 : #00000008;
-    out property <color> card-hover: Palette.color-scheme == ColorScheme.dark ? #ffffff1c : #00000012;
-    out property <color> separator: Palette.color-scheme == ColorScheme.dark ? #ffffff1f : #0000001a;
-}
-
-export global Icons {
-    out property <image> play: @image-url("icons/play.svg");
-    out property <image> pause: @image-url("icons/pause.svg");
-    out property <image> back: @image-url("icons/back.svg");
-    out property <image> forward: @image-url("icons/forward.svg");
-    out property <image> chevron-left: @image-url("icons/chevron-left.svg");
-    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
-    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
-    out property <image> chevron-up: @image-url("icons/chevron-up.svg");
-    out property <image> home: @image-url("icons/home.svg");
-    out property <image> star: @image-url("icons/star.svg");
-    out property <image> star-filled: @image-url("icons/star-filled.svg");
-    out property <image> close: @image-url("icons/close.svg");
-    out property <image> more: @image-url("icons/more.svg");
-    out property <image> check: @image-url("icons/check.svg");
-    out property <image> check-circle: @image-url("icons/check-circle.svg");
-    out property <image> info: @image-url("icons/info.svg");
-    out property <image> warning: @image-url("icons/warning.svg");
-    out property <image> refresh: @image-url("icons/refresh.svg");
-    out property <image> copy: @image-url("icons/copy.svg");
-    out property <image> sign-out: @image-url("icons/sign-out.svg");
-    out property <image> previous: @image-url("icons/previous.svg");
-    out property <image> next: @image-url("icons/next.svg");
-    out property <image> radio: @image-url("icons/radio.svg");
-    out property <image> clock: @image-url("icons/clock.svg");
-    out property <image> offline: @image-url("icons/offline.svg");
-    out property <image> upload: @image-url("icons/upload.svg");
-    out property <image> trash: @image-url("icons/trash.svg");
-}
+import { Palette, Spinner } from "std-widgets.slint";
+import { Action, Bridge, LoadPhase, SectionState } from "state.slint";
+import { Colors, Radius, Space, Type } from "theme.slint";
 
 // Text in the secondary colour.
 export component Muted inherits Text {
     color: Colors.muted;
-    font-size: 12px;
+    font-size: Type.caption;
 }
 
 // A focus ring drawn around an element of the given size.
@@ -69,17 +32,20 @@ export component AppButton inherits Rectangle {
     in property <bool> has-icon: false;
     // What a screen reader says; the text when there is none.
     in property <string> label: root.text;
-    // The keyboard shortcut, shown with the label when hovered.
     in property <bool> enabled: true;
+    // The one a screen is there for.
     in property <bool> primary: false;
+    // It deletes or ends something.
     in property <bool> destructive: false;
     // No fill until hovered: for buttons that sit in a row or a toolbar.
     in property <bool> plain: false;
+    // A circle, for an icon alone: give it the same width and height.
+    in property <bool> round: false;
     in property <length> icon-size: 18px;
     callback clicked();
 
-    private property <color> fill: root.primary ? Palette.accent-background : root.plain ? transparent : Palette.control-background;
-    private property <color> ink: root.primary ? Palette.accent-foreground : root.destructive ? Colors.error : Palette.control-foreground;
+    private property <color> fill: root.primary ? (root.destructive ? Colors.danger : Palette.accent-background) : root.plain ? transparent : Palette.control-background;
+    private property <color> ink: root.primary ? (root.destructive ? Colors.on-danger : Palette.accent-foreground) : root.destructive ? Colors.error : Palette.control-foreground;
 
     accessible-role: button;
     accessible-label: root.label;
@@ -94,14 +60,18 @@ export component AppButton inherits Rectangle {
     min-width: content.preferred-width;
     horizontal-stretch: 0;
     vertical-stretch: 0;
-    border-radius: 6px;
+    border-radius: root.round ? self.height / 2 : Radius.control;
+    // A button that is neither stands out from the page by its edge.
+    border-width: root.primary || root.plain ? 0 : 1px;
+    border-color: Colors.separator;
     opacity: root.enabled ? 1 : 0.45;
     background: !root.enabled ? root.fill : touch.pressed ? (root.plain ? Colors.card-hover : root.fill.darker(20%)) : touch.has-hover ? (root.plain ? Colors.card : root.fill.darker(8%)) : root.fill;
 
     content := HorizontalLayout {
-        padding-left: root.text == "" ? 7px : 12px;
-        padding-right: root.text == "" ? 7px : 12px;
-        spacing: 6px;
+        // An icon alone sits in a square.
+        padding-left: root.text == "" ? (root.min-height - root.icon-size) / 2 : Space.m;
+        padding-right: root.text == "" ? (root.min-height - root.icon-size) / 2 : Space.m;
+        spacing: Space.s;
         alignment: center;
         if root.has-icon: Image {
             source: root.icon;
@@ -149,6 +119,40 @@ export component AppButton inherits Rectangle {
     }
 }
 
+// One of the choices of a `Segmented`.
+export struct Choice {
+    id: string,
+    text: string,
+}
+
+// A few choices of which one is taken, side by side.
+export component Segmented inherits Rectangle {
+    in property <[Choice]> choices;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback chosen(index: int);
+
+    border-radius: Radius.control + Space.xs;
+    background: Colors.card;
+    HorizontalLayout {
+        padding: Space.xs;
+        spacing: Space.xs;
+        for choice[index] in root.choices: AppButton {
+            text: choice.text;
+            accessible-id: choice.id;
+            primary: index == root.current;
+            plain: index != root.current;
+            enabled: root.enabled;
+            horizontal-stretch: 1;
+            accessible-checkable: true;
+            accessible-checked: index == root.current;
+            clicked => {
+                root.chosen(index);
+            }
+        }
+    }
+}
+
 export enum Level { neutral, warning, error }
 
 // A message across the screen; nothing when it has no text.
@@ -158,14 +162,14 @@ export component Banner inherits Rectangle {
     private property <color> ink: root.level == Level.error ? Colors.error : root.level == Level.warning ? Colors.warning : Palette.foreground;
     visible: root.text != "";
     height: self.visible ? self.preferred-height : 0;
-    border-radius: 6px;
+    border-radius: Radius.control;
     border-width: 1px;
     border-color: root.level == Level.neutral ? Palette.border : root.ink;
     background: root.level == Level.neutral ? Palette.alternate-background : root.ink.transparentize(88%);
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     HorizontalLayout {
-        padding: 8px;
+        padding: Space.s;
         Text {
             text: root.text;
             wrap: word-wrap;
@@ -179,16 +183,25 @@ export component Pill inherits Rectangle {
     in property <string> text;
     in property <color> tint: Colors.muted;
     height: 20px;
-    width: label.preferred-width + 14px;
-    border-radius: 10px;
+    width: label.preferred-width + 2 * Space.s;
+    border-radius: self.height / 2;
     background: root.tint.transparentize(82%);
     label := Text {
         text: root.text;
         color: root.tint;
-        font-size: 11px;
+        font-size: Type.caption;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+}
+
+// The mark of what this device is playing: on a card, a row, an episode's
+// page. It says where, because another device may be the one that plays.
+export component PlayingHere inherits Pill {
+    text: "Playing here";
+    tint: Palette.accent-background;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Playing here";
 }
 
 // How far along something is, from 0 to 1.
@@ -196,13 +209,13 @@ export component Bar inherits Rectangle {
     in property <float> value;
     in property <color> tint: Palette.accent-background;
     height: 4px;
-    border-radius: 2px;
+    border-radius: self.height / 2;
     background: Colors.separator;
     Rectangle {
         x: 0;
         width: parent.width * Math.clamp(root.value, 0, 1);
         height: parent.height;
-        border-radius: 2px;
+        border-radius: parent.border-radius;
         background: root.tint;
     }
 }
@@ -224,7 +237,7 @@ export component Tappable inherits Rectangle {
         }
     }
 
-    border-radius: 8px;
+    border-radius: Radius.card;
     background: root.selected ? Palette.selection-background.transparentize(55%) : touch.pressed ? Colors.card-hover : touch.has-hover ? Colors.card-hover : Colors.card;
 
     forward-focus: focus;
@@ -257,10 +270,104 @@ export component Tappable inherits Rectangle {
     @children
 }
 
+// An entry of the sidebar: an icon and a name, or in a narrow sidebar the
+// icon alone. `current` marks the part of the app that is shown.
+export component NavItem inherits Tappable {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> current: false;
+    in property <bool> compact: false;
+    private property <color> ink: root.current ? Palette.accent-background : Palette.foreground;
+    label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.current;
+    height: 36px;
+    border-radius: Radius.control;
+    background: root.current ? Colors.card-hover : self.has-hover ? Colors.card : transparent;
+    HorizontalLayout {
+        padding-left: root.compact ? (root.width - 18px) / 2 : Space.m;
+        padding-right: root.compact ? 0 : Space.m;
+        spacing: Space.m;
+        alignment: start;
+        Image {
+            source: root.icon;
+            colorize: root.ink;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if !root.compact: Text {
+            text: root.text;
+            color: root.ink;
+            font-weight: root.current ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 // The heading of a section of a screen.
 export component SectionTitle inherits Text {
-    font-size: 15px;
+    font-size: Type.title;
     font-weight: 600;
     color: Palette.foreground;
     accessible-role: AccessibleRole.text;
+}
+
+// What stands in for content that is not there: loading, failed, or nothing
+// to show. The same on every screen.
+export component StateView inherits VerticalLayout {
+    in property <SectionState> section;
+    in property <Action> retry;
+    in property <string> retry-id;
+    // What a test finds the message by: when it failed, and when there is
+    // nothing.
+    in property <string> error-id;
+    in property <string> empty-id;
+    // It is all the page has: in the middle, and further down.
+    in property <bool> page: false;
+    spacing: Space.s;
+    padding-top: root.page ? 2 * Space.xl : 0;
+    if root.section.phase == LoadPhase.loading: HorizontalLayout {
+        alignment: root.page ? LayoutAlignment.center : LayoutAlignment.start;
+        spacing: Space.s;
+        Spinner {
+            indeterminate: true;
+            width: 20px;
+            height: 20px;
+        }
+
+        if root.section.message != "": Muted {
+            text: root.section.message;
+            font-size: Type.body;
+            vertical-alignment: center;
+        }
+    }
+    if root.section.phase == LoadPhase.failed: Text {
+        text: root.section.message;
+        color: Colors.error;
+        wrap: word-wrap;
+        horizontal-alignment: root.page ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        accessible-role: AccessibleRole.text;
+        accessible-id: root.error-id;
+    }
+    if root.section.phase == LoadPhase.failed: HorizontalLayout {
+        alignment: root.page ? LayoutAlignment.center : LayoutAlignment.start;
+        AppButton {
+            text: "Retry";
+            accessible-id: root.retry-id;
+            clicked => {
+                Bridge.act(root.retry, 0, "", 0);
+            }
+        }
+    }
+    if root.section.phase == LoadPhase.empty && root.section.message != "": Muted {
+        text: root.section.message;
+        font-size: Type.body;
+        wrap: word-wrap;
+        horizontal-alignment: root.page ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        accessible-role: AccessibleRole.text;
+        accessible-id: root.empty-id;
+    }
 }

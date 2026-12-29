@@ -50,6 +50,7 @@ pub struct Presenter {
     /// How far the pages under the one shown are scrolled, by their
     /// [`ViewState::page_id`].
     offsets: BTreeMap<u64, f32>,
+    crumbs: List<CrumbState>,
     rows: List<RowState>,
     favorites: List<CardState>,
     in_progress: List<CardState>,
@@ -89,6 +90,7 @@ impl Presenter {
             last: ViewState::default(),
             edits_sent,
             offsets: BTreeMap::new(),
+            crumbs: List::new(|model| state.set_crumbs(model)),
             rows: List::new(|model| state.set_rows(model)),
             favorites: List::new(|model| state.set_favorites(model)),
             in_progress: List::new(|model| state.set_in_progress(model)),
@@ -132,13 +134,14 @@ impl Presenter {
         put!(completed_section, set_completed_section);
         put!(uploads, set_uploads);
         put!(episode, set_episode);
-        put!(mini, set_mini);
+        put!(transport, set_transport);
         put!(player, set_player);
         put!(dialog, set_dialog);
         put!(status, set_status);
         if view.version != last.version {
             state.set_version(view.version.as_str().into());
         }
+        self.crumbs.show(&view.crumbs);
         self.rows.show(&view.rows);
         self.favorites.show(&view.favorites);
         self.in_progress.show(&view.in_progress);
@@ -176,11 +179,13 @@ impl Presenter {
         }
         // A slider that goes away while it is held never says that it was let
         // go.
-        let scrubber = view.screen == Screen::Main && view.player.expanded && view.player.live;
-        if !(scrubber && view.player.chapter_mode) {
+        let main = view.screen == Screen::Main;
+        let chapter_slider =
+            main && view.player.expanded && view.player.live && view.player.has_chapters;
+        if !chapter_slider {
             fields.set_scrubbing_chapter(false);
         }
-        if !scrubber || view.player.chapter_mode {
+        if !(main && view.transport.controls == Controls::Transport) {
             fields.set_scrubbing_timeline(false);
         }
         // A slider that is held is the user's.

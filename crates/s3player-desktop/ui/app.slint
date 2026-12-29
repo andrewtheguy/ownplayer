@@ -2,11 +2,13 @@
 // controls ask for goes out through `Bridge` (state.slint).
 
 import { Palette } from "std-widgets.slint";
-import { Action, Bridge, Controls, DialogKind, Fields, MiniAction, Page, Screen, State } from "state.slint";
+import { Action, Bridge, Controls, DialogKind, Fields, Page, Screen, State } from "state.slint";
 import { GateScreen, LoginScreen } from "gate.slint";
-import { Header, PageHost } from "browse.slint";
-import { MiniBar, NowPlaying } from "player.slint";
+import { PageHost } from "browse.slint";
+import { Sidebar, TopBar } from "shell.slint";
+import { NowPlaying, PlayerBar } from "player.slint";
 import { DialogLayer } from "dialogs.slint";
+import { Type } from "theme.slint";
 
 export * from "state.slint";
 
@@ -21,6 +23,7 @@ export component AppWindow inherits Window {
     // missing and show as blanks. This is Windows' own Traditional Chinese UI
     // font, whose Latin letters match Segoe UI. Empty is the system default.
     default-font-family: Platform.os == OperatingSystemType.windows ? "Microsoft JhengHei UI" : "";
+    default-font-size: Type.body;
     preferred-width: 900px;
     preferred-height: 820px;
     min-width: 480px;
@@ -30,9 +33,14 @@ export component AppWindow inherits Window {
 
     private property <bool> main: State.screen == Screen.main;
     private property <bool> dialog-open: State.dialog.kind != DialogKind.none;
+    // The Now playing page is shown in place of the browse page.
     private property <bool> expanded: root.main && State.player.expanded;
-    // The browse pages take the keyboard: no dialog, no player over them.
-    private property <bool> browsing: root.main && !root.dialog-open && !root.expanded;
+    // The sidebar, the top bar and the player bar take the keyboard: no dialog
+    // over them.
+    private property <bool> open: root.main && !root.dialog-open;
+    // And so do the rows of the browse page.
+    private property <bool> browsing: root.open && !root.expanded;
+    private property <bool> transport: root.open && State.transport.controls == Controls.transport;
     private property <Screen> screen: State.screen;
     private property <Page> page: State.page;
     private property <string> page-title: State.header.title;
@@ -72,32 +80,48 @@ export component AppWindow inherits Window {
         }
     }
 
-    function play-pause() {
-        if (!root.main || root.dialog-open) {
-            return;
-        }
-        if (root.expanded) {
-            if (State.player.controls == Controls.transport && State.player.can-toggle) {
-                root.act(Action.toggle-playback);
-            }
-        } else if (State.mini.action == MiniAction.play-pause && State.mini.can-play) {
-            root.act(Action.mini-play-pause);
+    function skip(action: Action) {
+        if (root.transport && State.transport.can-skip) {
+            root.act(action);
         }
     }
 
-    // What Return does where the keyboard is: the dialog's first button, the
-    // player's one button, the episode's Play, or the selected row.
+    function step-chapter(action: Action, can: bool) {
+        if (root.expanded && !root.dialog-open && State.player.live && State.player.has-chapters && can) {
+            root.act(action);
+        }
+    }
+
+    // What the sidebar and the top bar offer.
+    function go(action: Action) {
+        if (root.open) {
+            root.act(action);
+        }
+    }
+
+    function back() {
+        if (root.open && State.header.can-go-back) {
+            root.act(Action.back);
+        }
+    }
+
+    function refresh() {
+        if (root.open && !State.header.refreshing) {
+            root.act(Action.refresh);
+        }
+    }
+
+    // What Return does where the keyboard is: the dialog's last button, the
+    // replay the page asks about, the episode's Play, or the selected row.
     function confirm() {
         if (root.dialog-open) {
             root.act(State.dialog.primary != "" ? Action.dialog-primary : Action.dialog-close);
         } else if (root.expanded) {
             if (State.player.replay && State.player.can-replay) {
                 root.act(Action.replay);
-            } else if (State.player.controls == Controls.resume) {
-                root.act(Action.resume);
             }
         } else if (root.main && State.page == Page.episode) {
-            if (!State.episode.now-playing) {
+            if (!State.episode.playing-here) {
                 root.act(Action.play-episode);
             }
         } else if (root.main && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
@@ -105,25 +129,9 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Claim playback for this device, however the screen offers it.
-    function take-over() {
-        if (!root.main || root.dialog-open) {
-            return;
-        }
-        if (root.expanded) {
-            if (State.player.controls == Controls.take-over) {
-                root.act(Action.take-over);
-            } else if (State.player.controls == Controls.start) {
-                root.act(Action.start-playback);
-            }
-        } else if (State.mini.action == MiniAction.take-over) {
-            root.act(Action.claim-session);
-        }
-    }
-
     function mark-completed() {
         if (root.expanded) {
-            if (State.player.show-mark && State.player.can-mark) {
+            if (!root.dialog-open && State.player.show-mark && State.player.can-mark) {
                 root.act(Action.mark-completed);
             }
         } else if (root.browsing && State.page == Page.episode && !State.episode.completed && State.episode.can-mark) {
@@ -155,54 +163,35 @@ export component AppWindow inherits Window {
             }
         }
 
+        // The player bar's, on every page.
         KeyBinding {
             keys: @keys(Control + "p");
             activated => {
-                root.play-pause();
+                if (root.transport && State.transport.can-toggle) {
+                    root.act(Action.toggle-playback);
+                }
             }
         }
 
         KeyBinding {
             keys: @keys(Control + RightArrow);
             activated => {
-                if (root.expanded && !root.dialog-open && State.player.controls == Controls.transport && State.player.can-skip) {
-                    root.act(Action.skip-forward);
-                }
+                root.skip(Action.skip-forward);
             }
         }
 
         KeyBinding {
             keys: @keys(Control + LeftArrow);
             activated => {
-                if (root.expanded && !root.dialog-open && State.player.controls == Controls.transport && State.player.can-skip) {
-                    root.act(Action.skip-back);
-                }
+                root.skip(Action.skip-back);
             }
         }
 
         KeyBinding {
-            keys: @keys(Control + "]");
+            keys: @keys(Control + "t");
             activated => {
-                if (root.expanded && State.player.live && State.player.chapter-mode && State.player.can-next) {
-                    root.act(Action.next-chapter);
-                }
-            }
-        }
-
-        KeyBinding {
-            keys: @keys(Control + "[");
-            activated => {
-                if (root.expanded && State.player.live && State.player.chapter-mode && State.player.can-previous) {
-                    root.act(Action.previous-chapter);
-                }
-            }
-        }
-
-        KeyBinding {
-            keys: @keys(Control + "l");
-            activated => {
-                if (root.expanded && State.player.live && State.player.has-chapters) {
-                    root.act(Action.toggle-seek-mode);
+                if (root.open && State.transport.controls == Controls.claim) {
+                    root.act(Action.take-over);
                 }
             }
         }
@@ -210,9 +199,24 @@ export component AppWindow inherits Window {
         KeyBinding {
             keys: @keys(Control + "e");
             activated => {
-                if (root.main && !root.dialog-open) {
+                if (root.open && State.transport.has-track) {
                     root.act(State.player.expanded ? Action.collapse : Action.expand);
                 }
+            }
+        }
+
+        // The Now playing page's.
+        KeyBinding {
+            keys: @keys(Control + "]");
+            activated => {
+                root.step-chapter(Action.next-chapter, State.player.can-next);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "[");
+            activated => {
+                root.step-chapter(Action.previous-chapter, State.player.can-previous);
             }
         }
 
@@ -228,73 +232,79 @@ export component AppWindow inherits Window {
         }
 
         KeyBinding {
-            keys: @keys(Control + "t");
-            activated => {
-                root.take-over();
-            }
-        }
-
-        KeyBinding {
             keys: @keys(Control + "k");
             activated => {
                 root.mark-completed();
             }
         }
 
+        // The top bar's and the sidebar's.
         KeyBinding {
             keys: @keys(Control + "b");
             activated => {
-                if (root.browsing && State.header.can-go-back) {
-                    root.act(Action.back);
-                }
+                root.back();
             }
         }
 
         KeyBinding {
             keys: @keys(Alt + LeftArrow);
             activated => {
-                if (root.browsing && State.header.can-go-back) {
-                    root.act(Action.back);
-                }
+                root.back();
             }
         }
 
         KeyBinding {
             keys: @keys(Control + "0");
             activated => {
-                if (root.browsing && State.header.can-go-back) {
-                    root.act(Action.home);
-                }
+                root.go(Action.home);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "s");
+            activated => {
+                root.go(Action.open-stations);
             }
         }
 
         KeyBinding {
             keys: @keys(Control + "r");
             activated => {
-                if (root.browsing && !State.header.refreshing) {
-                    root.act(Action.refresh);
-                }
+                root.refresh();
             }
         }
 
         KeyBinding {
             keys: @keys(F5);
             activated => {
-                if (root.browsing && !State.header.refreshing) {
-                    root.act(Action.refresh);
-                }
+                root.refresh();
             }
         }
 
         KeyBinding {
             keys: @keys(Control + "u");
             activated => {
-                if (root.browsing && State.header.has-uploads) {
-                    root.act(Action.open-uploads);
+                if (State.header.has-uploads) {
+                    root.go(Action.open-uploads);
                 }
             }
         }
 
+        KeyBinding {
+            keys: @keys(Control + "i");
+            activated => {
+                root.go(Action.open-status);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Shift + "x");
+            activated => {
+                root.go(Action.ask-sign-out);
+            }
+        }
+
+        // The browse page's.
         KeyBinding {
             keys: @keys(Control + "o");
             activated => {
@@ -309,24 +319,6 @@ export component AppWindow inherits Window {
             activated => {
                 if (root.browsing && State.page == Page.uploads && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
                     Bridge.act(Action.ask-delete-upload, Fields.selected-row, "", 0);
-                }
-            }
-        }
-
-        KeyBinding {
-            keys: @keys(Control + "i");
-            activated => {
-                if (root.browsing) {
-                    root.act(Action.open-status);
-                }
-            }
-        }
-
-        KeyBinding {
-            keys: @keys(Control + Shift + "x");
-            activated => {
-                if (root.browsing) {
-                    root.act(Action.ask-sign-out);
                 }
             }
         }
@@ -363,16 +355,31 @@ export component AppWindow inherits Window {
 
         if State.screen == Screen.login: LoginScreen { }
         if State.screen == Screen.waiting || State.screen == Screen.failure: GateScreen { }
-        if root.main && !State.player.expanded: VerticalLayout {
-            Header { }
-
-            PageHost {
+        // The sidebar, the top bar and the player bar stay; between them,
+        // the browse page or, over it, the Now playing page.
+        if root.main: VerticalLayout {
+            HorizontalLayout {
                 vertical-stretch: 1;
+                Sidebar {
+                    compact: root.width < 760px;
+                }
+
+                VerticalLayout {
+                    TopBar {
+                        tight: root.width < 580px;
+                    }
+
+                    if !State.player.expanded: PageHost {
+                        vertical-stretch: 1;
+                    }
+                    if State.player.expanded: NowPlaying {
+                        vertical-stretch: 1;
+                    }
+                }
             }
 
-            MiniBar { }
+            PlayerBar { }
         }
-        if root.expanded: NowPlaying { }
         if root.main && root.dialog-open: DialogLayer { }
     }
 }

@@ -3,7 +3,11 @@
 
 export enum Screen { login, waiting, failure, main }
 
-export enum Page { home, shows, months, episodes, recent, episode, uploads }
+export enum Page { home, stations, shows, months, episodes, recent, episode, uploads }
+
+// The parts of the app the sidebar leads to. `none` while the Now playing
+// page is shown: it belongs to none of them.
+export enum Section { none, home, stations, uploads }
 
 export enum LoadPhase { loading, failed, empty, ready }
 
@@ -19,9 +23,11 @@ export enum Action {
     login,
     gate-retry,
     gate-secondary,
-    // Browsing. `index` is the row or the card.
+    // Browsing. `index` is the row, the card or the crumb.
     back,
     home,
+    open-stations,
+    open-crumb,
     refresh,
     open-row,
     toggle-favorite,
@@ -29,7 +35,6 @@ export enum Action {
     open-in-progress,
     open-completed,
     remove-in-progress,
-    retry-stations,
     retry-rails,
     retry-page,
     retry-summaries,
@@ -42,14 +47,11 @@ export enum Action {
     choose-uploads,
     dismiss-sending,
     ask-delete-upload,
-    // The mini bar and the player.
+    // The player bar and the Now playing page.
     expand,
     collapse,
-    claim-session,
-    mini-play-pause,
+    // Claim playback for this device.
     take-over,
-    start-playback,
-    resume,
     cancel-download,
     toggle-playback,
     skip-back,
@@ -57,7 +59,6 @@ export enum Action {
     replay,
     mark-completed,
     show-track-details,
-    toggle-seek-mode,
     previous-chapter,
     next-chapter,
     // `value` is the slider's.
@@ -101,10 +102,18 @@ export struct GateState {
 }
 
 export struct HeaderState {
+    // What the page is called.
     title: string,
+    section: Section,
     can-go-back: bool,
     refreshing: bool,
     has-uploads: bool,
+}
+
+// A page under the one shown, in the top bar: a way back to it.
+export struct CrumbState {
+    id: string,
+    text: string,
 }
 
 // A part of a page that is loaded on its own.
@@ -126,7 +135,11 @@ export struct RowState {
     // Below the title: an episode's own title. Empty when it has none.
     subtitle: string,
     caption: string,
-    badge: string,
+    // How many it holds, in words: "12 shows".
+    count: string,
+    // This device is playing it: the id of the mark that says so.
+    playing-here: bool,
+    playing-id: string,
     // How far it was listened to; below zero when that is not shown.
     fraction: float,
     // 0: no star, 1: not a favourite, 2: a favourite.
@@ -171,7 +184,8 @@ export struct CardState {
     subtitle: string,
     caption: string,
     footer: string,
-    now-playing: bool,
+    // This device is playing it.
+    playing-here: bool,
     fraction: float,
     // The id of its dismiss button; empty when it has none.
     remove-id: string,
@@ -179,12 +193,14 @@ export struct CardState {
 }
 
 export struct EpisodeState {
+    station: string,
     show-name: string,
     // The episode's own title. Empty when it has none.
     title: string,
-    date: string,
-    caption: string,
-    now-playing: bool,
+    // When it aired.
+    line: string,
+    // This device is playing it.
+    playing-here: bool,
     format: string,
     play-text: string,
     saved-position: string,
@@ -213,31 +229,51 @@ export struct SummaryState {
 
 export enum Badge { inactive, activating, active, displaced, offline }
 
-export enum MiniAction { busy, completed, play-pause, take-over }
-
-export struct MiniState {
-    has-episode: bool,
-    completed: bool,
-    show-name: string,
-    progress: string,
-    hint: string,
-    fraction: float,
-    badge: Badge,
-    badge-text: string,
-    action: MiniAction,
-    playing: bool,
-    can-play: bool,
-}
-
-export enum Controls { busy, take-over, start, connecting, resume, transport }
+// What the player bar offers: the download with its Cancel, the button that
+// claims playback for this device, a wait, the way to the replay, or play,
+// pause, skip and the timeline.
+export enum Controls { busy, claim, connecting, completed, transport }
 
 export enum PlayIcon { play, pause, checking }
 
+// The player bar: what is loaded, and the one set of controls that plays it.
+export struct TransportState {
+    // There is something to play: an episode, or an upload.
+    has-track: bool,
+    // The show's name or the upload's file name; without a track, that there
+    // is none.
+    name: string,
+    // When it aired or was uploaded, that it is completed, or why it did not
+    // load; without a track, what to do.
+    line: string,
+    line-error: bool,
+    controls: Controls,
+    // What the button that claims playback says.
+    claim-text: string,
+    download-text: string,
+    // Below zero while the download has not started.
+    download-fraction: float,
+    can-skip: bool,
+    play-icon: PlayIcon,
+    play-label: string,
+    can-toggle: bool,
+    can-seek: bool,
+    elapsed: string,
+    duration: string,
+    // How far the track is, or its download; below zero when that is not
+    // shown.
+    fraction: float,
+    badge: Badge,
+    badge-text: string,
+}
+
+// The Now playing page: the loaded track, its chapters and their summaries.
 export struct PlayerState {
+    // The page is shown in place of the browse page.
     expanded: bool,
     title: string,
-    // There is something to play: an episode, or an upload.
-    has-episode: bool,
+    // An episode's station. Empty for an upload.
+    station: string,
     // The show's name, or the upload's file name.
     show-name: string,
     // The episode's own title. Empty when it has none.
@@ -249,22 +285,12 @@ export struct PlayerState {
     replay-title: string,
     replay-text: string,
     format: string,
-    controls: Controls,
-    download-text: string,
-    // Below zero while the download has not started.
-    download-fraction: float,
-    can-skip: bool,
-    play-icon: PlayIcon,
-    play-label: string,
-    can-toggle: bool,
     unplayable: bool,
     replay: bool,
     can-replay: bool,
-    // The scrubber, the chapters and the summaries are shown.
+    // This device plays it: the chapters seek, and their scrubber is shown.
     live: bool,
     has-chapters: bool,
-    chapter-mode: bool,
-    mode-link: string,
     chapter-title: string,
     chapter-label: string,
     can-previous: bool,
@@ -275,9 +301,8 @@ export struct PlayerState {
     chapter-minimum: float,
     chapter-maximum: float,
     chapter-end: string,
-    elapsed: string,
-    duration: string,
     summary-count: string,
+    // What the page says above everything else: why nothing plays here.
     status: string,
     status-error: bool,
     status-warning: bool,
@@ -293,6 +318,8 @@ export struct DialogState {
     message: string,
     // Empty: no such button.
     primary: string,
+    // The first button deletes or ends something.
+    destructive: bool,
     secondary: string,
     close: string,
 }
@@ -329,6 +356,7 @@ export global State {
     in property <LoginState> login;
     in property <GateState> gate;
     in property <HeaderState> header;
+    in property <[CrumbState]> crumbs;
     in property <Page> page;
     // The page's list; on the home page, the stations.
     in property <SectionState> list;
@@ -345,7 +373,7 @@ export global State {
     in property <EpisodeState> episode;
     in property <[ChapterState]> episode-chapters;
     in property <[SummaryState]> episode-summaries;
-    in property <MiniState> mini;
+    in property <TransportState> transport;
     in property <PlayerState> player;
     in property <[ChapterState]> player-chapters;
     in property <[SummaryState]> player-summaries;

@@ -21,7 +21,9 @@ display: on Linux scripts/desktop/e2e.sh brings one up. Python 3.9, no
 packages.
 
   smoke    sign in through the form, walk down to an episode, play it and
-           hear it, scrub, pause, lose the player session to another device
+           hear it, scrub by chapter (when it has chapters: --chapters says it
+           must) and along the timeline, pause, lose the player session to
+           another device
            and take it back, the status dialog, a second launch, start again
            and resume, sign out
   library  sign in by launch arguments, Continue listening and taking an
@@ -240,9 +242,11 @@ class Run:
             total = total * 60 + int(part)
         return total
 
-    def mini_position(self, seconds=20):
-        text = self.app.wait_text("MiniProgress", r"^\d+:\d\d / \d+:\d\d$", seconds)
-        return self.seconds(text.split(" / ")[0]), text
+    def bar_position(self, seconds=20):
+        """Where the player bar says the track is, and that with its length."""
+        elapsed = self.app.wait_text("PlayerElapsed", r"^\d+:\d\d$", seconds)
+        duration = self.app.wait_text("PlayerDuration", r"^\d+:\d\d$", seconds)
+        return self.seconds(elapsed), f"{elapsed} / {duration}"
 
     # ---- Listening ----
 
@@ -275,6 +279,47 @@ class Run:
         peak, _ = self.listen(seconds)
         self.check(peak < 0.005, f"{name} is silent (peak {peak:.4f})")
 
+    def narrow_window(self, title):
+        """The sidebar is a rail of icons in a narrow window, and the top bar keeps the page's name."""
+        app = self.app
+        wide = app.call("window")["width"]
+        app.call("resize", width=520, height=640)
+        time.sleep(1)
+        if app.call("window")["width"] >= wide:
+            self.say("(the window did not resize here: the narrow sidebar is not checked)")
+            return
+        app.wait_gone("SidebarTitle")
+        self.check(app.text("NavStations") == "Stations" and app.text("PageTitle") == title
+                   and not app.exists("Crumb_0") and app.exists("Crumb_3"),
+                   f"a narrow window keeps the sidebar's entries, the page's name and the one "
+                   f"under it ({app.text('Crumb_3')})")
+        self.shot("narrow")
+        app.call("resize", width=900, height=820)
+        app.find("SidebarTitle")
+
+    def narrow_bar(self):
+        """A narrow window still says where the track is and lets it be moved: the timeline is under the buttons."""
+        app = self.app
+        wide = app.call("window")["width"]
+        app.call("resize", width=520, height=640)
+        time.sleep(1)
+        if app.call("window")["width"] >= wide:
+            self.say("(the window did not resize here: the narrow player bar is not checked)")
+            return
+        app.wait_gone("SidebarTitle")
+        app.set_value("PlayerTimelineSlider", 0.25)
+        time.sleep(2)
+        elapsed = self.seconds(app.text("PlayerElapsed"))
+        duration = self.seconds(app.text("PlayerDuration"))
+        self.check(abs(elapsed - duration / 4) <= 6,
+                   f"a narrow window keeps the timeline and its clocks "
+                   f"({app.text('PlayerElapsed')} of {app.text('PlayerDuration')})")
+        self.shot("narrow-playing")
+        app.set_value("PlayerTimelineSlider", 0.5)
+        app.call("resize", width=900, height=820)
+        app.find("SidebarTitle")
+        time.sleep(2)
+
     # ---- Scenarios ----
 
     def smoke(self):
@@ -286,7 +331,13 @@ class Run:
         self.sign_in_through_the_form()
 
         # ---- Browse ----
-        self.wait_page("Stations", "Station_", "home")
+        # It starts on Home; the sidebar leads to the stations.
+        app.wait_text("PageTitle", "^Home$", 60)
+        self.check(not self.rows("Station_") and app.text("NavStations") == "Stations",
+                   "Home lists no stations: the sidebar leads to them")
+        self.shot("home")
+        app.click("NavStations")
+        self.wait_page("Stations", "Station_", "stations")
         station = self.open_row("Station_", self.o.station)
         self.wait_page(station, "Show_", "shows")
         show = self.open_row("Show_", self.o.show)
@@ -294,31 +345,52 @@ class Run:
         month = self.open_row("Month_")
         self.wait_page(month, "Episode_", "episodes")
         day = self.open_row("Episode_", self.o.day)
-        app.wait_text("PageTitle", "^Episode$")
+        # The page is named by its date, and the top bar says where it is.
+        date = day.split()[0]
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
+        trail = [app.text(f"Crumb_{index}") for index in range(4)]
+        self.check(trail == ["Stations", station, show, month],
+                   f"the top bar leads back: {' › '.join(trail)} › {date}")
+        self.narrow_window(date)
         app.find("EpisodePlay")
-        self.check(app.text("EpisodeShow") == show and app.text("EpisodeDate") in day,
-                   f"the details are of {show}, {app.text('EpisodeDate')} ({station}, {month})")
+        self.check(app.text("EpisodeName") == show and app.text("EpisodeLine").startswith(date)
+                   and app.text("EpisodeStation") == station.upper(),
+                   f"the details are of {show}, {app.text('EpisodeLine')} ({station}, {month})")
+        header = [app.text(f"Episode{part}") for part in ("Station", "Name", "Line")]
         self.wait_until(lambda: app.exists("EpisodeChapter_0") or app.exists("EpisodeNoChapters"),
                         "the chapters, or their absence")
         has_chapters = app.exists("EpisodeChapter_0")
+        if self.o.chapters:
+            self.check(has_chapters, f"{show} {date} has chapters, as --chapters says it must")
+        listed = [app.find_all(row)[0]["label"] for row in self.rows("EpisodeChapter_")]
+        if has_chapters:
+            self.say(f"ok: the episode's page lists its chapters ({', '.join(listed)})")
         self.shot("episode")
 
         # ---- Play ----
         app.click("EpisodePlay")
-        # A new sign-in holds no player session: the player offers to claim it.
-        app.click("PlayerStart")
+        # A new sign-in holds no player session: the player bar offers to claim it.
+        app.wait_text("PlayerTakeOver", "^Start playback$", 60)
+        app.click("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 90)
-        self.say(f"playing: {app.text('PlayerShowName')}, {app.text('PlayerEpisode')}, "
-                 f"{app.text('PlayerAudioFormat')}")
+        # Now playing is a page: the header over it and the bar under it stay.
+        self.check(app.text("PageTitle") == "Now playing" and app.exists("MenuStatus")
+                   and app.text("PlayerTrackName") == show,
+                   "Now playing opens between the header and the player bar")
+        self.say(f"playing: {app.text('PlayerName')}, {app.text('PlayerLine')}, "
+                 f"{app.text('PlayerFormat')}")
+        self.check([app.text(f"Player{part}") for part in ("Station", "Name", "Line")] == header,
+                   "Now playing shows the track as the episode's page does")
         self.hear_sound("playing")
         self.shot("playing")
 
         # ---- Scrub ----
         if has_chapters:
+            buttons = [app.find_all(row)[0]["label"] for row in self.rows("PlayerChapter_")]
+            self.check(len(buttons) == len(listed) and all(a in b for a, b in zip(listed, buttons)),
+                       f"Now playing lists the same chapters, to seek by ({'; '.join(buttons)})")
             # Start near the beginning.
-            app.invoke("PlayerSeekMode")
             app.set_value("PlayerTimelineSlider", 0.01)
-            app.invoke("PlayerSeekMode")
             time.sleep(3)
             first = app.text("PlayerChapterTitle")
             at = self.seconds(app.text("PlayerChapterElapsed"))
@@ -344,7 +416,6 @@ class Run:
             self.check(app.text("PlayerChapterTitle") == second, "Ctrl+] shows the next chapter")
             app.key("[", "control")
             self.check(app.text("PlayerChapterTitle") == first, "Ctrl+[ goes back")
-            app.invoke("PlayerSeekMode")
         app.set_value("PlayerTimelineSlider", 0.5)
         time.sleep(2)
         elapsed = self.seconds(app.text("PlayerElapsed"))
@@ -352,6 +423,7 @@ class Run:
         self.check(duration > 0 and abs(elapsed - duration / 2) <= 6,
                    f"the timeline seeks to the middle ({app.text('PlayerElapsed')} of {app.text('PlayerDuration')})")
         self.shot("timeline")
+        self.narrow_bar()
         app.click("PlayerForward30")
         time.sleep(1)
         self.check(self.seconds(app.text("PlayerElapsed")) >= elapsed + 28,
@@ -386,7 +458,7 @@ class Run:
         app.find("PlayerTakeOver", 20)
         peak, _ = self.listen(2)
         self.check(peak < 0.005,
-                   f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take Over")
+                   f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take over")
         app.invoke("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 60)
 
@@ -406,12 +478,25 @@ class Run:
         app.wait_text("PlayerPlayPause", "^Play$")
         paused_at = self.seconds(app.text("PlayerElapsed"))
 
-        # ---- The mini bar and the status dialog ----
+        # ---- Leaving Now playing, and the status dialog ----
         app.key("escape")
-        _, progress = self.mini_position()
-        self.check(app.text("MiniSessionBadge") == "Active",
-                   f"Escape collapses to the mini bar: {app.text('MiniShowName')}, {progress}, Active")
-        self.shot("mini-bar")
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
+        _, progress = self.bar_position()
+        self.check(app.text("PlayerSessionBadge") == "Active" and not app.exists("PlayerName"),
+                   f"Escape leaves Now playing for the episode's page; the bar stays: "
+                   f"{app.text('PlayerTrackName')}, {progress}, Active")
+        self.shot("player-bar")
+        # The bar's own block opens the page again, and Back leaves it.
+        app.click("PlayerOpen")
+        app.wait_text("PageTitle", "^Now playing$")
+        app.click("NavBack")
+        app.wait_text("PageTitle", f"^{re.escape(date)}$")
+        self.say("ok: the bar opens Now playing, and Back leaves it")
+        # A crumb leads straight back to its page.
+        app.click("Crumb_2")
+        self.wait_page(show, "Month_", "crumb")
+        self.check(not app.exists("Crumb_2") and app.text("Crumb_1") == station,
+                   f"the show's crumb leads back to its months, under {station}")
         app.click("MenuStatus")
         server_version = app.wait_text("StatusServerVersion", r"^\d+\.", 30)
         self.say(f"status: app {app.text('StatusAppVersion')}, server {server_version}, "
@@ -447,29 +532,31 @@ class Run:
             self.say("ok: and the running app's window is back")
         else:
             self.say("(the window did not minimize here: its coming back is not checked)")
-        self.check(self.process.poll() is None and app.text("MiniSessionBadge") == "Active",
+        self.check(self.process.poll() is None and app.text("PlayerSessionBadge") == "Active",
                    "the first instance is as it was")
         self.shot("second-launch")
 
         # ---- Start again: the sign-in, the episode and the session are still there ----
         self.stop_app()
         self.start_app()
-        app.wait_text("PageTitle", "^Stations$", 90)
-        resume_at, resume_text = self.mini_position(30)
+        app.wait_text("PageTitle", "^Home$", 90)
+        resume_at, resume_text = self.bar_position(30)
         self.check(abs(resume_at - paused_at) <= 2,
-                   f"after a restart the mini bar shows where it was left ({resume_text})")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+                   f"after a restart the player bar shows where it was left ({resume_text})")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         self.wait_until(lambda: self.rows("InProgress_"), "the episode under Continue listening", 30)
         self.shot("restarted")
-        app.invoke("MiniPlayPause")
-        # Playing an episode that is not loaded yet opens the player, as starting one does.
+        app.invoke("PlayerPlayPause")
+        # Playing an episode that is not loaded yet opens Now playing, as starting one does.
         app.wait_text("PlayerPlayPause", "^Pause$", 60)
+        app.wait_text("PageTitle", "^Now playing$")
         self.hear_sound("resumed", 3)
-        app.invoke("PlayerDone")
-        now, text = self.mini_position()
+        app.key("b", "control")
+        app.wait_text("PageTitle", "^Home$")
+        now, text = self.bar_position()
         self.check(resume_at <= now <= resume_at + 15, f"it resumes from there ({text})")
-        app.invoke("MiniPlayPause")
-        app.wait_text("MiniPlayPause", "^Play$")
+        app.invoke("PlayerPlayPause")
+        app.wait_text("PlayerPlayPause", "^Play$")
 
         # ---- Sign out ----
         app.invoke("MenuSignOut")
@@ -498,7 +585,7 @@ class Run:
         self.say(f"{show['name']} of {episode['aired_on']} (episode {episode['id']}) is 30 s in, from another device")
 
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
 
         # ---- Continue listening ----
         card = f"InProgress_{episode['id']}"
@@ -517,8 +604,9 @@ class Run:
         app.wait_gone("CloseButton")
         self.check(app.exists(card), "without the player session the episode stays")
 
-        app.click("MiniTakeOver")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        app.wait_text("PlayerTakeOver", "^Take over$")
+        app.click("PlayerTakeOver")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         app.click(remove)
         app.find("SecondaryButton")
         self.shot("remove")
@@ -526,9 +614,10 @@ class Run:
         app.wait_gone(card)
         app.find("InProgressEmpty")
         self.check(not self.api("GET", "player/in-progress")["episodes"],
-                   "Delete Progress removes the position from the server")
+                   "Delete progress removes the position from the server")
 
         # ---- Favorites ----
+        app.click("NavStations")
         app.invoke(f"Station_{station}")
         app.wait_text("PageTitle", f"^{re.escape(station)}$")
         star = f"ShowFavorite_{show['id']}"
@@ -552,7 +641,9 @@ class Run:
 
         # ---- Mark as completed ----
         app.invoke(f"Episode_{episode['id']}")
-        app.wait_text("PageTitle", "^Episode$")
+        app.wait_text("PageTitle", f"^{re.escape(episode['aired_on'])}$")
+        self.check(app.text("Crumb_0") == "Home" and app.text("Crumb_1") == show["name"],
+                   f"opened from a favorite, it is under Home › {show['name']}")
         app.click("EpisodeMarkCompleted")
         app.find("EpisodeCompleted", 30)
         self.shot("completed")
@@ -561,15 +652,16 @@ class Run:
             "the server to hold the completion")
         app.key("0", "control")
         self.check(show["name"] in app.text(f"Completed_{episode['id']}", 30),
-                   f"Ctrl+0 goes home, and Recently Completed shows {show['name']}")
+                   f"Ctrl+0 goes home, and Recently completed shows {show['name']}")
         self.shot("home-completed")
 
         # ---- Unfavorite ----
+        app.key("s", "control")
         app.invoke(f"Station_{station}")
         app.invoke(star)
         app.wait_text(star, "^Favorite show$")
         app.invoke("NavHome")
-        app.wait_text("PageTitle", "^Stations$")
+        app.wait_text("PageTitle", "^Home$")
         app.wait_gone(favorite)
         self.say("ok: unfavoriting takes the show off Home")
 
@@ -595,7 +687,7 @@ class Run:
             file.write("not audio")
 
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
+        app.wait_text("PageTitle", "^Home$", 90)
         app.click("NavUploads")
         app.wait_text("PageTitle", "^Uploads$")
         app.find("UploadsChoose")
@@ -625,9 +717,9 @@ class Run:
 
         # ---- Play ----
         app.click(long_row)
-        app.click("PlayerStart")
+        app.click("PlayerTakeOver")
         app.wait_text("PlayerPlayPause", "^Pause$", 90)
-        self.check(app.text("PlayerShowName") == os.path.basename(long), "the player shows the file's name")
+        self.check(app.text("PlayerName") == os.path.basename(long), "the player shows the file's name")
         self.hear_sound("the upload", 3)
         app.set_value("PlayerTimelineSlider", 0.5)
         time.sleep(2)
@@ -647,11 +739,11 @@ class Run:
         self.stop_app()
         # The launch arguments hold for one run.
         self.start_app(self.sign_in_arguments())
-        app.wait_text("PageTitle", "^Stations$", 90)
-        resume_at, text = self.mini_position(30)
-        self.check(app.text("MiniShowName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
-                   f"after a restart the mini bar has the upload where it was left ({text})")
-        app.wait_text("MiniSessionBadge", "^Active$", 30)
+        app.wait_text("PageTitle", "^Home$", 90)
+        resume_at, text = self.bar_position(30)
+        self.check(app.text("PlayerTrackName") == os.path.basename(long) and abs(resume_at - left_at) <= 2,
+                   f"after a restart the player bar has the upload where it was left ({text})")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
         app.find("NavUploads", 30)
         app.key("u", "control")
         app.wait_text("PageTitle", "^Uploads$")
@@ -681,7 +773,7 @@ class Run:
         app.wait_gone(short_row)
         self.check([u["filename"] for u in self.uploads()] == [os.path.basename(long)],
                    "Delete takes the file from the server")
-        app.wait_gone("MiniShowName")
+        app.wait_text("PlayerTrackName", "^Nothing loaded$")
         self.say("ok: and out of the player")
         app.key("down", "control")
         app.key("d", "control", "shift")
@@ -714,6 +806,8 @@ def main():
     parser.add_argument("--station", help="the station to open in smoke (part of its name); the first otherwise")
     parser.add_argument("--show", help="the show to open in smoke; the first otherwise")
     parser.add_argument("--day", help="the episode to open in smoke, by date; the first otherwise")
+    parser.add_argument("--chapters", action="store_true",
+                        help="the episode opened in smoke must have chapters: fail if it has none")
     options = parser.parse_args()
     options.host = options.host or options.api
     if options.mode == "p2p" and not options.server_id:

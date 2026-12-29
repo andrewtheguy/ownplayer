@@ -77,6 +77,52 @@ The sign-in token and the P2P key are sealed in the settings file with a key
 kept in the system's keychain ("s3player Safe Storage": the macOS Keychain, the
 Windows Credential Manager, the Secret Service on Linux).
 
+## The window's look
+
+One system, so that a screen added later looks like the others:
+
+- **Tokens.** Text sizes (`Type`), gaps and paddings (`Space`), corners
+  (`Radius`) and colours (`Colors`) are in `ui/theme.slint`. A screen uses
+  those, not a literal: a literal size is the size of a thing (an icon, a
+  bar), never a choice of look.
+- **Parts.** Buttons, pills, banners, rows and cards are in
+  `ui/widgets.slint`. Loading, failed and empty are one part, `StateView`,
+  on every screen. A choice between a few is a `Segmented`.
+- **Words.** Labels, headings and buttons are in sentence case ("Sign out",
+  "Recently completed").
+- **Dialogs.** The way out is first, what the dialog is for last, and a button
+  that deletes or ends something is drawn as destructive (`Dialog::destructive`).
+- **A place for everything.** The sidebar (`ui/shell.slint`) leads to the
+  parts of the app, each a root with nothing to go back to: Home (what was
+  listened to), Stations, and Uploads where the server has them. It is a rail
+  of icons in a window under 760 px wide. The top bar says where the page
+  shown is: its name, and before it the pages on the way from the root, each
+  a way back (`Library::crumbs`). Where they do not all fit they are cut
+  short, the first ones first, and never the page's name; under 580 px only
+  the page just under this one is left. A page is named for what it shows
+  ("December 2026", an episode's date), and a row says what it counts
+  ("12 shows").
+- **One player.** The player bar under every page is the one place that
+  plays, pauses, skips, seeks along the whole track and claims playback
+  (`TransportState`, made once in `src/model/panel.rs`). In a window too
+  narrow for the timeline beside the buttons it is a row under them, so the
+  position is read and set at every width. Now playing is a
+  page between the top bar and the bar, not a screen of its own: it adds the
+  chapters, their scrubber and their summaries, and has no play button. Back
+  or Escape leaves it for the page under it.
+- **One track, shown one way.** An episode's page and Now playing show a
+  track with the same parts (`ui/track.slint`): `TrackHeader` (station, name,
+  title, when it aired, and its marks), `ChapterList` and `Summaries`. The
+  chapters are buttons that seek only on Now playing, where the track is
+  loaded. What can be done with the track is a row of buttons under the
+  header; what a whole page is for (choosing files, on Uploads) is in the top
+  bar.
+- **"Playing here".** What this device is playing is marked with the one
+  `PlayingHere` part, on a card, a row and an episode's page. It says
+  "here" because the player session may be another device's: the mark is
+  shown only while this app holds the session, and never for what another
+  device plays.
+
 ## Keyboard
 
 Every control has an `accessible-id`, an accessible label and a way to reach it
@@ -86,16 +132,16 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 
 | Keys | |
 |---|---|
-| Ctrl+P | Play or pause |
-| Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s |
-| Ctrl+], Ctrl+[ | Next, previous chapter |
-| Ctrl+L | Chapter scrubber or full timeline |
-| Ctrl+E, Escape | Open the player; Escape closes it, or a dialog |
+| Ctrl+P | Play or pause, on any page |
+| Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s, on any page |
 | Ctrl+T | Take over or start playback on this device |
+| Ctrl+E, Escape | Open or close Now playing; Escape closes it, or a dialog |
+| Ctrl+], Ctrl+[ | Next, previous chapter, on Now playing |
 | Ctrl+K | Mark as completed |
-| Ctrl+B, Alt+Left | Back |
+| Ctrl+B, Alt+Left | Back; from Now playing, to the page under it |
 | Ctrl+0 | Home |
-| Ctrl+R, F5 | Refresh |
+| Ctrl+S | Stations |
+| Ctrl+R, F5 | Refresh; on Now playing, its chapters and summaries |
 | Ctrl+Down, Ctrl+Up | Select a row |
 | Ctrl+Return | Open the selected row, play the episode, or a dialog's first button |
 | Ctrl+D | Favorite or unfavorite the selected show |
@@ -122,10 +168,10 @@ cargo test -p s3player-desktop
   `ViewState` shows, and what controls and shortcuts send.
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
   against a real server and listen to what it plays: sign in, browse, play,
-  scrub, lose the player session to another device and take it back, restart
-  and resume, sign out; then Continue listening, favorites and completion;
-  then uploads, but for the system's dialog to choose them, which a script
-  cannot reach.
+  scrub by chapter and along the timeline, lose the player session to another
+  device and take it back, restart and resume, sign out; then Continue
+  listening, favorites and completion; then uploads, but for the system's
+  dialog to choose them, which a script cannot reach.
   A build with the `test-driver` feature answers them on a loopback port
   (`src/test_driver.rs`); a release has no such door.
 
@@ -141,8 +187,13 @@ and run the scenarios there with its port forwarded:
 ssh -f -N -R 8010:127.0.0.1:8010 <the machine>
 # on that machine, from a desktop session:
 python3 scripts/desktop/scenario.py all --app target/debug/s3player-desktop \
-    --api http://localhost:8010 --mode p2p --server-id <endpoint ID>
+    --api http://localhost:8010 --mode p2p --server-id <endpoint ID> \
+    --show Morning --day 2026-12-20 --chapters
 ```
+
+`--show` and `--day` choose the episode it plays: that one has chapters in the
+dev stack, and `--chapters` fails the run if it has none, so the chapter list
+and its scrubber are not skipped unnoticed.
 
 They delete every saved position, favorite and upload on the server they are
 given: a dev stack only.
