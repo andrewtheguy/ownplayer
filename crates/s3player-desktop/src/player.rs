@@ -1146,15 +1146,25 @@ mod tests {
             // 44.1 kHz stereo that is stored as 22.05 kHz mono.
             for path in [aac(), opus(), aac(), he_aac(), he_aac_unstated()] {
                 f.player.prepare(&path, 0.0, "title", "artist");
+                // The file before it is heard for a moment after it is stopped.
+                let silent = |output: Vec<f32>| {
+                    let mut last = output.iter().rev().take(FILE_RATE as usize / 10);
+                    last.all(|sample| *sample == 0.0)
+                };
+                wait_until(|| silent(f.output()), "the end of the file before").await;
                 let recorded = f.output().len();
                 f.player.toggle_playback();
-                pause(700).await;
+                let half_a_second = || {
+                    let output = f.output().split_off(recorded);
+                    let first = output.iter().position(|s| s.abs() > 0.05)?;
+                    let heard = output.get(first..first + FILE_RATE as usize / 2)?;
+                    Some(heard.to_vec())
+                };
+                wait_until(|| half_a_second().is_some(), "half a second of sound").await;
+                let heard = half_a_second().unwrap();
                 f.player.stop();
 
-                let output = &f.output()[recorded..];
-                let first = output.iter().position(|s| s.abs() > 0.05).unwrap();
-                let heard = &output[first..first + FILE_RATE as usize / 2];
-                let pitch = pitch(heard, 1, FILE_RATE);
+                let pitch = pitch(&heard, 1, FILE_RATE);
                 assert!((pitch - 300.0).abs() < 10.0, "{path:?}: {pitch} Hz");
             }
         });
