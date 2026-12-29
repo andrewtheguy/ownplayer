@@ -109,7 +109,7 @@ Clients hold the version in one place and move with the server: the desktop clie
 
 ### Uploads
 
-Audio files added and deleted from the web UI and the desktop client, and played there and in the iOS app, in a bucket of their own (`UPLOADS_S3_*`) that the server reads and writes. Without one, every `/uploads` route answers 404 and no client shows its Uploads page. The types taken are those every client that lists uploads can play: `.m4a`, `.ogg` and `.mp3`.
+Audio files added and deleted from the web UI and the desktop client, and played there and in the iOS app, in a bucket of their own (`UPLOADS_S3_*`) that the server reads and writes. Without one, every `/uploads` route answers 404 and no client shows its Uploads page. The types taken are `.m4a`, `.ogg` and `.mp3`, told by the file name's extension alone. What is inside is not looked at, so a client may be unable to play a file that was taken: iOS, for one, plays Opus in an `.ogg` but not Vorbis.
 
 - **Key** — `<folder>/yyyy/mm/dd/hhmmss-<filename>`, in UTC. It is the only record of an upload: there is no sidecar, no table, and the indexer never sees the bucket. The name and the upload time are read back from the key, and an object whose key does not have that form is ignored. Clients name an upload by its key without the folder, and `Upload::parse` takes nothing but that form, so a request cannot reach other objects of the bucket. An upload whose key is taken gets the next free second.
 - **Listing** — one `ListObjectsV2` request of 1,000 objects. S3 lists in ascending key order and has no other, so with more than 1,000 objects it is the newest that are missing; `truncated` says so, and the page warns.
