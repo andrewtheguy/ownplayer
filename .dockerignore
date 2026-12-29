@@ -5,6 +5,9 @@ dist/
 .github
 # Its worktrees are whole checkouts, build output included.
 .claude/
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
 .env
 .env.local
 frontend/node_modules/

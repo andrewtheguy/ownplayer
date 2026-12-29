@@ -12,3 +12,6 @@ frontend/dist/
 .env.local
 
 .idea/
+
+# Personal Claude instructions
+CLAUDE.local.md
