@@ -21,6 +21,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
 use symphonia::core::units::{TimeBase, Timestamp};
 
 /// Opus always decodes at this rate, whatever the encoder was given.
@@ -221,7 +222,7 @@ impl EpisodeDecoder {
             let he_aac = match he_aac::stated(specific_config) {
                 he_aac::Stated::HeAac(config) => Some(config),
                 he_aac::Stated::Perhaps(config) => {
-                    let packets = first_packets(format.as_mut(), track_id)?;
+                    let packets = first_packets(format.as_mut(), track_id, end)?;
                     he_aac::is_in(&packets).then_some(config)
                 }
                 he_aac::Stated::Other => None,
@@ -350,8 +351,7 @@ impl EpisodeDecoder {
             if packet.track_id != self.track_id {
                 continue;
             }
-            let after = packet.pts.get().saturating_add_unsigned(packet.dur.get());
-            self.at_end = self.end.is_some_and(|end| after >= end);
+            self.at_end = is_last(&packet, self.end);
 
             self.chunk.clear();
             match &mut self.codec {
@@ -433,13 +433,30 @@ fn count_frames(format: &mut dyn FormatReader, start: i64) -> anyhow::Result<u64
     Ok(frames)
 }
 
+/// Whether nothing follows `packet` in a track that ends at `end`.
+fn is_last(packet: &Packet, end: Option<i64>) -> bool {
+    let after = packet.pts.get().saturating_add_unsigned(packet.dur.get());
+    end.is_some_and(|end| after >= end)
+}
+
 /// The first packets of the track, from the start of the file, which is where
-/// the reader is and is left.
-fn first_packets(format: &mut dyn FormatReader, track_id: u32) -> anyhow::Result<Vec<Box<[u8]>>> {
+/// the reader is and is left. None is asked for after the one that reaches
+/// `end`: see [`EpisodeDecoder::end`].
+fn first_packets(
+    format: &mut dyn FormatReader,
+    track_id: u32,
+    end: Option<i64>,
+) -> anyhow::Result<Vec<Box<[u8]>>> {
     let mut packets = Vec::new();
     while packets.len() < he_aac::PACKETS_EXAMINED {
         match format.next_packet() {
-            Ok(Some(packet)) if packet.track_id == track_id => packets.push(packet.data),
+            Ok(Some(packet)) if packet.track_id == track_id => {
+                let last = is_last(&packet, end);
+                packets.push(packet.data);
+                if last {
+                    break;
+                }
+            }
             Ok(Some(_)) => {}
             // Whatever is wrong with the file is for who plays it to find.
             Ok(None) | Err(_) => break,
@@ -585,6 +602,12 @@ pub(crate) mod testdata {
         file("steps-he-implicit.m4a")
     }
 
+    /// AAC-LC at 22050 Hz, which could be HE-AAC, of fewer packets than are
+    /// looked at to tell.
+    pub fn short_aac() -> PathBuf {
+        file("short-low-rate.m4a")
+    }
+
     /// The MP3 without its encoder's header.
     pub fn bare_mp3() -> Vec<u8> {
         let file = std::fs::read(mp3()).unwrap();
@@ -625,7 +648,7 @@ mod tests {
     use std::path::Path;
 
     use super::testdata::{
-        SECONDS, aac, bare_mp3, he_aac, he_aac_unstated, level, mp3, opus, pitch,
+        SECONDS, aac, bare_mp3, he_aac, he_aac_unstated, level, mp3, opus, pitch, short_aac,
     };
     use super::*;
 
@@ -697,6 +720,14 @@ mod tests {
                 assert!((3.0..5.5).contains(&balance), "{path:?}: {balance}");
             }
         }
+    }
+
+    #[test]
+    fn a_short_file_that_could_be_he_aac_plays_whole() {
+        let (decoder, samples) = decode_all(&short_aac());
+        assert_eq!((decoder.rate(), decoder.channels()), (22_050, 1));
+        assert_eq!(samples.len() as u64, decoder.frames());
+        assert!(level(&samples) > 0.1);
     }
 
     #[test]

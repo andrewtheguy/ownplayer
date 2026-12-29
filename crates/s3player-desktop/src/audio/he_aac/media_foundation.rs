@@ -4,7 +4,7 @@
 //! library that is not there does not start. So `mfplat.dll` is loaded by name.
 
 use std::ffi::c_void;
-use std::mem::ManuallyDrop;
+use std::mem::{ManuallyDrop, transmute};
 use std::sync::OnceLock;
 
 use anyhow::{Context, bail};
@@ -209,6 +209,8 @@ fn set_output_type(transform: &IMFTransform, rate: u32) -> anyhow::Result<usize>
     }
 }
 
+/// A function of a library, before it is known which.
+type Function = unsafe extern "system" fn() -> isize;
 type Create = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type CreateBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
 type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
@@ -247,11 +249,13 @@ impl Platform {
             let find = |name: PCSTR| {
                 GetProcAddress(library, name).ok_or_else(windows::core::Error::from_thread)
             };
-            let startup: Startup = std::mem::transmute(find(s!("MFStartup"))?);
+            let startup = transmute::<Function, Startup>(find(s!("MFStartup"))?);
             let platform = Self {
-                create_media_type: std::mem::transmute(find(s!("MFCreateMediaType"))?),
-                create_sample: std::mem::transmute(find(s!("MFCreateSample"))?),
-                create_memory_buffer: std::mem::transmute(find(s!("MFCreateMemoryBuffer"))?),
+                create_media_type: transmute::<Function, Create>(find(s!("MFCreateMediaType"))?),
+                create_sample: transmute::<Function, Create>(find(s!("MFCreateSample"))?),
+                create_memory_buffer: transmute::<Function, CreateBuffer>(find(s!(
+                    "MFCreateMemoryBuffer"
+                ))?),
             };
             startup(MF_VERSION, MFSTARTUP_LITE).ok()?;
             Ok(platform)

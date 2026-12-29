@@ -136,7 +136,7 @@ fn read_specific_config(data: &[u8]) -> Option<Stated> {
     }
     Some(if extended {
         Stated::HeAac(config)
-    } else if core_rate <= MAX_CORE_RATE {
+    } else if core_rate <= MAX_CORE_RATE && RATES.contains(&config.rate()) {
         Stated::Perhaps(config)
     } else {
         Stated::Other
@@ -248,6 +248,8 @@ mod tests {
         assert_eq!(stated(&[0x13, 0x88]), Stated::Perhaps(RADIO));
         let extended = [0x13, 0x88, 0x56, 0xe5, 0xa5, 0x48, 0x80];
         assert_eq!(stated(&extended), Stated::Perhaps(RADIO));
+        // 7350 Hz, twice which is no rate of MPEG-4 audio.
+        assert_eq!(stated(&[0x16, 0x08]), Stated::Other);
         // 44100 Hz stereo, and nothing at all.
         assert_eq!(stated(&[0x12, 0x10]), Stated::Other);
         assert_eq!(stated(&[]), Stated::Other);
