@@ -90,17 +90,25 @@ i-slint-backend-testing = { version = "=1.19.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+# AudioToolbox, for HE-AAC. The versions that cpal uses.
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AudioConverter", "bitflags", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes", "bitflags"] }
 
 [target.'cfg(windows)'.dependencies]
 # The window's handle, for the system's media controls.
 raw-window-handle = "0.6"
 windows-native-keyring-store = "1"
+# Media Foundation, for HE-AAC. The version that cpal uses.
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Only for its features, which rodio does not pass on: with them it plays to
 # PipeWire, else to PulseAudio, and to ALSA where neither runs. ALSA alone
 # reaches a desktop's sound server only through a package of its own.
 cpal = { version = "0.18", features = ["pipewire", "pulseaudio"] }
+# libavcodec of the distribution, for HE-AAC. This one crate builds against each
+# version of FFmpeg that a supported distribution has.
+ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec"] }
 zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [dev-dependencies]

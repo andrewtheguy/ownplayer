@@ -19,7 +19,7 @@ use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
 
-use crate::audio::{EpisodeDecoder, TooLargeToMeasure};
+use crate::audio::{EpisodeDecoder, Unplayable};
 use crate::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
 use crate::changes::Changes;
 use crate::now_playing::{NowPlaying, NowPlayingState};
@@ -820,9 +820,8 @@ impl AudioPlayer for DevicePlayer {
         self.changes.set(&self.loaded, true);
         let position = Duration::from_secs_f64(resume_at_seconds.max(0.0));
         if let Err(error) = self.load(path, position) {
-            *self.unsupported_reason.borrow_mut() = error
-                .downcast_ref::<TooLargeToMeasure>()
-                .map(ToString::to_string);
+            *self.unsupported_reason.borrow_mut() =
+                error.downcast_ref::<Unplayable>().map(ToString::to_string);
             self.mark_unsupported();
             return;
         }
@@ -905,7 +904,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::audio::testdata::{aac, bare_mp3, level, opus, pitch};
+    use crate::audio::testdata::{aac, bare_mp3, he_aac, he_aac_unstated, level, opus, pitch};
     use crate::now_playing::NoNowPlaying;
     use crate::testing::{run, wait_until};
 
@@ -1143,8 +1142,9 @@ mod tests {
     fn a_file_plays_at_its_own_pitch_after_one_of_another_format() {
         run(async {
             let f = Fixture::new();
-            // 32 kHz stereo and 48 kHz mono, both ways round, on one output.
-            for path in [aac(), opus(), aac()] {
+            // 32 kHz stereo and 48 kHz mono, both ways round, on one output, and
+            // 44.1 kHz stereo that is stored as 22.05 kHz mono.
+            for path in [aac(), opus(), aac(), he_aac(), he_aac_unstated()] {
                 f.player.prepare(&path, 0.0, "title", "artist");
                 let recorded = f.output().len();
                 f.player.toggle_playback();

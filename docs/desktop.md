@@ -18,14 +18,26 @@ and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
 | `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
 | `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| `src/audio/he_aac.rs`, `src/audio/he_aac/` | HE-AAC `.m4a`, which symphonia does not decode: how it is told from AAC, and the system's decoder on each platform |
 | `src/media_controls.rs`, `now_playing.rs` | Media keys and the system's Now Playing |
 | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
 | `src/ui.rs`, `ui/*.slint` | The window: it shows a `ViewState` and sends `Command`s, and decides nothing |
 | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
 
+Many stations send HE-AAC: AAC at half the sample rate, often in mono, with a
+little data in each packet that the treble (SBR) and the stereo (PS, in HE-AAC
+v2) are made from. A file need not say that it is HE-AAC, so where it could be,
+its first packets are looked at. symphonia reads the file, and the system
+decodes it: AudioToolbox on a Mac, Media Foundation on Windows, FFmpeg's
+libavcodec on Linux. All three give the same frames, so lengths, positions and
+seeks are exact on each.
+
 Known limits:
 
+- The "N" editions of Windows have no Media Foundation until the Media Feature
+  Pack is installed. Without it the app plays everything but HE-AAC, and says
+  why it does not play that.
 - An MP3 whose encoder wrote no length (most write one) is read through once
   when it is opened, on the app's thread, which does nothing else meanwhile. One
   over 100 MB is not played instead, and the player says why; it can still be
@@ -46,8 +58,8 @@ cargo run -p s3player-desktop
 ```
 
 against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
-`libasound2-dev`, `libclang-dev`, `libfontconfig1-dev`, `libpipewire-0.3-dev` and
-`libxkbcommon-dev` to build.
+`libasound2-dev`, `libavcodec-dev`, `libclang-dev`, `libfontconfig1-dev`,
+`libpipewire-0.3-dev` and `libxkbcommon-dev` to build.
 
 | Environment | |
 |---|---|
@@ -222,7 +234,8 @@ The package is `s3player-desktop`, the program `s3player-desktop`, and the
 application menu has it as s3player (`linux/s3player.desktop`). `sudo apt remove
 s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
 
-- **Depends** names the libraries the app links (`$auto`) and, by hand, those
+- **Depends** names the libraries the app links (`$auto`), FFmpeg's libavcodec
+  among them, whose version is the suite's own, and, by hand, those
   the crates under its window load by name when it starts: X11, Wayland, OpenGL,
   the keyboard and D-Bus. It runs on either kind of session. `ca-certificates` is
   there because the app cannot make an HTTPS client without them.
