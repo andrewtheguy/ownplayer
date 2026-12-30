@@ -13,6 +13,9 @@ if [[ -n "${DEB_SOURCE_TIMES:-}" ]]; then
   # does the script's own checkout. The commit and the version fix what they hold.
   mkdir -p /build/target/libopus-prebuilt
   ln -s /build/target/libopus-prebuilt "$CARGO_HOME/libopus-prebuilt"
+  # Its tar, run as root, would keep the archive's owners, whose files the machine
+  # outside could then not delete.
+  export TAR_OPTIONS=--no-same-owner
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
   find "$CARGO_HOME/git/checkouts" /build/target/libopus-prebuilt -exec touch -h -d @1 {} +
 else
