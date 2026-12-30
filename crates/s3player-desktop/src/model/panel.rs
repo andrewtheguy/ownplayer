@@ -538,7 +538,8 @@ impl Panel {
             }
         }
         .into_view();
-        p.show_mark = playback.load_error().is_none() && held && !replay && !unplayable;
+        let failed = playback.load_error().is_some() && !playback.without_sound_device();
+        p.show_mark = !failed && held && !replay && !unplayable;
         p.can_mark =
             player.has_loaded_audio() && !replay && state == SessionState::Active && !unplayable;
     }

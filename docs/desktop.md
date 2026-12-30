@@ -33,6 +33,18 @@ decodes it: AudioToolbox on a Mac, Media Foundation on Windows, FFmpeg's
 libavcodec on Linux. All three give the same frames, so lengths, positions and
 seeks are exact on each.
 
+It plays on the system's default sound device, and follows it when that changes
+or goes away, from headphones being taken off to another one chosen in the
+system's settings. The system moves the open stream to the new device (on
+Windows that is WASAPI's automatic stream routing), so it plays on without a
+pause. Only when the stream itself ends, as when the last device goes away, does
+`player.rs` open another, at the same position. With no device to open it tries
+for five seconds, then pauses and says so; Play tries again. None of that is
+held against the file: only one that cannot be decoded is unplayable.
+
+For this it needs a fork of `cpal`, see `[patch.crates-io]` in the root
+`Cargo.toml`.
+
 Known limits:
 
 - The "N" editions of Windows have no Media Foundation until the Media Feature
@@ -249,9 +261,8 @@ It plays to PipeWire, else to PulseAudio, and straight to ALSA where neither
 runs. It needs no ALSA bridge such as `pipewire-alsa`.
 
 Known limit: a PipeWire that has an input device but no output is still the one
-it plays to, not PulseAudio or ALSA, so Play pauses again at once, and picking
-another episode in that moment freezes the app. A desktop with `pipewire-pulse`
-always has an output, if only a dummy one.
+it plays to, not PulseAudio or ALSA, so Play pauses again after a few seconds. A
+desktop with `pipewire-pulse` always has an output, if only a dummy one.
 
 It needs no GPU: without one, OpenGL is Mesa's, in software, which comes with the
 package's dependencies. Where OpenGL does not work at all, the app does not start

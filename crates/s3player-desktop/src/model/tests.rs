@@ -734,6 +734,15 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
         assert_eq!(view.player_chapters.len(), 2);
         assert!(view.player_chapters[0].current);
 
+        // Without a sound device it can still be marked completed.
+        f.player.lose_output();
+        let view = f.view();
+        assert!(view.player.status.contains("no sound device"));
+        assert!(view.player.show_mark && view.player.can_mark);
+        f.act(Action::TogglePlayback);
+        f.until("it to play again", |view| view.player.status.is_empty())
+            .await;
+
         // Next chapter shows the next one and seeks nowhere.
         f.act(Action::NextChapter);
         let view = f.view();
