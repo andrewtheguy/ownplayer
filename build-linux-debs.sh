@@ -20,6 +20,9 @@ The compiled dependencies are kept for the next build in a Docker volume for eac
 suite and architecture, or in the directory DEB_TARGET_DIR (an absolute path),
 which is for one suite and architecture. With DEB_TARGET_DIR no volume is made at
 all: the crates are downloaded anew.
+The project's own crates are compiled every time, unless DEB_SOURCE_TIMES is set: it
+says that the sources' file times go with DEB_TARGET_DIR, as devtools' build cache
+makes them, so that only the crates that changed are compiled.
 
 With DEB_IMAGE_DIR (an absolute path) the image a suite is built in is kept there
 as an archive, for a cache to hold, and not in Docker: it is loaded from there, or
@@ -107,6 +110,7 @@ for suite in "${SUITES[@]}"; do
     fi
     docker run --rm --platform "linux/$arch" \
       "${sources[@]}" \
+      --env DEB_SOURCE_TIMES="${DEB_SOURCE_TIMES:-}" \
       --volume "$PWD/$LINUX_DIR/build-deb.sh:/build-deb.sh:ro" \
       "${caches[@]}" \
       --volume "$work:/out" \
