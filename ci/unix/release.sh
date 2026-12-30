@@ -41,10 +41,11 @@ case "$*" in
     cp "$target_dir/release/s3player" tmp/image/s3player
     # Debian's and Ubuntu's packages, each built in its suite's own image. Their
     # target dirs and those images go below the server's target dir, which the build
-    # cache keeps, so none of it stays on the machine.
+    # cache keeps, so none of it stays on the machine. That cache also gives the
+    # sources the file times that go with it (DEB_SOURCE_TIMES).
     for suite in trixie resolute; do
-      SUITES=$suite DEB_TARGET_DIR="$target_dir/deb-$suite" DEB_IMAGE_DIR="$target_dir/images" \
-        ./build-linux-debs.sh "$arch"
+      SUITES=$suite DEB_TARGET_DIR="$target_dir/deb-$suite" DEB_SOURCE_TIMES=1 \
+        DEB_IMAGE_DIR="$target_dir/images" ./build-linux-debs.sh "$arch"
     done
     cp dist/linux/*.deb tmp/release/
     ;;
