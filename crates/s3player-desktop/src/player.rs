@@ -15,10 +15,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
+use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
 
-use crate::audio::{EpisodeDecoder, TooLargeToMeasure};
+use crate::audio::{EpisodeDecoder, Unplayable};
 use crate::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
 use crate::changes::Changes;
 use crate::now_playing::{NowPlaying, NowPlayingState};
@@ -262,7 +263,9 @@ impl Drop for Sink {
 /// The open output. A sound device's runs, and keeps the computer awake, for
 /// as long as this lives, playing or not.
 struct Output {
-    rodio: rodio::Player,
+    mixer: Mixer,
+    /// Plays what is loaded, and only that: see [`Self::set_source`].
+    player: Option<rodio::Player>,
     /// The sound device went away: nothing is played any more.
     lost: Arc<AtomicBool>,
     _sink: Sink,
@@ -271,7 +274,7 @@ struct Output {
 impl Output {
     fn open(target: &OutputTarget) -> anyhow::Result<Self> {
         let lost = Arc::new(AtomicBool::new(false));
-        let (sink, rodio) = match target {
+        let (sink, mixer) = match target {
             OutputTarget::File(path) => {
                 let file = File::options()
                     .create(true)
@@ -282,14 +285,13 @@ impl Output {
                     NonZero::new(FILE_CHANNELS).expect("not zero"),
                     NonZero::new(FILE_RATE).expect("not zero"),
                 );
-                let rodio = rodio::Player::connect_new(&mixer);
                 let stop = Arc::new(AtomicBool::new(false));
                 let stopped = Arc::clone(&stop);
                 std::thread::Builder::new()
                     .name("audio-file".to_owned())
                     .spawn(move || write_in_real_time(source, file, &stopped))
                     .context("cannot start the audio file writer")?;
-                (Sink::File(stop), rodio)
+                (Sink::File(stop), mixer)
             }
             OutputTarget::Device => {
                 let losing = Arc::clone(&lost);
@@ -311,16 +313,33 @@ impl Output {
                     })
                     .map_err(|e| anyhow!("cannot open the sound device: {e}"))?;
                 sink.log_on_drop(false);
-                let rodio = rodio::Player::connect_new(sink.mixer());
-                (Sink::Device(sink), rodio)
+                let mixer = sink.mixer().clone();
+                (Sink::Device(sink), mixer)
             }
         };
-        rodio.pause();
         Ok(Self {
-            rodio,
+            mixer,
+            player: None,
             lost,
             _sink: sink,
         })
+    }
+
+    /// Replace what is played with `source`, paused.
+    ///
+    /// Each source has a player of its own. The mixer converts a player's sound
+    /// to the device's rate and channels, and looks at what it converts from
+    /// only at the end of a span, which an [`EpisodeSource`] does not have: a
+    /// second one on the same player would play as if it were in the format of
+    /// the first, at the wrong speed and pitch.
+    fn set_source(&mut self, source: EpisodeSource) {
+        let (player, queue) = rodio::Player::new();
+        player.pause();
+        // Before the mixer has it, which reads the format there and then.
+        player.append(source);
+        self.mixer.add(queue);
+        // The one before it stops when it is dropped.
+        self.player = Some(player);
     }
 }
 
@@ -410,21 +429,19 @@ impl Engine {
             generation: 0,
             target_frame: frame,
         };
-        if let Some(output) = &self.output {
-            output.rodio.append(loaded.source());
+        if let Some(output) = &mut self.output {
+            output.set_source(loaded.source());
         }
         self.loaded = Some(loaded);
         Ok(())
     }
 
     fn unload(&mut self) {
-        // `clear` waits for the output, and one that is lost never answers.
         if self.output_lost() {
             self.output = None;
         }
-        if let Some(output) = &self.output {
-            // Leaves the output paused, with nothing queued.
-            output.rodio.clear();
+        if let Some(output) = &mut self.output {
+            output.player = None;
         }
         self.loaded = None;
     }
@@ -435,22 +452,26 @@ impl Engine {
             self.close_output();
         }
         if self.output.is_none() {
-            let output = Output::open(&self.target)?;
+            let mut output = Output::open(&self.target)?;
             if let Some(loaded) = &self.loaded {
-                output.rodio.append(loaded.source());
+                output.set_source(loaded.source());
             }
             self.output = Some(output);
         }
-        if let Some(output) = &self.output {
-            output.rodio.play();
+        if let Some(player) = self.player() {
+            player.play();
         }
         Ok(())
     }
 
     fn pause(&self) {
-        if let Some(output) = &self.output {
-            output.rodio.pause();
+        if let Some(player) = self.player() {
+            player.pause();
         }
+    }
+
+    fn player(&self) -> Option<&rodio::Player> {
+        self.output.as_ref()?.player.as_ref()
     }
 
     fn output_lost(&self) -> bool {
@@ -799,9 +820,8 @@ impl AudioPlayer for DevicePlayer {
         self.changes.set(&self.loaded, true);
         let position = Duration::from_secs_f64(resume_at_seconds.max(0.0));
         if let Err(error) = self.load(path, position) {
-            *self.unsupported_reason.borrow_mut() = error
-                .downcast_ref::<TooLargeToMeasure>()
-                .map(ToString::to_string);
+            *self.unsupported_reason.borrow_mut() =
+                error.downcast_ref::<Unplayable>().map(ToString::to_string);
             self.mark_unsupported();
             return;
         }
@@ -884,7 +904,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::audio::testdata::{aac, bare_mp3, level, opus, pitch};
+    use crate::audio::testdata::{aac, bare_mp3, he_aac, he_aac_unstated, level, opus, pitch};
     use crate::now_playing::NoNowPlaying;
     use crate::testing::{run, wait_until};
 
@@ -1115,6 +1135,38 @@ mod tests {
             let played = f.player.elapsed_seconds() - paused_at;
             assert!((0.3..0.65).contains(&played), "played {played} s");
             assert!(level(&f.output()[recorded..]) > 0.05);
+        });
+    }
+
+    #[test]
+    fn a_file_plays_at_its_own_pitch_after_one_of_another_format() {
+        run(async {
+            let f = Fixture::new();
+            // 32 kHz stereo and 48 kHz mono, both ways round, on one output, and
+            // 44.1 kHz stereo that is stored as 22.05 kHz mono.
+            for path in [aac(), opus(), aac(), he_aac(), he_aac_unstated()] {
+                f.player.prepare(&path, 0.0, "title", "artist");
+                // The file before it is heard for a moment after it is stopped.
+                let silent = |output: Vec<f32>| {
+                    let mut last = output.iter().rev().take(FILE_RATE as usize / 10);
+                    last.all(|sample| *sample == 0.0)
+                };
+                wait_until(|| silent(f.output()), "the end of the file before").await;
+                let recorded = f.output().len();
+                f.player.toggle_playback();
+                let half_a_second = || {
+                    let output = f.output().split_off(recorded);
+                    let first = output.iter().position(|s| s.abs() > 0.05)?;
+                    let heard = output.get(first..first + FILE_RATE as usize / 2)?;
+                    Some(heard.to_vec())
+                };
+                wait_until(|| half_a_second().is_some(), "half a second of sound").await;
+                let heard = half_a_second().unwrap();
+                f.player.stop();
+
+                let pitch = pitch(&heard, 1, FILE_RATE);
+                assert!((pitch - 300.0).abs() < 10.0, "{path:?}: {pitch} Hz");
+            }
         });
     }
 
