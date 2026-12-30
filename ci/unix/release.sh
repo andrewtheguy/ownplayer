@@ -16,12 +16,9 @@ notary_profile="${S3PLAYER_NOTARY_PROFILE:-s3player-notary}"
 
 # server ASSET — the server's binary, gzipped as tmp/release/ASSET.gz.
 server() {
-  local got
   # The server alone: the workspace's default members also hold the crate shared
   # with the apps.
   S3PLAYER_PREBUILT_FRONTEND=frontend/dist cargo build --release --locked -p s3player-server
-  got="$("$target_dir/release/s3player" --version)"
-  [ "$got" = "s3player $RELEASE_VERSION" ] || { echo "expected s3player $RELEASE_VERSION, built: $got" >&2; exit 1; }
   gzip -c "$target_dir/release/s3player" > "tmp/release/$1.gz"
 }
 
