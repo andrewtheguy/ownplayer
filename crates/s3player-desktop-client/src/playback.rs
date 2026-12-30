@@ -535,6 +535,11 @@ impl Playback {
     /// Start audio, for the app's own Play and for the system's media
     /// controls.
     fn request_start(&self) {
+        // The claim on its way starts it, once the position is known.
+        if self.session_state.get() == SessionState::Activating && self.player.has_loaded_audio() {
+            self.set_start_on_claim(true);
+            return;
+        }
         if !self.can_control_playback() || self.is_completing_current() || self.player.is_playing()
         {
             return;
@@ -896,17 +901,14 @@ impl Playback {
                 .replace(&self.cached_chapters, track.chapters());
             self.changes.replace(&self.current_audio_format, None);
             *self.replaying.borrow_mut() = None;
+            self.forget_position();
         }
         self.set_load_error(None);
-        self.set_replay_confirm_needed(false);
-        self.resume_position_ms.set(0);
-        self.last_saved_position_ms.set(-1);
         self.set_phase(PlaybackPhase::Preparing);
-        // An offline start is Active without a token (see
-        // `claim`), and prepares its audio through here: it
-        // stays Active. Only for that track: another one may be picked with
-        // the network back, and would then play and queue its progress
-        // without ever claiming.
+        // An offline start is Active without a token (see `claim`), and
+        // prepares its audio through here: it stays Active. Only for that
+        // track: another one may be picked with the network back, and would
+        // then play and queue its progress without ever claiming.
         let active_offline =
             self.session_state.get() == SessionState::Active && self.is_offline.get() && same_track;
         // A claim that is on its way settles the state itself.
@@ -923,10 +925,20 @@ impl Playback {
         }
         self.set_is_expanded(true);
 
+        // The same track keeps its replay gate while it waits: its audio may
+        // be loaded, and the claim then goes on with that.
         if self.waits_for_claim() {
             return;
         }
+        self.forget_position();
         self.fetch_resume_and_prepare(&track, &cancel).await;
+    }
+
+    /// Where the current track was left is read anew.
+    fn forget_position(&self) {
+        self.set_replay_confirm_needed(false);
+        self.resume_position_ms.set(0);
+        self.last_saved_position_ms.set(-1);
     }
 
     /// Whether loading the current track stops here, because this app does
@@ -1133,8 +1145,27 @@ impl Playback {
             _ if sign_outs != self.sign_outs.get() => {}
             Ok(session_token) => {
                 self.auth.set_player_session_token(Some(&session_token));
-                self.set_session_state(SessionState::Active);
                 self.set_is_offline(false);
+                // Move to the server's latest position first, so that a
+                // take-over goes on from where the other device left off. The
+                // session is not Active until then: a start or a skip would go
+                // from this app's old position, and save that over the other
+                // device's. What is still to be loaded reads the position
+                // itself.
+                let loads = self.start_on_claim.get() && !self.player.has_loaded_audio();
+                if self.current_track.borrow().is_some() && !loads {
+                    self.sync_resume_position_from_server(&client).await;
+                    // The session may be gone by now, lost to another device
+                    // or to sign-out, and even claimed anew: the start then
+                    // waits for that claim.
+                    if sign_outs != self.sign_outs.get()
+                        || self.session_state.get() != SessionState::Activating
+                        || self.auth.player_session_token().as_ref() != Some(&session_token)
+                    {
+                        return;
+                    }
+                }
+                self.set_session_state(SessionState::Active);
                 let Some(track) = self.current_track() else {
                     return;
                 };
@@ -1143,19 +1174,6 @@ impl Playback {
                 // fetches the progress and starts playing.
                 if self.start_on_claim.get() && !self.player.has_loaded_audio() {
                     self.play(track);
-                    return;
-                }
-                // Move to the server's latest position first, so that a
-                // take-over resumes from where the other device left off.
-                self.sync_resume_position_from_server(&client).await;
-                // The session may be gone by now, lost to another device or
-                // to sign-out while the position was fetched: the start then
-                // waits for the next claim. And another track may have been
-                // opened, whose start is its own.
-                if sign_outs != self.sign_outs.get()
-                    || self.session_state.get() != SessionState::Active
-                    || self.current_track_id() != Some(track.id())
-                {
                     return;
                 }
                 // The claim is what allows this start, so it is not checked

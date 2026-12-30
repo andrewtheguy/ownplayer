@@ -857,6 +857,19 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
             );
         }
 
+        // An opened summary's text keeps to a width that reads well, and
+        // narrows nothing else.
+        let mut read = episode_view();
+        read.episode.summaries.phase = LoadPhase::Ready;
+        presenter.show(read);
+        settle().await;
+        invoke(&window, "Summary_1");
+        settle().await;
+        let width = |id: &str| probe::find(&window, id).unwrap().size().width;
+        assert!(width("Text_Summary_1") <= 760.0);
+        assert!(width("Summary_1") >= 1920.0 - sidebar - 60.0);
+        assert!(width("EpisodeChapter_0") >= 1920.0 - sidebar - 60.0);
+
         // A window too narrow for the timeline beside the buttons has it
         // under them, with its clocks: the position is still read and set.
         presenter.show(home_view());

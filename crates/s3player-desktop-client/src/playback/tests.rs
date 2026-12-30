@@ -385,6 +385,37 @@ fn taking_over_what_was_paused_here_leaves_it_paused_at_the_new_position() {
 }
 
 #[test]
+fn play_and_skip_right_after_a_take_over_wait_for_the_other_devices_position() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.displaced_controller().await;
+        *f.script.saved_progress.borrow_mut() =
+            r#"{"position_ms":90000,"duration_ms":120000,"completed":false,"last_played_at":null}"#
+                .to_owned();
+        let fetches = f.server.calls_to("GET", "/progress").len();
+        let saves = f.server.calls_to("POST", "/progress").len();
+        let release = f.hold(Some("GET"), "/progress");
+
+        controller.request_claim();
+        wait_until(
+            || f.server.calls_to("GET", "/progress").len() == fetches + 1,
+            "the position to be asked for",
+        )
+        .await;
+        controller.skip(30.0);
+        controller.toggle_playback();
+        pause(150).await;
+        assert_eq!(controller.session_state(), SessionState::Activating);
+        assert!(!f.player.is_playing());
+        assert_eq!(f.server.calls_to("POST", "/progress").len(), saves);
+
+        release.open();
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 90.0);
+    });
+}
+
+#[test]
 fn an_episode_is_not_downloaded_on_a_session_another_device_took() {
     run(async {
         let f = Fixture::new();
@@ -451,6 +482,34 @@ fn an_episode_picked_while_the_session_is_claimed_starts_with_it() {
         release.open();
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
+    });
+}
+
+#[test]
+fn a_completed_episode_keeps_its_replay_gate_when_its_position_cannot_be_read_after_a_claim() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        f.player.finish_playback();
+        wait_until(|| controller.replay_confirm_needed(), "the replay gate").await;
+        controller.auth().set_player_session_token(None);
+
+        // Asked for again without the session, from its page.
+        controller.play(track_a());
+        wait_until(|| controller.starts_on_claim(), "the start to wait").await;
+        f.script.progress_get_status.set(500);
+        controller.request_claim();
+
+        wait_until(
+            || controller.session_state() == SessionState::Active,
+            "the session",
+        )
+        .await;
+        pause(150).await;
+        assert!(!f.player.is_playing());
+        assert!(controller.replay_confirm_needed());
     });
 }
 

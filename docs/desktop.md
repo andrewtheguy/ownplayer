@@ -169,7 +169,8 @@ One system, so that a screen added later looks like the others:
   shown, and before a download the server is asked whether a session stored
   here still stands. Taking over plays only what the user had asked for: what
   was picked, or was playing when another device took over. What the last run
-  left in the bar, or was paused, stays as it is. The button says which it
+  left in the bar, or was paused, stays as it is, at the position the other
+  device reached: the controls wait for that one. The button says which it
   will be ("Take over", "Take over and play", "Start playback"); the rule is
   `Playback::starts_on_claim`.
 - **One track, shown one way.** An episode's page and Now playing show a
