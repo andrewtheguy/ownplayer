@@ -3,10 +3,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -14,31 +13,13 @@ use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use reqwest::Url;
+use s3player_desktop_base::LocalFuture;
+use s3player_desktop_base::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::LocalFuture;
-use crate::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
 use crate::p2p::{P2pConnection, P2pStartError, P2pState, P2pTransport};
 use crate::settings::SettingsStore;
-
-/// Run a test on a core thread of its own.
-pub fn run(test: impl Future<Output = ()>) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    tokio::task::LocalSet::new().block_on(&runtime, test);
-}
-
-/// Poll until `condition` holds; fail after five seconds.
-pub async fn wait_until(condition: impl Fn() -> bool, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
 
 /// One request the fake server was sent.
 #[derive(Clone, Debug)]
@@ -228,14 +209,10 @@ async fn answer(
 }
 
 /// Something a test opens later, for a [`FakeServer::hold`] to wait on.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Gate(watch::Sender<bool>);
 
 impl Gate {
-    pub fn new() -> Self {
-        Self(watch::Sender::new(false))
-    }
-
     pub fn open(&self) {
         self.0.send_replace(true);
     }

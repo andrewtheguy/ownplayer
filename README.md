@@ -98,7 +98,7 @@ its command is `s3player server`, overridable at run time (e.g. `s3player index`
 Besides the web UI the server embeds, there are two native players:
 
 - The **desktop client** for macOS, Windows and Linux, in this repository
-  (`crates/s3player-desktop`, Rust with a [Slint](https://slint.dev) window).
+  (`crates/s3player-desktop*`, Rust with a [Slint](https://slint.dev) window).
   Each release has its `.dmg` (signed and notarized), its `.msi`, and a `.deb`
   for Debian 13 and for Ubuntu 26.04. See [docs/desktop.md](docs/desktop.md).
 - The [iOS app](https://github.com/andrewtheguy/s3player-ios).

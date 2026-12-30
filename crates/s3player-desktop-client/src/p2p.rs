@@ -19,8 +19,7 @@ use reqwest::Url;
 use s3player_core::p2p::client::{ClientConfig, Session};
 use s3player_core::p2p::iroh::SecretKey;
 use s3player_core::p2p::{parse_endpoint_id, parse_secret_key, secret_key_to_string};
-
-use crate::LocalFuture;
+use s3player_desktop_base::LocalFuture;
 
 /// Where the session's connection stands, how long it has been up and how it
 /// reaches the server, at one moment.

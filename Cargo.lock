@@ -7143,53 +7143,106 @@ dependencies = [
 
 [[package]]
 name = "s3player-desktop"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aes-gcm",
  "anyhow",
  "apple-native-keyring-store",
  "base64 0.22.1",
  "chrono",
- "cpal",
  "dirs",
  "env_filter",
- "ffmpeg-sys-next",
- "http-body-util",
- "hyper",
- "hyper-util",
- "i-slint-backend-testing",
  "interprocess",
  "keyring-core",
  "log",
- "objc2-audio-toolbox",
- "objc2-core-audio-types",
- "opus-prebuilt",
  "rand 0.10.5",
  "raw-window-handle",
- "reqwest",
  "rfd",
- "rodio",
- "s3player-core",
+ "s3player-desktop-audio",
+ "s3player-desktop-base",
+ "s3player-desktop-client",
+ "s3player-desktop-window",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "slint",
- "slint-build",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "s3player-desktop-audio"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "ffmpeg-sys-next",
+ "log",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "opus-prebuilt",
+ "rodio",
+ "s3player-desktop-base",
  "souvlaki",
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "urlencoding",
  "windows",
- "windows-native-keyring-store",
- "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "s3player-desktop-base"
+version = "0.0.0"
+dependencies = [
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "s3player-desktop-client"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
+ "reqwest",
+ "s3player-core",
+ "s3player-desktop-base",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+]
+
+[[package]]
+name = "s3player-desktop-window"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "i-slint-backend-testing",
+ "s3player-desktop-base",
+ "slint",
+ "slint-build",
+ "tokio",
 ]
 
 [[package]]
 name = "s3player-server"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",

@@ -26,13 +26,12 @@ use std::sync::mpsc;
 
 use anyhow::{Context, anyhow, bail};
 use base64::Engine;
+use s3player_desktop_window::command::Command;
+use s3player_desktop_window::{AppWindow, probe};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 use tokio::sync::mpsc::UnboundedSender;
-
-use crate::model::Command;
-use crate::ui::{AppWindow, probe};
 
 /// The variable that holds the port to answer on.
 pub const PORT_ENV: &str = "S3PLAYER_TEST_PORT";

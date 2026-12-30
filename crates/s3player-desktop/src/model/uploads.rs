@@ -8,14 +8,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::{start, unless_cancelled};
+use s3player_desktop_client::api::ApiErrorKind;
+use s3player_desktop_client::auth::Auth;
+use s3player_desktop_window::SendingState;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-
-use crate::api::ApiErrorKind;
-use crate::auth::Auth;
-use crate::changes::Changes;
-use crate::ui::SendingState;
-use crate::{start, unless_cancelled};
 
 /// The file types that can be uploaded: those the server takes, which are
 /// those this app plays.

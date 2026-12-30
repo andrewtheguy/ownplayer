@@ -18,13 +18,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
+use s3player_desktop_base::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::now_playing::{NowPlaying, NowPlayingState};
+use s3player_desktop_base::{start, unless_cancelled};
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::{EpisodeDecoder, Unplayable};
-use crate::audio_player::{AudioPlayer, PlayerEvent, PlayerListener};
-use crate::changes::Changes;
-use crate::now_playing::{NowPlaying, NowPlayingState};
-use crate::{start, unless_cancelled};
 
 /// What the file output writes: interleaved `f32`, little-endian.
 pub const FILE_RATE: u32 = 48_000;
@@ -1054,12 +1054,12 @@ impl AudioPlayer for DevicePlayer {
 
 #[cfg(test)]
 mod tests {
+    use s3player_desktop_base::now_playing::NoNowPlaying;
+    use s3player_desktop_base::testing::{run, wait_until};
     use tempfile::TempDir;
 
     use super::*;
     use crate::audio::testdata::{aac, bare_mp3, he_aac, he_aac_unstated, level, opus, pitch};
-    use crate::now_playing::NoNowPlaying;
-    use crate::testing::{run, wait_until};
 
     struct Fixture {
         dir: TempDir,

@@ -1,7 +1,8 @@
 //! What the player tells the system's media controls (the media keys and the
-//! media overlay): which episode, and whether it plays. The controls
-//! themselves belong to the window's thread ([`crate::media_controls`]); the
-//! player, on the core thread, only says what to show.
+//! media overlay), which episode and whether it plays, and what they ask of
+//! it. The controls themselves belong to the window's thread
+//! (`media_controls` of the audio crate); the player, on the core thread,
+//! only says what to show.
 
 use std::time::Duration;
 
@@ -26,6 +27,18 @@ pub enum NowPlayingUpdate {
     Clear,
     /// Whether the controls offer Play.
     PlayEnabled(bool),
+}
+
+/// What the system's media controls ask of the player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RemoteCommand {
+    Play,
+    Pause,
+    Toggle,
+    /// Move the playhead by this many seconds.
+    Skip(f64),
+    /// Move the playhead to this position.
+    Seek(Duration),
 }
 
 pub trait NowPlaying {

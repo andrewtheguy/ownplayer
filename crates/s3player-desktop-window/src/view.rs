@@ -1,7 +1,7 @@
 //! Everything the window shows at one moment, made on the app's thread and
 //! handed to the window's.
 
-use crate::ui::{
+use crate::{
     CardState, ChapterState, CrumbState, DialogState, EpisodeState, GateState, HeaderState,
     LoginState, Page, PathState, PlayerState, RowState, Screen, SectionState, SendingState,
     StatusState, SummaryState, TransportState, UploadsState,

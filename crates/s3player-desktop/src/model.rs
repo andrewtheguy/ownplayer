@@ -11,45 +11,29 @@ pub mod library;
 pub mod panel;
 pub mod status;
 pub mod uploads;
-pub mod view;
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::Utc;
+use s3player_desktop_base::audio_player::AudioPlayer;
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::now_playing::RemoteCommand;
+use s3player_desktop_base::start;
+use s3player_desktop_client::auth::{Auth, ConnectionMode};
+use s3player_desktop_client::catalog::Track;
+use s3player_desktop_client::playback::Playback;
+use s3player_desktop_window::command::Command;
+use s3player_desktop_window::view::ViewState;
+use s3player_desktop_window::{Action, DialogKind, Screen, Section};
 
 use self::dialogs::{Dialog, Dialogs, Purpose};
 use self::library::{Library, Rail};
 use self::panel::Panel;
 use self::status::Status;
 use self::uploads::UploadQueue;
-use self::view::ViewState;
-use crate::audio_player::AudioPlayer;
-use crate::auth::{Auth, ConnectionMode};
-use crate::catalog::Track;
-use crate::changes::Changes;
-use crate::media_controls::RemoteCommand;
-use crate::playback::Playback;
-use crate::ui::{Action, DialogKind, Screen, Section};
-use crate::{VERSION, start};
-
-/// What the window, or the system's media controls, ask for.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Command {
-    /// A control of the window: what it is, and its row, text or value where
-    /// it has one.
-    Ui {
-        action: Action,
-        index: i32,
-        text: String,
-        value: f32,
-    },
-    Remote(RemoteCommand),
-    /// The files chosen in the system's dialog, to be uploaded.
-    Upload(Vec<PathBuf>),
-}
+use crate::VERSION;
 
 /// What the app asks of the system around its window.
 pub trait Shell {
@@ -57,17 +41,6 @@ pub trait Shell {
     /// with [`Command::Upload`].
     fn choose_audio_files(&self);
     fn quit(&self);
-}
-
-impl Command {
-    pub fn ui(action: Action) -> Self {
-        Self::Ui {
-            action,
-            index: 0,
-            text: String::new(),
-            value: 0.0,
-        }
-    }
 }
 
 /// The waiting or failure screen in front of the browse pages.

@@ -129,7 +129,7 @@ impl SettingsStore for JsonFileSettings {
 /// For testing only, and no isolation: the rest of the data directory (the
 /// last episode and its file, the queued progress, the player session) stays
 /// in use, whichever server the arguments name. A run against another server
-/// needs a data directory of its own, [`crate::paths::DATA_DIR_ENV`].
+/// needs a data directory of its own, `S3PLAYER_DATA_DIR`.
 pub struct LaunchSettings {
     stored: Rc<dyn SettingsStore>,
     overrides: RefCell<HashMap<String, String>>,

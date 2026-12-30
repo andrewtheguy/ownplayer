@@ -2,15 +2,14 @@ use std::future::pending;
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
+use s3player_desktop_base::testing::{run, wait_until};
 use serde_json::Value;
 use tempfile::TempDir;
 
 use super::*;
 use crate::auth::{AuthTimings, keys};
 use crate::catalog::{Episode, ShowDetail, Upload, aired_line};
-use crate::testing::{
-    Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
-};
+use crate::testing::{Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply};
 
 fn show() -> ShowDetail {
     ShowDetail {
@@ -215,7 +214,7 @@ impl Fixture {
     /// method is `method` when one is given, until the returned gate is
     /// opened.
     fn hold(&self, method: Option<&'static str>, suffix: &'static str) -> Gate {
-        let gate = Gate::new();
+        let gate = Gate::default();
         let release = gate.clone();
         self.server.hold(move |call| {
             if call.path.ends_with(suffix) && method.is_none_or(|method| call.method == method) {
@@ -1038,7 +1037,7 @@ fn a_slow_save_cannot_undo_the_completion_asked_for_after_it() {
         f.script.server_keeps_progress.set(true);
         let controller = f.paused_controller().await;
         // Only the first write is slow.
-        let slow = Gate::new();
+        let slow = Gate::default();
         let release = slow.clone();
         let first = Cell::new(true);
         f.server.hold(move |call| {

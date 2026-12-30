@@ -9,25 +9,25 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Utc};
-
-use super::dialogs::{Dialog, Dialogs, Purpose};
-use super::format::{completed_text, format_ms, month_name, plural};
-use super::uploads::{UploadQueue, types_text};
-use super::view::ViewState;
-use crate::api::{Api, ApiError, ApiErrorKind};
-use crate::auth::Auth;
-use crate::catalog::{
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::start;
+use s3player_desktop_client::api::{Api, ApiError, ApiErrorKind};
+use s3player_desktop_client::auth::Auth;
+use s3player_desktop_client::catalog::{
     ChapterSummary, Episode, EpisodeDetail, FavoriteShow, ListedUpload, MonthBucket, Progress,
     RecentEpisode, Show, ShowDetail, ShowEpisode, Station, Track, TrackId, Upload, aired_line, day,
     time_slot,
 };
-use crate::changes::Changes;
-use crate::playback::{Playback, SessionState};
-use crate::start;
-use crate::ui::{
+use s3player_desktop_client::playback::{Playback, SessionState};
+use s3player_desktop_window::view::ViewState;
+use s3player_desktop_window::{
     CardState, ChapterState, CrumbState, LoadPhase, Page, RowState, Section, SectionState,
     SummaryState,
 };
+
+use super::dialogs::{Dialog, Dialogs, Purpose};
+use super::format::{completed_text, format_ms, month_name, plural};
+use super::uploads::{UploadQueue, types_text};
 
 /// How many episodes each of the home page's rails asks for.
 const RAIL_LIMIT: u32 = 10;

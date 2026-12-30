@@ -65,7 +65,7 @@ jobs:
           S3PLAYER_E2E_DATABASE_URL: postgres://postgres:e2e@127.0.0.1:5432/postgres
         run: ./scripts/e2e.sh
 
-  # The desktop client (crates/s3player-desktop) is not a default member of the
+  # The desktop client (crates/s3player-desktop*) is not a default member of the
   # workspace: the jobs above neither build it nor need its system libraries.
   # On macOS it is desktop-macos.yml's.
   desktop:
@@ -87,11 +87,11 @@ jobs:
           sudo apt-get install -y clang mold libasound2-dev libavcodec-dev libclang-dev libfontconfig1-dev libpipewire-0.3-dev libxkbcommon-dev
 
       - name: Lint (clippy)
-        run: cargo clippy --locked -p s3player-desktop --all-targets --features test-driver -- -D warnings
+        run: cargo clippy --locked -p 's3player-desktop*' --all-targets --features test-driver -- -D warnings
 
       # Includes the window's own test, which needs no display.
       - name: Test
-        run: cargo test --locked -p s3player-desktop
+        run: cargo test --locked -p 's3player-desktop*'
 
   frontend:
     runs-on: ubuntu-latest

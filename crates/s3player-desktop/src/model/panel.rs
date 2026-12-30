@@ -7,18 +7,19 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use s3player_desktop_base::audio_player::AudioPlayer;
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::start;
+use s3player_desktop_client::api::ApiErrorKind;
+use s3player_desktop_client::auth::Auth;
+use s3player_desktop_client::catalog::{Chapter, ChapterSummary, Track, TrackId, clock};
+use s3player_desktop_client::playback::{Playback, PlaybackPhase, SessionState};
+use s3player_desktop_client::scrubber::ChapterScrubber;
+use s3player_desktop_window::view::ViewState;
+use s3player_desktop_window::{Badge, ChapterState, Controls, PlayIcon};
+
 use super::format::format_ms;
 use super::library::summaries_view;
-use super::view::ViewState;
-use crate::api::ApiErrorKind;
-use crate::audio_player::AudioPlayer;
-use crate::auth::Auth;
-use crate::catalog::{Chapter, ChapterSummary, Track, TrackId, clock};
-use crate::changes::Changes;
-use crate::playback::{Playback, PlaybackPhase, SessionState};
-use crate::scrubber::ChapterScrubber;
-use crate::start;
-use crate::ui::{Badge, ChapterState, Controls, PlayIcon};
 
 pub struct Panel {
     me: Weak<Panel>,

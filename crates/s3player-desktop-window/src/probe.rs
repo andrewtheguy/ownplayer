@@ -1,6 +1,6 @@
 //! Finding the window's controls by the `accessible-id` they carry in
 //! `ui/*.slint`, and using them as a screen reader would: for the tests in
-//! this crate and for the test driver (`crate::test_driver`).
+//! this crate and for the app's test driver.
 
 use std::ops::ControlFlow;
 

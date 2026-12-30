@@ -1,8 +1,7 @@
 //! How counts and times are worded.
 
 use chrono::{DateTime, Utc};
-
-use crate::catalog::clock;
+use s3player_desktop_client::catalog::clock;
 
 /// `1 episode`, `0 episodes`, `12 episodes`.
 pub fn plural(count: i64, noun: &str) -> String {

@@ -6,16 +6,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use chrono::{DateTime, Local, Utc};
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::start;
+use s3player_desktop_client::api::ApiErrorKind;
+use s3player_desktop_client::auth::{Auth, ConnectionMode};
+use s3player_desktop_client::p2p::{P2pConnection, P2pPathKind, P2pState, duration_text};
+use s3player_desktop_client::playback::Playback;
+use s3player_desktop_window::PathState;
+use s3player_desktop_window::view::ViewState;
 
-use super::view::ViewState;
 use crate::VERSION;
-use crate::api::ApiErrorKind;
-use crate::auth::{Auth, ConnectionMode};
-use crate::changes::Changes;
-use crate::p2p::{P2pConnection, P2pPathKind, P2pState, duration_text};
-use crate::playback::Playback;
-use crate::start;
-use crate::ui::PathState;
 
 const NOT_READ_YET: &str = "…";
 

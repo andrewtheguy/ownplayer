@@ -1,6 +1,6 @@
 # The desktop client
 
-`crates/s3player-desktop` is the player for macOS, Windows and Linux: one Rust
+`crates/s3player-desktop` is the player for macOS, Windows and Linux: a Rust
 app with a [Slint](https://slint.dev) window. The iOS app is a separate SwiftUI
 app in `../s3player-ios`.
 
@@ -12,18 +12,43 @@ and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 
 ## Layout
 
-| Path | What |
+It is five crates in `crates/`, so that a change builds again only what it
+touches, here and from the [build cache](#what-a-change-builds):
+
+| Crate | Path | What |
+|---|---|---|
+| `s3player-desktop` | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
+| | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
+| | `src/secrets.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The key that seals the settings' secrets, the data directory, single instance, the log |
+| | `linux/`, `windows/`, `icons/` | What the packages are made with |
+| `s3player-desktop-window` | `src/lib.rs`, `ui/*.slint` | The window: it shows a `ViewState` (`src/view.rs`) and sends `Command`s (`src/command.rs`), and decides nothing |
+| `s3player-desktop-client` | `src/api.rs`, `catalog.rs` | The API client and its types |
+| | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
+| | `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
+| | `src/settings.rs` | The settings file |
+| `s3player-desktop-audio` | `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| | `src/audio/he_aac.rs`, `src/audio/he_aac/` | HE-AAC `.m4a`, which symphonia does not decode: how it is told from AAC, and the system's decoder on each platform |
+| | `src/media_controls.rs` | Media keys and the system's Now Playing |
+| `s3player-desktop-base` | `src/lib.rs`, `changes.rs`, `audio_player.rs`, `now_playing.rs` | What the others share: tasks of the app's thread, and the interfaces between the player and its users |
+
+### What a change builds
+
+Cargo builds a crate as a whole, and then every crate that depends on it. The
+build cache of `../devtools` does the same for a crate with any file changed.
+
+| A change in | Builds again |
 |---|---|
-| `src/api.rs`, `catalog.rs` | The API client and its types |
-| `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
-| `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
-| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
-| `src/audio/he_aac.rs`, `src/audio/he_aac/` | HE-AAC `.m4a`, which symphonia does not decode: how it is told from AAC, and the system's decoder on each platform |
-| `src/media_controls.rs`, `now_playing.rs` | Media keys and the system's Now Playing |
-| `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
-| `src/ui.rs`, `ui/*.slint` | The window: it shows a `ViewState` and sends `Command`s, and decides nothing |
-| `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
-| `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
+| the model, start-up, packaging files, the version | `s3player-desktop` |
+| the API, sign-in, the player session | `-client`, `s3player-desktop` |
+| `ui/*.slint` | `-window`, `s3player-desktop` |
+| decoding, the sound device, media keys | `-audio`, `s3player-desktop` |
+| P2P (`s3player-core`) | it, `-client`, `s3player-desktop` |
+| `-base` | all five |
+
+`-client`, `-window` and `-audio` do not depend on each other. All but
+`s3player-desktop` stay at version `0.0.0`, so a release does not build them
+again. A change of `ui/*.slint` builds the model too, since a `ViewState` is made
+of the types that Slint generates from `ui/state.slint`.
 
 Many stations send HE-AAC: AAC at half the sample rate, often in mono, with a
 little data in each packet that the treble (SBR) and the stereo (PS, in HE-AAC
@@ -179,17 +204,17 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 ## Tests
 
 ```
-cargo clippy -p s3player-desktop --all-targets --features test-driver -- -D warnings
-cargo test -p s3player-desktop
+cargo clippy -p 's3player-desktop*' --all-targets --features test-driver -- -D warnings
+cargo test -p 's3player-desktop*'
 ./scripts/desktop/e2e.sh
 ```
 
 - **Unit tests** run the logic against a fake server and a fake player, and
   the decoder and the real player against test media, playing into a file.
   `src/model/tests.rs` drives the screens' state as the window does.
-- **The window's test** (`src/ui/tests.rs`) runs the real window without a
-  display (`i-slint-backend-testing`, pinned to the Slint version): what a
-  `ViewState` shows, and what controls and shortcuts send.
+- **The window's test** (`src/tests.rs` of `s3player-desktop-window`) runs the
+  real window without a display (`i-slint-backend-testing`, pinned to the Slint
+  version): what a `ViewState` shows, and what controls and shortcuts send.
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
   against a real server and listen to what it plays: sign in, browse, play,
   scrub by chapter and along the timeline, lose the player session to another
