@@ -17,13 +17,20 @@ and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
 | `src/api.rs`, `catalog.rs` | The API client and its types |
 | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
 | `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
-| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and mixing (rodio) |
+| `src/player/windows.rs` | Windows AudioGraph output |
 | `src/audio/he_aac.rs`, `src/audio/he_aac/` | HE-AAC `.m4a`, which symphonia does not decode: how it is told from AAC, and the system's decoder on each platform |
 | `src/media_controls.rs`, `now_playing.rs` | Media keys and the system's Now Playing |
 | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
 | `src/ui.rs`, `ui/*.slint` | The window: it shows a `ViewState` and sends `Command`s, and decides nothing |
 | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | `src/secrets.rs`, `settings.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The settings file and its sealed secrets, the data directory, single instance, the log |
+
+Windows plays through [AudioGraph](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/audio-graphs)
+with no render device selected. On macOS, rodio uses Core Audio’s default
+output unit through cpal. Both let the system route audio when the default
+output changes. If the output fails, Play retries at the current position
+without reopening the episode.
 
 Many stations send HE-AAC: AAC at half the sample rate, often in mono, with a
 little data in each packet that the treble (SBR) and the stereo (PS, in HE-AAC

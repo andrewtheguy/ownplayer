@@ -258,6 +258,21 @@ async fn pause(ms: u64) {
 }
 
 #[test]
+fn an_output_error_clears_when_play_succeeds_without_a_second_download() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.paused_controller().await;
+        controller.on_player_event(PlayerEvent::OutputUnavailable);
+        assert_eq!(controller.load_error().as_deref(), Some(OUTPUT_UNAVAILABLE));
+
+        controller.toggle_playback();
+        wait_until(|| f.player.is_playing(), "playback to resume").await;
+        assert_eq!(controller.load_error(), None);
+        assert_eq!(f.server.calls_to("GET", "/audio").len(), 1);
+    });
+}
+
+#[test]
 fn playing_downloads_the_episode_and_starts_at_the_saved_position() {
     run(async {
         let f = Fixture::new();

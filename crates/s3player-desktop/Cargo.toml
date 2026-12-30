@@ -56,7 +56,7 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "bac
 # The system's dialog to choose files. On Linux it is the desktop portal's, over
 # a libdbus loaded by name, or zenity's where there is no portal.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
-rodio = { version = "0.23", default-features = false, features = ["playback"] }
+rodio = { version = "0.23", default-features = false }
 tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "net"] }
 # `rustls` instead of `rustls-no-provider` would bring a second crypto library
 # (aws-lc) beside the ring that iroh uses; src/api.rs gives it iroh's.
@@ -88,6 +88,9 @@ opus = { package = "opus-prebuilt", git = "https://github.com/andrewtheguy/libop
 # The same element queries, for the test driver.
 i-slint-backend-testing = { version = "=1.19.1", optional = true }
 
+[target.'cfg(not(windows))'.dependencies]
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # AudioToolbox, for HE-AAC. The versions that cpal uses.
@@ -98,8 +101,8 @@ objc2-core-audio-types = { version = "0.3", default-features = false, features =
 # The window's handle, for the system's media controls.
 raw-window-handle = "0.6"
 windows-native-keyring-store = "1"
-# Media Foundation, for HE-AAC. The version that cpal uses.
-windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
+# AudioGraph for playback and Media Foundation for HE-AAC.
+windows = { version = "0.62", features = ["Media_Audio", "Media_Render", "Media_MediaProperties", "Win32_System_WinRT", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Only for its features, which rodio does not pass on: with them it plays to

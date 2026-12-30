@@ -109,6 +109,9 @@ pub struct Playback {
     was_playing: Cell<bool>,
 }
 
+const OUTPUT_UNAVAILABLE: &str =
+    "Audio output unavailable. Check your sound device and press Play to retry.";
+
 impl Playback {
     /// `progress_save_interval` is how often the position is saved while
     /// playing: five seconds in the app.
@@ -422,6 +425,9 @@ impl Playback {
                 }
                 self.changes.touch();
                 if is_playing {
+                    if self.load_error().as_deref() == Some(OUTPUT_UNAVAILABLE) {
+                        self.set_load_error(None);
+                    }
                     self.start_progress_timer();
                     return;
                 }
@@ -438,6 +444,9 @@ impl Playback {
                     let playback = self.rc();
                     start(async move { playback.save_completion().await });
                 }
+            }
+            PlayerEvent::OutputUnavailable => {
+                self.set_load_error(Some(OUTPUT_UNAVAILABLE));
             }
             PlayerEvent::UnsupportedChanged => {
                 if self.player.playback_unsupported() {

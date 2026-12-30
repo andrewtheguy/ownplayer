@@ -3,6 +3,9 @@
 //! told to, so that a test on a machine with no sound device can check what
 //! would have been heard.
 
+#[cfg(windows)]
+mod windows;
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
@@ -14,9 +17,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use rodio::mixer::Mixer;
-use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
+use rodio::{ChannelCount, SampleRate, Source};
+#[cfg(not(windows))]
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, cpal};
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::{EpisodeDecoder, Unplayable};
@@ -247,8 +252,18 @@ impl Source for EpisodeSource {
     }
 }
 
+fn stereo_mixer() -> (Mixer, rodio::mixer::MixerSource) {
+    rodio::mixer::mixer(
+        NonZero::new(FILE_CHANNELS).expect("not zero"),
+        NonZero::new(FILE_RATE).expect("not zero"),
+    )
+}
+
 enum Sink {
+    #[cfg(not(windows))]
     Device(#[allow(dead_code)] MixerDeviceSink),
+    #[cfg(windows)]
+    Device(#[allow(dead_code)] windows::Device),
     File(Arc<AtomicBool>),
 }
 
@@ -281,10 +296,7 @@ impl Output {
                     .append(true)
                     .open(path)
                     .with_context(|| format!("cannot write {}", path.display()))?;
-                let (mixer, source) = rodio::mixer::mixer(
-                    NonZero::new(FILE_CHANNELS).expect("not zero"),
-                    NonZero::new(FILE_RATE).expect("not zero"),
-                );
+                let (mixer, source) = stereo_mixer();
                 let stop = Arc::new(AtomicBool::new(false));
                 let stopped = Arc::clone(&stop);
                 std::thread::Builder::new()
@@ -293,6 +305,14 @@ impl Output {
                     .context("cannot start the audio file writer")?;
                 (Sink::File(stop), mixer)
             }
+            #[cfg(windows)]
+            OutputTarget::Device => {
+                let (mixer, source) = stereo_mixer();
+                let sink = windows::Device::open(source, lost.clone())
+                    .context("cannot open Windows audio")?;
+                (Sink::Device(sink), mixer)
+            }
+            #[cfg(not(windows))]
             OutputTarget::Device => {
                 let losing = Arc::clone(&lost);
                 let mut sink = DeviceSinkBuilder::from_default_device()
@@ -311,7 +331,7 @@ impl Output {
                             })
                             .open_sink_or_fallback()
                     })
-                    .map_err(|e| anyhow!("cannot open the sound device: {e}"))?;
+                    .map_err(|e| anyhow::anyhow!("cannot open the sound device: {e}"))?;
                 sink.log_on_drop(false);
                 let mixer = sink.mixer().clone();
                 (Sink::Device(sink), mixer)
@@ -731,9 +751,8 @@ impl DevicePlayer {
         if failed {
             self.mark_unsupported();
         } else if lost {
-            // Paused where it was, and not moved to another device by itself:
-            // Play opens the one there is then.
             self.pause();
+            self.raise(PlayerEvent::OutputUnavailable);
         } else if ended {
             self.stop_watching();
             self.with_engine(|engine| engine.pause());
@@ -844,7 +863,7 @@ impl AudioPlayer for DevicePlayer {
         }
         if let Err(error) = self.with_engine(Engine::play) {
             log::error!("Cannot play: {error:#}");
-            self.mark_unsupported();
+            self.raise(PlayerEvent::OutputUnavailable);
             return;
         }
         self.keep_output();
@@ -1187,6 +1206,7 @@ mod tests {
             lose();
             wait_until(|| !f.player.is_playing(), "the pause").await;
             assert!(!f.player.playback_unsupported());
+            assert!(f.events().contains(&PlayerEvent::OutputUnavailable));
             let paused_at = f.player.elapsed_seconds();
 
             f.player.toggle_playback();
@@ -1202,7 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_sound_device_play_says_the_episode_cannot_be_played() {
+    fn play_retries_an_unavailable_output_without_reloading_the_episode() {
         run(async {
             let f = Fixture::new();
             let player = DevicePlayer::new(
@@ -1216,7 +1236,10 @@ mod tests {
             player.toggle_playback();
 
             assert!(!player.is_playing());
-            assert!(player.playback_unsupported());
+            assert!(!player.playback_unsupported());
+            std::fs::create_dir(f.dir.path().join("missing")).unwrap();
+            player.toggle_playback();
+            assert!(player.is_playing());
         });
     }
 
