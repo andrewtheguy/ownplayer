@@ -455,7 +455,7 @@ class Run:
         self.api("POST", "player/session/claim")
         # Play asks the server first: nothing is played on a session that is gone.
         app.invoke("PlayerPlayPause")
-        app.find("PlayerTakeOver", 20)
+        app.wait_text("PlayerTakeOver", "^Take over and play$", 20)
         peak, _ = self.listen(2)
         self.check(peak < 0.005,
                    f"Play on a session another device took plays nothing (peak {peak:.4f}) and offers Take over")
@@ -557,6 +557,19 @@ class Run:
         self.check(resume_at <= now <= resume_at + 15, f"it resumes from there ({text})")
         app.invoke("PlayerPlayPause")
         app.wait_text("PlayerPlayPause", "^Play$")
+
+        # ---- Start again after another device took the session ----
+        self.stop_app()
+        self.api("POST", "player/session/claim")
+        self.start_app()
+        app.wait_text("PageTitle", "^Home$", 90)
+        # Nobody asked for what the last run left in the bar to play.
+        app.wait_text("PlayerTakeOver", "^Take over$", 30)
+        app.click("PlayerTakeOver")
+        app.wait_text("PlayerSessionBadge", "^Active$", 30)
+        self.hear_silence("taking over after a restart")
+        self.check(app.text("PlayerPlayPause") == "Play" and app.text("PageTitle") == "Home",
+                   "taking over after a restart plays nothing until Play is pressed")
 
         # ---- Sign out ----
         app.invoke("MenuSignOut")

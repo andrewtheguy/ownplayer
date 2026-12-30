@@ -444,9 +444,9 @@ export component PageHost inherits ScrollView {
     }
 
     column := VerticalLayout {
-        x: Math.max(root.margin, (root.visible-width - self.width) / 2);
+        x: root.margin;
         y: root.margin;
-        width: Math.min(792px, root.visible-width - 2 * root.margin);
+        width: root.visible-width - 2 * root.margin;
         height: self.preferred-height;
         spacing: Space.s;
         if State.page == Page.home: HomePage { }

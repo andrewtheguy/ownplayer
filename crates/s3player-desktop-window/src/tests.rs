@@ -813,6 +813,63 @@ fn the_window_shows_a_view_and_sends_what_its_controls_and_shortcuts_ask_for() {
         click(&window, "PlayerTakeOver");
         assert_eq!(actions(&sent), [Action::TakeOver, Action::TakeOver]);
 
+        // However long the name, the timeline keeps its length: beside the
+        // buttons it is longer than the track's block.
+        let mut long_name = home_view();
+        long_name.transport.name = "An interview recorded on the phone ".repeat(8).into();
+        presenter.show(long_name);
+        for width in [860.0, 900.0, 1280.0, 1920.0] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width, 600.0));
+            settle().await;
+            let place = |id: &str| {
+                let element = probe::find(&window, id).unwrap();
+                (element.absolute_position(), element.size())
+            };
+            let (track, slider) = (place("PlayerOpen"), place("PlayerTimelineSlider"));
+            let play = place("PlayerPlayPause");
+            assert!(
+                slider.1.width > track.1.width && slider.1.width >= 190.0,
+                "at {width}: {slider:?} beside {track:?}"
+            );
+            assert!(slider.0.x >= play.0.x + play.1.width);
+            let badge = place("PlayerSessionBadge");
+            assert!(badge.0.x + badge.1.width <= width);
+        }
+
+        // Every page takes the width of a large window.
+        let sidebar = 220.0;
+        for (view, id) in [
+            (stations_view(), "Station_radio1"),
+            (shows_view(1), "Show_0"),
+            (uploads_view(), "UploadsTypes"),
+            (episode_view(), "EpisodeChapter_0"),
+            (player_view(), "PlayerChapter_0"),
+        ] {
+            presenter.show(view);
+            settle().await;
+            let element = probe::find(&window, id).unwrap_or_else(|| panic!("no {id}"));
+            let (left, width) = (element.absolute_position().x, element.size().width);
+            assert!(
+                left <= sidebar + 24.0 && left + width >= 1920.0 - 40.0,
+                "{id} is from {left}, {width} wide"
+            );
+        }
+
+        // An opened summary's text keeps to a width that reads well, and
+        // narrows nothing else.
+        let mut read = episode_view();
+        read.episode.summaries.phase = LoadPhase::Ready;
+        presenter.show(read);
+        settle().await;
+        invoke(&window, "Summary_1");
+        settle().await;
+        let width = |id: &str| probe::find(&window, id).unwrap().size().width;
+        assert!(width("Text_Summary_1") <= 760.0);
+        assert!(width("Summary_1") >= 1920.0 - sidebar - 60.0);
+        assert!(width("EpisodeChapter_0") >= 1920.0 - sidebar - 60.0);
+
         // A window too narrow for the timeline beside the buttons has it
         // under them, with its clocks: the position is still read and set.
         presenter.show(home_view());
