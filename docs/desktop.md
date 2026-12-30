@@ -329,6 +329,12 @@ They are a signing identity and an API key: the workflow stays
 for the job (`ci/gha/import-signing-key.sh`), only after everything has been
 compiled.
 
+A release made without GitHub Actions (`scripts/publish-release.sh`) cannot read
+those secrets. It signs with the identity in macvm's login keychain and notarizes
+with a notarytool profile stored there once, as above, under the name
+`s3player-notary`, from a desktop session on macvm (its `macsandbox` tmux session
+is one).
+
 To check an image:
 
 ```
