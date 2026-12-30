@@ -212,9 +212,9 @@ cargo test -p 's3player-desktop*'
 - **Unit tests** run the logic against a fake server and a fake player, and
   the decoder and the real player against test media, playing into a file.
   `src/model/tests.rs` drives the screens' state as the window does.
-- **The window's test** (`src/tests.rs` of `s3player-desktop-window`) runs the real window without a
-  display (`i-slint-backend-testing`, pinned to the Slint version): what a
-  `ViewState` shows, and what controls and shortcuts send.
+- **The window's test** (`src/tests.rs` of `s3player-desktop-window`) runs the
+  real window without a display (`i-slint-backend-testing`, pinned to the Slint
+  version): what a `ViewState` shows, and what controls and shortcuts send.
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
   against a real server and listen to what it plays: sign in, browse, play,
   scrub by chapter and along the timeline, lose the player session to another

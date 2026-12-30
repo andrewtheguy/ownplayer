@@ -10,7 +10,9 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 pub const LOG_FILE: &str = "s3player.log";
 const ROTATED_FILE: &str = "s3player.log.old";
 
-/// Warnings from everywhere, and what the app and its P2P core have to say.
+/// Warnings from everywhere, and what the app and its P2P core have to say. A
+/// name stands for all that start with it: `s3player_desktop` is every crate of
+/// the app.
 const DEFAULT_FILTER: &str = "warn,s3player_desktop=info,s3player_core=info";
 
 struct Sink {
