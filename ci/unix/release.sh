@@ -42,8 +42,13 @@ case "$*" in
     arch=${1#linux-}
     server "s3player-server-linux-$arch"
     cp "$target_dir/release/s3player" tmp/image/s3player
-    # Debian's and Ubuntu's packages, each built in its suite's own image.
-    ./build-linux-debs.sh "$arch"
+    # Debian's and Ubuntu's packages, each built in its suite's own image. Their
+    # target dirs and those images go below the server's target dir, which the build
+    # cache keeps, so none of it stays on the machine.
+    for suite in trixie resolute; do
+      SUITES=$suite DEB_TARGET_DIR="$target_dir/deb-$suite" DEB_IMAGE_DIR="$target_dir/images" \
+        ./build-linux-debs.sh "$arch"
+    done
     cp dist/linux/*.deb tmp/release/
     ;;
 
