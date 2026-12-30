@@ -4,21 +4,25 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use s3player_desktop_base::audio_player::AudioPlayer;
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::testing::{run, wait_until};
+use s3player_desktop_client::auth::{Auth, AuthTimings, keys};
+use s3player_desktop_client::downloader::AudioDownloader;
+use s3player_desktop_client::playback::Playback;
+use s3player_desktop_client::settings::SettingsStore;
+use s3player_desktop_client::stores::{PendingProgressStore, SnapshotStore};
+use s3player_desktop_client::testing::{
+    Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply,
+};
+use s3player_desktop_window::command::Command;
+use s3player_desktop_window::view::ViewState;
+use s3player_desktop_window::{
+    Action, Badge, Controls, DialogKind, LoadPhase, Page, Screen, Section,
+};
 use tempfile::TempDir;
 
-use super::view::ViewState;
-use super::{Command, Model, Shell};
-use crate::audio_player::AudioPlayer;
-use crate::auth::{Auth, AuthTimings, keys};
-use crate::changes::Changes;
-use crate::downloader::AudioDownloader;
-use crate::playback::Playback;
-use crate::settings::SettingsStore;
-use crate::stores::{PendingProgressStore, SnapshotStore};
-use crate::testing::{
-    Call, FakeP2p, FakePlayer, FakeServer, Gate, MemorySettings, Reply, run, wait_until,
-};
-use crate::ui::{Action, Badge, Controls, DialogKind, LoadPhase, Page, Screen, Section};
+use super::{Model, Shell};
 
 const SHOW: &str = r#"{"id":1,"station":"radio1","name":"晨早新聞","episode_count":2}"#;
 const CHAPTERS: &str =
@@ -394,7 +398,7 @@ fn crumbs(view: &ViewState) -> Vec<&str> {
         .collect()
 }
 
-fn ids(rows: &[crate::ui::RowState]) -> Vec<String> {
+fn ids(rows: &[s3player_desktop_window::RowState]) -> Vec<String> {
     rows.iter().map(|row| row.id.to_string()).collect()
 }
 
@@ -969,7 +973,7 @@ fn files_are_uploaded_one_by_one_and_what_fails_says_why() {
 
         f.act(Action::ChooseUploads);
         assert_eq!(f.shell.choices.get(), 1);
-        let gate = Gate::new();
+        let gate = Gate::default();
         let release = gate.clone();
         f.server.hold(move |call| {
             if call.method == "POST" {

@@ -40,35 +40,28 @@ xdg-desktop-portal | zenity"""
 assets = [
     ["target/release/s3player-desktop", "usr/bin/", "755"],
     ["linux/s3player.desktop", "usr/share/applications/", "644"],
-    ["icons/window.png", "usr/share/icons/hicolor/256x256/apps/s3player.png", "644"],
+    ["../s3player-desktop-window/ui/icons/window.png", "usr/share/icons/hicolor/256x256/apps/s3player.png", "644"],
 ]
 
 [features]
 # Lets the end-to-end scenario scripts (scripts/desktop) drive the window:
 # src/test_driver.rs. Never in a release.
-test-driver = ["dep:i-slint-backend-testing"]
+test-driver = ["dep:serde", "dep:serde_json", "s3player-desktop-window/test-driver"]
 
 [dependencies]
+s3player-desktop-audio.workspace = true
+s3player-desktop-base.workspace = true
+s3player-desktop-client.workspace = true
+s3player-desktop-window.workspace = true
 anyhow.workspace = true
-# Exact: src/ui.rs asks the window what has the focus, which is not public API,
-# and the testing backend below is pinned to the same version.
-slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "raw-window-handle-06"] }
+slint.workspace = true
 # The system's dialog to choose files. On Linux it is the desktop portal's, over
 # a libdbus loaded by name, or zenity's where there is no portal.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
-rodio = { version = "0.23", default-features = false, features = ["playback"] }
-tokio = { workspace = true, features = ["sync", "time", "fs", "io-util", "net"] }
-# `rustls` instead of `rustls-no-provider` would bring a second crypto library
-# (aws-lc) beside the ring that iroh uses; src/api.rs gives it iroh's.
-reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
-serde.workspace = true
-serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "fs"] }
+tokio-util.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
-urlencoding.workspace = true
-tokio-util = { workspace = true, features = ["io"] }
-# Over zbus on Linux, as the keyring store is: nothing links libdbus.
-souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 log.workspace = true
 env_filter = "2"
 dirs = "6"
@@ -80,46 +73,23 @@ interprocess = "2.4"
 # keychain master key (see secrets.rs).
 aes-gcm = "0.11"
 keyring-core = "1"
-s3player-core = { workspace = true, features = ["tls-ring"] }
-symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "ogg", "mp3", "id3v2"] }
-# libopus, prebuilt and linked statically: nothing of Opus is compiled here.
-opus = { package = "opus-prebuilt", git = "https://github.com/andrewtheguy/libopus-prebuilt", tag = "v1.6.1-20261106175320-d681e6f" }
-
-# The same element queries, for the test driver.
-i-slint-backend-testing = { version = "=1.19.1", optional = true }
+# The requests of the test driver.
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
-# AudioToolbox, for HE-AAC. The versions that cpal uses.
-objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AudioConverter", "bitflags", "objc2-core-audio-types"] }
-objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes", "bitflags"] }
 
 [target.'cfg(windows)'.dependencies]
 # The window's handle, for the system's media controls.
 raw-window-handle = "0.6"
 windows-native-keyring-store = "1"
-# Media Foundation, for HE-AAC. The version that cpal uses.
-windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-# Only for its features, which rodio does not pass on: with them it plays to
-# PipeWire, else to PulseAudio, and to ALSA where neither runs. ALSA alone
-# reaches a desktop's sound server only through a package of its own.
-cpal = { version = "0.18", features = ["pipewire", "pulseaudio"] }
-# libavcodec of the distribution, for HE-AAC. This one crate builds against each
-# version of FFmpeg that a supported distribution has.
-ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec"] }
 zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [dev-dependencies]
-# The element queries of the UI tests. Not under Slint's semver promise, so
-# pinned to the slint version above; bump the two together.
-i-slint-backend-testing = "=1.19.1"
-tempfile = "3"
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-http-body-util = "0.1"
+s3player-desktop-client = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-
-[build-dependencies]
-slint-build = "1.19.1"
+urlencoding.workspace = true

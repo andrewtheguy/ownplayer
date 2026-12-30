@@ -1,4 +1,5 @@
-//! The window (`ui/*.slint`), and how a [`ViewState`] is put into it.
+//! The desktop client's window (`ui/*.slint`): how a [`ViewState`] is put into
+//! it, and the [`Command`]s it sends. It decides nothing.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -6,15 +7,18 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 
-use crate::model::Command;
-use crate::model::view::ViewState;
+use crate::command::Command;
+use crate::view::ViewState;
 
 slint::include_modules!();
+
+pub mod command;
 
 #[cfg(any(test, feature = "test-driver"))]
 pub mod probe;
 #[cfg(test)]
 mod tests;
+pub mod view;
 
 /// A list of the window's, kept so that it is changed row by row: a row that
 /// stays the same keeps its element, and with it its place on screen, its

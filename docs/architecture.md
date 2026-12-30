@@ -13,7 +13,7 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 
 ### Structure
 
-The backend is the crate `crates/s3player-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/s3player-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; a third, `crates/s3player-desktop`, is the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
+The backend is the crate `crates/s3player-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/s3player-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; `crates/s3player-desktop` and the `crates/s3player-desktop-*` under it are the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
 
 - **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `UPLOADS_S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
 - **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.

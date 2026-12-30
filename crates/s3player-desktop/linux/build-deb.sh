@@ -32,5 +32,5 @@ cargo deb -p s3player-desktop --no-build --locked -o "/out/$1"
 # Without those times only the dependencies are worth keeping: the project's own
 # crates are compiled every time, and each version would leave its own behind.
 if [[ -z "${DEB_SOURCE_TIMES:-}" ]]; then
-  cargo clean --release --locked -p s3player-desktop -p s3player-core
+  cargo clean --release --locked --workspace
 fi

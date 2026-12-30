@@ -19,7 +19,7 @@ tokio-util = { workspace = true, features = ["io"] }
 futures = "0.3"
 # An upload's request body as the SDK's: a stream made `Sync`, then a body.
 http-body = "1"
-http-body-util = "0.1"
+http-body-util.workspace = true
 sync_wrapper = { version = "1", features = ["futures"] }
 # Not the default features: `rustls` is a second, older HTTP and TLS stack
 # (hyper 0.14, rustls 0.21) beside the one of `default-https-client`, and

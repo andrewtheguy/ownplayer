@@ -1,0 +1,24 @@
+[package]
+name = "s3player-desktop-window"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+description = "The s3player desktop client's window: ui/*.slint, what it shows and what it sends"
+
+[features]
+# src/probe.rs for the app's test driver too. Never in a release.
+test-driver = ["dep:i-slint-backend-testing"]
+
+[dependencies]
+s3player-desktop-base.workspace = true
+anyhow.workspace = true
+slint.workspace = true
+# The element queries of the tests, for the test driver.
+i-slint-backend-testing = { workspace = true, optional = true }
+
+[dev-dependencies]
+i-slint-backend-testing.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[build-dependencies]
+slint-build = "1.19.1"

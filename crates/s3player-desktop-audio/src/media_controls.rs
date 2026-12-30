@@ -7,53 +7,40 @@ use std::ffi::c_void;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
+use s3player_desktop_base::now_playing::{NowPlayingState, NowPlayingUpdate, RemoteCommand};
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
-
-use crate::now_playing::{NowPlayingState, NowPlayingUpdate};
 
 /// How far the controls' next and previous buttons move the playhead, as the
 /// player's own skip buttons do.
 pub const SKIP_FORWARD: Duration = Duration::from_secs(30);
 pub const SKIP_BACK: Duration = Duration::from_secs(15);
 
-/// What the system's media controls ask of the player.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum RemoteCommand {
-    Play,
-    Pause,
-    Toggle,
-    /// Move the playhead by this many seconds.
-    Skip(f64),
-    /// Move the playhead to this position.
-    Seek(Duration),
-}
-
-impl RemoteCommand {
-    fn from_event(event: MediaControlEvent) -> Option<Self> {
-        let signed = |direction, amount: Duration| match direction {
-            SeekDirection::Forward => amount.as_secs_f64(),
-            SeekDirection::Backward => -amount.as_secs_f64(),
-        };
-        Some(match event {
-            MediaControlEvent::Play => Self::Play,
-            MediaControlEvent::Pause | MediaControlEvent::Stop => Self::Pause,
-            MediaControlEvent::Toggle => Self::Toggle,
-            MediaControlEvent::Next => Self::Skip(SKIP_FORWARD.as_secs_f64()),
-            MediaControlEvent::Previous => Self::Skip(-SKIP_BACK.as_secs_f64()),
-            MediaControlEvent::Seek(SeekDirection::Forward) => {
-                Self::Skip(SKIP_FORWARD.as_secs_f64())
-            }
-            MediaControlEvent::Seek(SeekDirection::Backward) => {
-                Self::Skip(-SKIP_BACK.as_secs_f64())
-            }
-            MediaControlEvent::SeekBy(direction, amount) => Self::Skip(signed(direction, amount)),
-            MediaControlEvent::SetPosition(MediaPosition(position)) => Self::Seek(position),
-            _ => return None,
-        })
-    }
+fn remote_command(event: MediaControlEvent) -> Option<RemoteCommand> {
+    let signed = |direction, amount: Duration| match direction {
+        SeekDirection::Forward => amount.as_secs_f64(),
+        SeekDirection::Backward => -amount.as_secs_f64(),
+    };
+    Some(match event {
+        MediaControlEvent::Play => RemoteCommand::Play,
+        MediaControlEvent::Pause | MediaControlEvent::Stop => RemoteCommand::Pause,
+        MediaControlEvent::Toggle => RemoteCommand::Toggle,
+        MediaControlEvent::Next => RemoteCommand::Skip(SKIP_FORWARD.as_secs_f64()),
+        MediaControlEvent::Previous => RemoteCommand::Skip(-SKIP_BACK.as_secs_f64()),
+        MediaControlEvent::Seek(SeekDirection::Forward) => {
+            RemoteCommand::Skip(SKIP_FORWARD.as_secs_f64())
+        }
+        MediaControlEvent::Seek(SeekDirection::Backward) => {
+            RemoteCommand::Skip(-SKIP_BACK.as_secs_f64())
+        }
+        MediaControlEvent::SeekBy(direction, amount) => {
+            RemoteCommand::Skip(signed(direction, amount))
+        }
+        MediaControlEvent::SetPosition(MediaPosition(position)) => RemoteCommand::Seek(position),
+        _ => return None,
+    })
 }
 
 pub struct SystemMediaControls {
@@ -82,7 +69,7 @@ impl SystemMediaControls {
         .map_err(|error| anyhow!("cannot use the system's media controls: {error:?}"))?;
         controls
             .attach(move |event| {
-                if let Some(command) = RemoteCommand::from_event(event) {
+                if let Some(command) = remote_command(event) {
                     on_command(command);
                 }
             })

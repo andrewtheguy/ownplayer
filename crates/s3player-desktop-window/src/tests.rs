@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 
 use super::probe::{self, press_key};
 use super::*;
-use crate::model::view::FieldValues;
+use crate::view::FieldValues;
 
 type Sent = Rc<RefCell<Vec<(Action, i32, String, f32)>>>;
 

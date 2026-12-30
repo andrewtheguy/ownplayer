@@ -46,8 +46,8 @@ Write-Host '== toolchain =='
 & cargo clippy --version
 if ($env:CARGO_TARGET_DIR) { Write-Host "   CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR" }
 
-Invoke-Step 'Desktop client: clippy' @('clippy', '--locked', '-p', 's3player-desktop', '--all-targets', '--features', 'test-driver', '--', '-D', 'warnings')
-Invoke-Step 'Desktop client: test' @('test', '--locked', '-p', 's3player-desktop')
+Invoke-Step 'Desktop client: clippy' @('clippy', '--locked', '-p', 's3player-desktop*', '--all-targets', '--features', 'test-driver', '--', '-D', 'warnings')
+Invoke-Step 'Desktop client: test' @('test', '--locked', '-p', 's3player-desktop*')
 
 if ($Package) {
     $triple = 'x86_64-pc-windows-msvc'

@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use reqwest::Url;
 use reqwest::header::ACCEPT;
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::{start, unless_cancelled};
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -21,10 +23,8 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{
     Api, ApiError, ApiErrorKind, UNSUPPORTED_API_VERSION_MESSAGE, api_url, transport_message,
 };
-use crate::changes::Changes;
 use crate::p2p::{P2pConnection, P2pTransport};
 use crate::settings::SettingsStore;
-use crate::{start, unless_cancelled};
 
 /// The settings the sign-in is kept under.
 pub mod keys {

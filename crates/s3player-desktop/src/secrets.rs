@@ -21,8 +21,7 @@ use aes_gcm::{Aes256Gcm, KeyInit};
 use anyhow::{Context, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-
-use crate::settings::SecretProtector;
+use s3player_desktop_client::settings::SecretProtector;
 
 const SAFE_STORAGE_SERVICE: &str = "s3player Safe Storage";
 const SAFE_STORAGE_USER: &str = "s3player";

@@ -1,12 +1,21 @@
 [workspace]
 resolver = "3"
-members = ["crates/s3player-core", "crates/s3player-server", "crates/s3player-desktop"]
+members = [
+    "crates/s3player-core",
+    "crates/s3player-server",
+    "crates/s3player-desktop",
+    "crates/s3player-desktop-audio",
+    "crates/s3player-desktop-base",
+    "crates/s3player-desktop-client",
+    "crates/s3player-desktop-window",
+]
 # All but the desktop client, whose system libraries a bare `cargo clippy` /
 # `cargo test` at the root must not need.
 default-members = ["crates/s3player-core", "crates/s3player-server"]
 
 # The release's version: of the server and of the desktop client, which are
-# released together (.github/workflows/release.yml reads it here).
+# released together (.github/workflows/release.yml reads it here). The other
+# crates stay at 0.0.0: a new version builds again every crate that carries it.
 [workspace.package]
 version = "0.2.6"
 edition = "2024"
@@ -16,10 +25,20 @@ edition = "2024"
 [workspace.dependencies]
 # Each binary names the crypto library it uses (see its [features]).
 s3player-core = { path = "crates/s3player-core", default-features = false }
+s3player-desktop-audio = { path = "crates/s3player-desktop-audio" }
+s3player-desktop-base = { path = "crates/s3player-desktop-base" }
+s3player-desktop-client = { path = "crates/s3player-desktop-client" }
+s3player-desktop-window = { path = "crates/s3player-desktop-window" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 env_logger = "0.11"
 hex = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+# The element queries of the UI tests and the test driver. Not under Slint's
+# semver promise, so pinned to the slint version below; bump the two together.
+i-slint-backend-testing = "=1.19.1"
 log = "0.4"
 rand = "0.10"
 # The version iroh uses: another one is a second HTTP client in the binary.
@@ -27,6 +46,10 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+# Exact: the window's src/lib.rs asks Slint what has the focus, which is not
+# public API, and the testing backend above is pinned to the same version.
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "raw-window-handle-06"] }
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-util = "0.7"

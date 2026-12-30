@@ -8,34 +8,35 @@ use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
 use anyhow::Context;
+use s3player_desktop_audio::media_controls::SystemMediaControls;
+use s3player_desktop_audio::player::{DevicePlayer, OutputTarget};
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_base::now_playing::{NowPlayingSink, NowPlayingUpdate};
+use s3player_desktop_client::api::http_client;
+use s3player_desktop_client::auth::{Auth, AuthTimings, keys};
+use s3player_desktop_client::downloader::AudioDownloader;
+use s3player_desktop_client::p2p::P2pCore;
+use s3player_desktop_client::playback::Playback;
+use s3player_desktop_client::settings::{JsonFileSettings, LaunchSettings, SettingsStore};
+use s3player_desktop_client::stores::{PendingProgressStore, SnapshotStore};
+use s3player_desktop_window::command::Command;
+use s3player_desktop_window::view::ViewState;
+use s3player_desktop_window::{Action, AppWindow, Presenter};
 use slint::ComponentHandle;
 use tokio::sync::mpsc;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::VERSION;
-use crate::api::http_client;
-use crate::auth::{Auth, AuthTimings, keys};
-use crate::changes::Changes;
-use crate::downloader::AudioDownloader;
 use crate::instance::{
     ActivationServer, LockError, acquire_instance_lock, activate_running_instance,
 };
 use crate::logging;
-use crate::media_controls::SystemMediaControls;
 use crate::model::library::REFRESH_INTERVAL;
 use crate::model::uploads::EXTENSIONS;
-use crate::model::view::ViewState;
-use crate::model::{Command, Model, Shell};
-use crate::now_playing::{NowPlayingSink, NowPlayingUpdate};
-use crate::p2p::P2pCore;
+use crate::model::{Model, Shell};
 use crate::paths::{APP_NAME, AppPaths};
-use crate::playback::Playback;
-use crate::player::{DevicePlayer, OutputTarget};
 use crate::secrets::{KeychainProtector, init_keychain};
-use crate::settings::{JsonFileSettings, LaunchSettings, SettingsStore};
-use crate::stores::{PendingProgressStore, SnapshotStore};
-use crate::ui::{Action, AppWindow, Presenter};
 
 /// The variable that names a file to play into instead of the sound device
 /// ([`OutputTarget::File`]): for a test on a machine without one.

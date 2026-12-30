@@ -2,8 +2,8 @@
 
 use std::cell::RefCell;
 
-use crate::catalog::{RecentEpisode, Upload};
-use crate::changes::Changes;
+use s3player_desktop_base::changes::Changes;
+use s3player_desktop_client::catalog::{RecentEpisode, Upload};
 
 /// What a dialog is for: what its buttons do.
 #[derive(Clone, Debug, PartialEq)]

@@ -682,7 +682,7 @@ class Run:
         os.makedirs(files, exist_ok=True)
         long = self.download_episode(self.all_episodes()[0]["id"], os.path.join(files, "戲曲 & memo"))
         short, other = (os.path.join(files, name) for name in ("steps.mp3", "notes.txt"))
-        shutil.copyfile(os.path.join(REPOSITORY, "crates", "s3player-desktop", "testdata", "steps.mp3"), short)
+        shutil.copyfile(os.path.join(REPOSITORY, "crates", "s3player-desktop-audio", "testdata", "steps.mp3"), short)
         with open(other, "w", encoding="utf-8") as file:
             file.write("not audio")
 

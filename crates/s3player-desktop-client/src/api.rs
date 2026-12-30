@@ -438,8 +438,10 @@ fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
 mod tests {
     use std::cell::Cell;
 
+    use s3player_desktop_base::testing::run;
+
     use super::*;
-    use crate::testing::{FakeServer, Reply, run};
+    use crate::testing::{FakeServer, Reply};
 
     fn client(server: &FakeServer) -> Api {
         Api::new(

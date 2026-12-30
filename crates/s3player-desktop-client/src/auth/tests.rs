@@ -3,8 +3,10 @@ use std::future::pending;
 use std::rc::Rc;
 use std::time::Duration;
 
+use s3player_desktop_base::testing::{run, wait_until};
+
 use super::*;
-use crate::testing::{FakeP2p, FakeServer, MemorySettings, Reply, run, wait_until};
+use crate::testing::{FakeP2p, FakeServer, MemorySettings, Reply};
 
 const SERVER_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

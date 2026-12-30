@@ -7,13 +7,13 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap};
+use s3player_desktop_base::unless_cancelled;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::transport_message;
 use crate::catalog::TrackId;
-use crate::unless_cancelled;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DownloadError {
