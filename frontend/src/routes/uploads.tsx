@@ -12,13 +12,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  type ListedUpload,
   type Upload,
   type UploadsResponse,
   uploadAudioPath,
   uploadsApi,
 } from '@/lib/api'
 import { deleteCachedAudio } from '@/lib/audio-cache'
-import { formatAbsolute } from '@/lib/format'
+import { formatAbsolute, formatPosition, formatRelative } from '@/lib/format'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import { cn } from '@/lib/utils'
 
@@ -185,6 +186,34 @@ function QueueRow({
         <X />
       </Button>
     </li>
+  )
+}
+
+/** How far an upload was listened to; nothing when it was never played. */
+function Listened({ upload }: { upload: ListedUpload }) {
+  const { position_ms, duration_ms, completed, last_played_at } = upload
+  if (completed) {
+    return (
+      <div
+        className="mt-1 text-xs text-muted-foreground"
+        title={last_played_at ? formatAbsolute(last_played_at) : undefined}
+      >
+        Completed
+        {last_played_at ? ` · ${formatRelative(last_played_at)}` : ''}
+      </div>
+    )
+  }
+  if (position_ms <= 0 || !duration_ms) return null
+  const pct = Math.min(100, (position_ms / duration_ms) * 100)
+  return (
+    <div className="mt-2">
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+        {formatPosition(position_ms)} / {formatPosition(duration_ms)}
+      </div>
+    </div>
   )
 }
 
@@ -393,6 +422,7 @@ export function UploadsPage() {
                     {formatAbsolute(u.uploaded_at)}
                   </time>
                 </div>
+                <Listened upload={u} />
               </Link>
               <Button
                 type="button"

@@ -191,7 +191,7 @@ These are s3player's requirements alone. `radio_show_tools` is one importer, and
 /shows/:show_id/:year/:month   → EpisodesPage
 /favorites/:show_id            → FavoritesPage  (a favorite show's latest episodes)
 /player/:episode_id            → PlayerPage
-/uploads                       → UploadsPage    (upload, list with upload dates newest first, delete)
+/uploads                       → UploadsPage    (upload, list with upload dates and saved positions newest first, delete)
 /uploads/play?key=             → UploadPlayerPage
 /status                        → StatusPage     (version, API URL, P2P endpoint ID, asked for again by a button; player session, with a check-now button; last progress save)
 ```

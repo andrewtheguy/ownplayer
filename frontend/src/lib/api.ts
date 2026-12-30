@@ -218,9 +218,11 @@ export interface Upload {
   filename: string
   uploaded_at: string
 }
+/** With its saved position: zero and not completed when never played. */
+export interface ListedUpload extends Upload, ProgressResponse {}
 export interface UploadsResponse {
   /** Oldest first. */
-  uploads: Upload[]
+  uploads: ListedUpload[]
   /** There are more than these; those left out are the newest. */
   truncated: boolean
 }
