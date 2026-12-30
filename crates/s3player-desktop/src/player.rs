@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
@@ -39,6 +39,19 @@ const WATCH_INTERVAL: Duration = Duration::from_millis(200);
 /// How long the output stays open with nothing playing. An open sound device
 /// keeps the computer from going to sleep.
 const OUTPUT_KEPT: Duration = Duration::from_secs(60);
+
+/// How long a playing player tries to get a sound device back before it
+/// pauses. A Bluetooth headphone takes a moment to become usable after the
+/// system has switched to it.
+const OUTPUT_AWAITED: Duration = Duration::from_secs(5);
+
+/// The time between two of those tries.
+const OUTPUT_RETRY: Duration = Duration::from_millis(500);
+
+/// How long an output has to last for its loss to be a new one, with
+/// [`OUTPUT_AWAITED`] of its own. Less, and a device that opens and is lost
+/// again each time would be tried for ever.
+const OUTPUT_SETTLED: Duration = Duration::from_secs(1);
 
 /// Where the audio goes.
 #[derive(Clone, Debug)]
@@ -68,6 +81,9 @@ struct Queue {
     /// Counts seeks: what was decoded for an earlier one is not played.
     generation: u64,
     seek_to: Option<u64>,
+    /// The [`EpisodeSource`] that may take chunks. One of a closed output can
+    /// still be asked for samples until its device is gone.
+    source: u64,
     stop: bool,
 }
 
@@ -111,6 +127,9 @@ fn decode(mut decoder: EpisodeDecoder, shared: &Shared) {
                     drop(queue);
                     let sought = decoder.seek(frame);
                     queue = shared.queue.lock().expect("queue lock");
+                    if let Err(error) = &sought {
+                        log::error!("Cannot decode from another position: {error:#}");
+                    }
                     at_end = sought.is_err();
                     if at_end && queue.generation == generation {
                         queue.chunks.push_back(Chunk::Failed);
@@ -130,7 +149,10 @@ fn decode(mut decoder: EpisodeDecoder, shared: &Shared) {
                 samples: samples.to_vec(),
             },
             Ok(None) => Chunk::End,
-            Err(_) => Chunk::Failed,
+            Err(error) => {
+                log::error!("Cannot decode any further: {error:#}");
+                Chunk::Failed
+            }
         };
         at_end = !matches!(chunk, Chunk::Samples { .. });
         let mut queue = shared.queue.lock().expect("queue lock");
@@ -148,6 +170,8 @@ fn decode(mut decoder: EpisodeDecoder, shared: &Shared) {
 /// play (not decoded yet, or past the end) it gives silence.
 struct EpisodeSource {
     shared: Arc<Shared>,
+    /// Which one it is: see [`Queue::source`].
+    id: u64,
     channels: ChannelCount,
     rate: SampleRate,
     total: Duration,
@@ -164,7 +188,7 @@ impl EpisodeSource {
     /// is none to play.
     fn refill(&mut self, generation: u64) -> bool {
         let mut queue = self.shared.queue.lock().expect("queue lock");
-        if queue.generation != generation {
+        if queue.generation != generation || queue.source != self.id {
             return false;
         }
         let Some(chunk) = queue.chunks.pop_front() else {
@@ -247,6 +271,22 @@ impl Source for EpisodeSource {
     }
 }
 
+/// Whether the stream plays nothing more after this error, and has to be
+/// opened again.
+fn ends_stream(kind: cpal::ErrorKind) -> bool {
+    match kind {
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => true,
+        // `DeviceChanged` is that the default device is another one now: the
+        // system has moved the stream to it, which plays on.
+        cpal::ErrorKind::DeviceChanged
+        | cpal::ErrorKind::RealtimeDenied
+        | cpal::ErrorKind::Xrun => false,
+        // On Windows the stream's thread ends with any other error. Elsewhere
+        // it can be about a single callback.
+        _ => cfg!(windows),
+    }
+}
+
 enum Sink {
     Device(#[allow(dead_code)] MixerDeviceSink),
     File(Arc<AtomicBool>),
@@ -300,18 +340,13 @@ impl Output {
                         builder
                             .with_error_callback(move |error: cpal::Error| {
                                 log::warn!("The sound device: {error}");
-                                // After these the stream plays nothing more.
-                                if matches!(
-                                    error.kind(),
-                                    cpal::ErrorKind::DeviceNotAvailable
-                                        | cpal::ErrorKind::StreamInvalidated
-                                ) {
+                                if ends_stream(error.kind()) {
                                     losing.store(true, Ordering::Relaxed);
                                 }
                             })
                             .open_sink_or_fallback()
                     })
-                    .map_err(|e| anyhow!("cannot open the sound device: {e}"))?;
+                    .context("cannot open the sound device")?;
                 sink.log_on_drop(false);
                 let mixer = sink.mixer().clone();
                 (Sink::Device(sink), mixer)
@@ -341,6 +376,15 @@ impl Output {
         // The one before it stops when it is dropped.
         self.player = Some(player);
     }
+
+    /// Close it without waiting for the sound device, which can take long to
+    /// let go, or never do so once it is lost.
+    fn close(self) {
+        // Where no thread can be started, it is dropped here.
+        let _ = std::thread::Builder::new()
+            .name("audio-close".to_owned())
+            .spawn(move || drop(self));
+    }
 }
 
 struct Loaded {
@@ -358,6 +402,7 @@ impl Loaded {
     fn source(&self) -> EpisodeSource {
         EpisodeSource {
             shared: Arc::clone(&self.shared),
+            id: self.shared.queue.lock().expect("queue lock").source,
             channels: self.channels,
             rate: self.rate,
             total: frame_to_duration(self.frames, self.rate.get()),
@@ -408,6 +453,7 @@ impl Engine {
                 queued_samples: 0,
                 generation: 0,
                 seek_to: (frame > 0).then_some(frame),
+                source: 0,
                 stop: false,
             }),
             wake: Condvar::new(),
@@ -438,7 +484,7 @@ impl Engine {
 
     fn unload(&mut self) {
         if self.output_lost() {
-            self.output = None;
+            self.close_output();
         }
         if let Some(output) = &mut self.output {
             output.player = None;
@@ -480,9 +526,19 @@ impl Engine {
             .is_some_and(|output| output.lost.load(Ordering::Relaxed))
     }
 
+    /// Whether what plays is heard: false when there is no output, or its
+    /// sound device is gone.
+    fn has_output(&self) -> bool {
+        self.output.is_some() && !self.output_lost()
+    }
+
     /// Let go of the sound device. What is loaded stays, at its position.
     fn close_output(&mut self) {
-        if self.output.take().is_some() {
+        if let Some(output) = self.output.take() {
+            if let Some(loaded) = &self.loaded {
+                loaded.shared.queue.lock().expect("queue lock").source += 1;
+            }
+            output.close();
             // What the output had taken and not played is decoded again.
             self.seek(self.position());
         }
@@ -579,6 +635,13 @@ fn write_in_real_time(mut source: impl Iterator<Item = f32>, file: File, stop: &
     }
 }
 
+/// A sound device that a playing player is without, or had to open again.
+#[derive(Clone, Copy)]
+struct OutputLoss {
+    since: Instant,
+    tried: Instant,
+}
+
 /// [`AudioPlayer`] over the decoder and the sound device. It also keeps the
 /// system's media controls ([`NowPlaying`]) telling what it plays; what they
 /// ask for comes in through [`Self::remote_play`] and [`Self::remote_pause`].
@@ -590,6 +653,8 @@ pub struct DevicePlayer {
     changes: Changes,
     engine: RefCell<Engine>,
     output_kept: Cell<Duration>,
+    output_awaited: Cell<Duration>,
+    output_loss: Cell<Option<OutputLoss>>,
     /// Closes the output, unless something plays before that.
     closing: RefCell<Option<CancellationToken>>,
     listener: RefCell<Option<PlayerListener>>,
@@ -618,6 +683,8 @@ impl DevicePlayer {
             changes,
             engine: RefCell::new(Engine::new(target)),
             output_kept: Cell::new(OUTPUT_KEPT),
+            output_awaited: Cell::new(OUTPUT_AWAITED),
+            output_loss: Cell::new(None),
             closing: RefCell::new(None),
             listener: RefCell::new(None),
             watching: RefCell::new(None),
@@ -711,6 +778,7 @@ impl DevicePlayer {
     }
 
     fn stop_watching(&self) {
+        self.output_loss.set(None);
         if let Some(watching) = self.watching.take() {
             watching.cancel();
         }
@@ -726,14 +794,10 @@ impl DevicePlayer {
 
     /// While playing: has the file ended, or broken, or the sound device gone?
     fn watch(&self) {
-        let (ended, failed, lost) =
-            self.with_engine(|engine| (engine.ended(), engine.failed(), engine.output_lost()));
+        let (ended, failed, heard) =
+            self.with_engine(|engine| (engine.ended(), engine.failed(), engine.has_output()));
         if failed {
             self.mark_unsupported();
-        } else if lost {
-            // Paused where it was, and not moved to another device by itself:
-            // Play opens the one there is then.
-            self.pause();
         } else if ended {
             self.stop_watching();
             self.with_engine(|engine| engine.pause());
@@ -743,10 +807,47 @@ impl DevicePlayer {
             self.set(&self.finished, true, PlayerEvent::FinishedChanged);
             self.set(&self.playing, false, PlayerEvent::PlayingChanged);
             self.tell_now_playing();
-        } else {
+        } else if heard {
+            if let Some(loss) = self.output_loss.get()
+                && loss.tried.elapsed() >= OUTPUT_SETTLED
+            {
+                self.output_loss.set(None);
+            }
             // The playhead has moved.
             self.changes.touch();
+        } else {
+            self.reopen_output();
         }
+    }
+
+    /// Play on, on the default sound device there is now: the stream to the one
+    /// before it has ended. Pauses when none can be opened for a while, and
+    /// says so. The file is as good as before: Play tries again.
+    fn reopen_output(&self) {
+        let now = Instant::now();
+        let loss = self.output_loss.get();
+        let since = loss.map_or(now, |loss| loss.since);
+        if now - since >= self.output_awaited.get() {
+            log::error!("Paused: no sound device could be opened");
+            self.pause();
+            self.raise(PlayerEvent::OutputUnavailable);
+            return;
+        }
+        if loss.is_some_and(|loss| now - loss.tried < OUTPUT_RETRY) {
+            return;
+        }
+        match self.with_engine(Engine::play) {
+            Ok(()) if self.playing.get() => {
+                log::info!("Playing on the default sound device there is now");
+            }
+            Ok(()) => {}
+            Err(error) => log::warn!("Cannot play yet: {error:#}"),
+        }
+        // Opening can take long: the next try is counted from here.
+        self.output_loss.set(Some(OutputLoss {
+            since,
+            tried: Instant::now(),
+        }));
     }
 
     fn tell_now_playing(&self) {
@@ -820,6 +921,7 @@ impl AudioPlayer for DevicePlayer {
         self.changes.set(&self.loaded, true);
         let position = Duration::from_secs_f64(resume_at_seconds.max(0.0));
         if let Err(error) = self.load(path, position) {
+            log::error!("Cannot load the audio: {error:#}");
             *self.unsupported_reason.borrow_mut() =
                 error.downcast_ref::<Unplayable>().map(ToString::to_string);
             self.mark_unsupported();
@@ -842,13 +944,10 @@ impl AudioPlayer for DevicePlayer {
         if self.finished.get() {
             self.seek_to_seconds(0.0);
         }
-        if let Err(error) = self.with_engine(Engine::play) {
-            log::error!("Cannot play: {error:#}");
-            self.mark_unsupported();
-            return;
-        }
         self.keep_output();
         self.start_watching();
+        // Tries again from there when it cannot be opened now.
+        self.reopen_output();
         self.set(&self.playing, true, PlayerEvent::PlayingChanged);
         self.tell_now_playing();
     }
@@ -1170,53 +1269,149 @@ mod tests {
         });
     }
 
+    /// The sound device of the player's output goes away.
+    fn lose_output(player: &DevicePlayer) {
+        player.with_engine(|engine| {
+            let output = engine.output.as_ref().unwrap();
+            output.lost.store(true, Ordering::Relaxed);
+        });
+    }
+
     #[test]
-    fn a_lost_sound_device_pauses_and_play_opens_the_output_again() {
+    fn playback_goes_on_when_the_sound_device_is_lost() {
+        run(async {
+            for path in [aac(), opus()] {
+                let f = Fixture::new();
+                f.player.prepare(&path, 0.0, "title", "artist");
+                f.player.toggle_playback();
+                pause(300).await;
+
+                lose_output(&f.player);
+                let lost_at = f.player.elapsed_seconds();
+                let since = Instant::now();
+                let heard = || f.player.with_engine(|engine| engine.has_output());
+                wait_until(heard, "another output").await;
+                let recorded = f.output().len();
+                pause(700).await;
+
+                // From where it was, and nothing of it skipped.
+                let played = f.player.elapsed_seconds() - lost_at;
+                let passed = since.elapsed().as_secs_f64();
+                assert!(
+                    (passed - 0.3..passed + 0.1).contains(&played),
+                    "played {played} s in {passed} s"
+                );
+                assert!(level(&f.output()[recorded..]) > 0.05);
+                assert_eq!(f.events(), [PlayerEvent::PlayingChanged]);
+
+                // Another file does not wait for the lost output.
+                lose_output(&f.player);
+                f.player.stop();
+                assert!(f.player.with_engine(|engine| engine.output.is_none()));
+            }
+        });
+    }
+
+    #[test]
+    fn each_loss_of_a_sound_device_has_its_own_time_to_get_another() {
+        run(async {
+            let f = Fixture::new();
+            f.player.output_awaited.set(Duration::from_millis(1200));
+            f.player.prepare(&aac(), 0.0, "title", "artist");
+            f.player.toggle_playback();
+            pause(100).await;
+
+            lose_output(&f.player);
+            let heard = || f.player.with_engine(|engine| engine.has_output());
+            wait_until(heard, "another output").await;
+            // Longer than it takes to settle, and than what it had to get one.
+            pause(1400).await;
+            lose_output(&f.player);
+            pause(400).await;
+
+            assert!(f.player.is_playing());
+            assert!(f.player.with_engine(|engine| engine.has_output()));
+        });
+    }
+
+    #[test]
+    fn a_sound_device_lost_while_paused_is_replaced_by_play() {
         run(async {
             let f = Fixture::new();
             f.player.prepare(&aac(), 0.0, "title", "artist");
             f.player.toggle_playback();
             pause(200).await;
-
-            let lose = || {
-                f.player.with_engine(|engine| {
-                    let output = engine.output.as_ref().unwrap();
-                    output.lost.store(true, Ordering::Relaxed);
-                });
-            };
-            lose();
-            wait_until(|| !f.player.is_playing(), "the pause").await;
-            assert!(!f.player.playback_unsupported());
+            f.player.toggle_playback();
+            pause(50).await;
+            lose_output(&f.player);
             let paused_at = f.player.elapsed_seconds();
+            pause(300).await;
+            assert!(!f.player.is_playing());
 
             f.player.toggle_playback();
             pause(400).await;
             assert!(f.player.is_playing());
             assert!(f.player.elapsed_seconds() > paused_at + 0.2);
-
-            // Another file does not wait for the lost output.
-            lose();
-            f.player.stop();
-            assert!(f.player.with_engine(|engine| engine.output.is_none()));
         });
     }
 
     #[test]
-    fn without_a_sound_device_play_says_the_episode_cannot_be_played() {
+    fn without_a_sound_device_play_pauses_again_and_can_be_retried() {
         run(async {
             let f = Fixture::new();
+            let dir = f.dir.path().join("missing");
             let player = DevicePlayer::new(
-                OutputTarget::File(f.dir.path().join("missing").join("out.f32")),
+                OutputTarget::File(dir.join("out.f32")),
                 Rc::new(NoNowPlaying),
                 Changes::new(),
             );
-            player.prepare(&aac(), 0.0, "title", "artist");
-            assert!(!player.playback_unsupported());
+            let heard = f.events.clone();
+            player.set_listener(Some(Rc::new(move |event| heard.borrow_mut().push(event))));
+            player.output_awaited.set(Duration::from_millis(700));
+            player.prepare(&aac(), 1.0, "title", "artist");
 
             player.toggle_playback();
+            wait_until(|| !player.is_playing(), "the pause").await;
 
-            assert!(!player.is_playing());
-            assert!(player.playback_unsupported());
+            // Nothing is wrong with the file.
+            assert!(!player.playback_unsupported());
+            assert_eq!(player.elapsed_seconds(), 1.0);
+            assert_eq!(
+                f.events(),
+                [
+                    PlayerEvent::PlayingChanged,
+                    PlayerEvent::PlayingChanged,
+                    PlayerEvent::OutputUnavailable
+                ]
+            );
+
+            // The device comes while Play waits for it.
+            player.toggle_playback();
+            pause(100).await;
+            std::fs::create_dir(&dir).unwrap();
+            wait_until(|| player.elapsed_seconds() > 1.1, "the sound").await;
+            assert!(player.is_playing());
+        });
+    }
+
+    #[test]
+    fn a_sound_device_lost_each_time_it_is_opened_is_given_up() {
+        run(async {
+            let f = Fixture::new();
+            f.player.output_awaited.set(Duration::from_millis(1200));
+            f.player.prepare(&aac(), 0.0, "title", "artist");
+            f.player.toggle_playback();
+
+            let still_playing = || {
+                if f.player.with_engine(|engine| engine.has_output()) {
+                    lose_output(&f.player);
+                }
+                f.player.is_playing()
+            };
+            wait_until(|| !still_playing(), "the pause").await;
+
+            assert_eq!(f.events().last(), Some(&PlayerEvent::OutputUnavailable));
+            assert!(!f.player.playback_unsupported());
         });
     }
 

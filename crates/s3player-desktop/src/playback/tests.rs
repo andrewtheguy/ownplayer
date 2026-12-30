@@ -1259,6 +1259,25 @@ fn skipping_while_paused_is_saved() {
 }
 
 #[test]
+fn without_a_sound_device_it_pauses_with_a_message_and_play_works_again() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+
+        f.player.lose_output();
+        let message = controller.load_error().unwrap();
+        assert!(message.contains("no sound device"), "{message}");
+        assert!(f.player.remote_play_enabled());
+
+        controller.toggle_playback();
+        wait_until(|| f.player.is_playing(), "playback to go on").await;
+        assert_eq!(controller.load_error(), None);
+    });
+}
+
+#[test]
 fn play_after_a_refused_completion_sends_it_again() {
     run(async {
         let f = Fixture::new();

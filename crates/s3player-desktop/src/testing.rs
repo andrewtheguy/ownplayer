@@ -396,6 +396,13 @@ impl FakePlayer {
         self.raise(PlayerEvent::FinishedChanged);
     }
 
+    /// The sound device went away, and no other could be opened.
+    pub fn lose_output(&self) {
+        self.playing.set(false);
+        self.raise(PlayerEvent::PlayingChanged);
+        self.raise(PlayerEvent::OutputUnavailable);
+    }
+
     fn raise(&self, event: PlayerEvent) {
         let listener = self.listener.borrow().clone();
         if let Some(listener) = listener {

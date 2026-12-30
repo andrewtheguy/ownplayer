@@ -12,6 +12,9 @@ pub enum PlayerEvent {
     FinishedChanged,
     /// [`AudioPlayer::playback_unsupported`] changed.
     UnsupportedChanged,
+    /// Playback has paused, or did not start, because there is no sound device
+    /// to play on. The file is fine, and Play tries again.
+    OutputUnavailable,
     /// The system's media controls (media keys, the media overlay) ask for
     /// audio to start. The player does not start it itself: whether it may is
     /// for the listener to decide, which asks the server first whether this

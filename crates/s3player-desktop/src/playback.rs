@@ -26,6 +26,10 @@ const LAST_PROGRESS_SYNCED_AT_KEY: &str = "playback.lastProgressSyncedAt";
 /// waiting for it, so that a quick answer does not flash the controls.
 const SESSION_CHECK_INDICATOR_DELAY: Duration = Duration::from_millis(300);
 
+/// What the window says when nothing can be heard, until something plays.
+const NO_SOUND_DEVICE: &str =
+    "Paused: no sound device could be opened. Check the sound output, then press Play.";
+
 /// Whether this app holds the server's one player session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
@@ -422,6 +426,9 @@ impl Playback {
                 }
                 self.changes.touch();
                 if is_playing {
+                    if self.load_error().as_deref() == Some(NO_SOUND_DEVICE) {
+                        self.set_load_error(None);
+                    }
                     self.start_progress_timer();
                     return;
                 }
@@ -448,6 +455,7 @@ impl Playback {
                 }
                 self.update_remote_play_command();
             }
+            PlayerEvent::OutputUnavailable => self.set_load_error(Some(NO_SOUND_DEVICE)),
             PlayerEvent::StartRequested => self.request_start(),
             // A Pause that finds nothing playing is for a start still waiting
             // for its check: without this the audio would start after it.

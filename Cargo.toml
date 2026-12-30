@@ -31,3 +31,11 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-util = "0.7"
 urlencoding = "2.1"
+
+# The released 0.18.2 breaks playback on Windows when the sound device changes:
+# it reports a stream as ended that Windows moves to the new device, and after a
+# device was removed it cannot open one until the process is restarted
+# (RustAudio/cpal#1339, #1402). The fork is cpal's `stable-0.18` with a fix for
+# the second. Back to crates.io once a release has both.
+[patch.crates-io]
+cpal = { git = "https://github.com/andrewtheguy/cpal", tag = "v0.18.3-default-device.1" }
