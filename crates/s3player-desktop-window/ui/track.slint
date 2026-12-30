@@ -197,6 +197,9 @@ component SummaryFold inherits VerticalLayout {
         padding-bottom: Space.s;
         TextInput {
             text: root.summary.content;
+            // Running text, unlike a row, is hard to read in lines as long
+            // as a large window is wide.
+            max-width: 760px;
             read-only: true;
             wrap: word-wrap;
             single-line: false;

@@ -51,10 +51,15 @@ component Timeline inherits HorizontalLayout {
 }
 
 export component PlayerBar inherits Rectangle {
-    // Too narrow for the timeline beside the buttons.
+    // Too narrow for the words on the skip buttons.
     private property <bool> narrow: root.width < 640px;
-    // It then gets a row of its own under them.
-    private property <bool> timeline-under: root.narrow && State.transport.controls == Controls.transport;
+    // Too narrow for a timeline of a useful length beside the buttons: it
+    // gets a row of its own under them.
+    private property <bool> timeline-under: root.width < 860px && State.transport.controls == Controls.transport;
+    // Beside the timeline, or a download's progress, the track has a fixed
+    // share of the bar, however long its name: the rest is theirs.
+    private property <bool> track-shares: State.transport.controls == Controls.busy || (State.transport.controls == Controls.transport && !root.timeline-under);
+    private property <length> track-share: max(140px, min(320px, root.width * 0.22));
     private property <length> bar-row: 72px;
     private property <length> timeline-row: 32px;
     height: root.timeline-under ? root.bar-row + root.timeline-row : root.bar-row;
@@ -93,8 +98,10 @@ export component PlayerBar inherits Rectangle {
             accessible-id: "PlayerOpen";
             enabled: State.transport.has-track;
             background: State.player.expanded ? Colors.card-hover : self.has-hover && self.enabled ? Colors.card : transparent;
-            horizontal-stretch: 1;
-            min-width: 120px;
+            horizontal-stretch: root.track-shares ? 0 : 1;
+            min-width: root.track-shares ? root.track-share : 120px;
+            preferred-width: self.min-width;
+            max-width: root.track-shares ? root.track-share : root.width;
             clicked => {
                 Bridge.act(State.player.expanded ? Action.collapse : Action.expand, 0, "", 0);
             }
@@ -171,7 +178,7 @@ export component PlayerBar inherits Rectangle {
                 }
             }
         }
-        if State.transport.controls == Controls.transport && !root.narrow: Timeline {
+        if State.transport.controls == Controls.transport && !root.timeline-under: Timeline {
             horizontal-stretch: 2;
         }
         if State.transport.controls == Controls.busy: HorizontalLayout {
@@ -342,9 +349,9 @@ export component NowPlaying inherits ScrollView {
     content-width: self.visible-width;
     content-height: column.preferred-height + 2 * root.margin;
     column := VerticalLayout {
-        x: Math.max(root.margin, (root.visible-width - self.width) / 2);
+        x: root.margin;
         y: root.margin;
-        width: Math.min(792px, root.visible-width - 2 * root.margin);
+        width: root.visible-width - 2 * root.margin;
         height: self.preferred-height;
         spacing: Space.m;
         TrackHeader {

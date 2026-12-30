@@ -151,11 +151,16 @@ One system, so that a screen added later looks like the others:
   the page just under this one is left. A page is named for what it shows
   ("December 2026", an episode's date), and a row says what it counts
   ("12 shows").
+- **The whole width.** Every page fills the window beside the sidebar,
+  however large it is. Only the text of a chapter's summary keeps to a width
+  that reads well.
 - **One player.** The player bar under every page is the one place that
   plays, pauses, skips, seeks along the whole track and claims playback
   (`TransportState`, made once in `src/model/panel.rs`). In a window too
   narrow for the timeline beside the buttons it is a row under them, so the
-  position is read and set at every width. Now playing is a
+  position is read and set at every width. Beside the timeline the track's
+  name has a fixed share of the bar and is cut short, so that a long one
+  leaves the timeline its length. Now playing is a
   page between the top bar and the bar, not a screen of its own: it adds the
   chapters, their scrubber and their summaries, and has no play button. Back
   or Escape leaves it for the page under it.
