@@ -367,6 +367,8 @@ jobs:
       - uses: cargo-bins/cargo-binstall@main
 
       - name: Build and package the app (.msi)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         # cargo-packager downloads the WiX toolset itself.
         # CARGO_PACKAGER_VC_VERSION is the oldest Visual C++ runtime that will do
         # (windows/vc-runtime.wxs): that of the toolset which links the app.
@@ -376,6 +378,13 @@ jobs:
           $env:CARGO_PACKAGER_VC_VERSION = "$($version.Major).$($version.Minor)"
           cargo binstall -y --force cargo-packager@0.11.8
           cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
+          # WiX needs a numeric product version. Override only the packager
+          # metadata on this runner so the app keeps its full release version.
+          $msiVersion = ($env:RELEASE_VERSION -split '[-+]', 2)[0]
+          $manifest = 'crates/s3player-desktop/Cargo.toml'
+          $section = '[package.metadata.packager]'
+          (Get-Content $manifest -Raw).Replace($section, "$section`nversion = '$msiVersion'") |
+            Set-Content $manifest -NoNewline
           cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
           Move-Item target/x86_64-pc-windows-msvc/release/*.msi s3player-desktop-client-windows-amd64.msi
 
