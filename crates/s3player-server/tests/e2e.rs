@@ -1045,6 +1045,7 @@ async fn catalog_browsing_and_favorites() {
                 { "title": "one", "start": 0, "end": 1000 },
                 { "title": "two", "start": 1000, "end": 2000 },
             ],
+            "position_ms": 0, "duration_ms": null, "completed": false, "last_played_at": null,
         }] })
     );
     let (_, body) = server
@@ -1412,6 +1413,17 @@ async fn player_session_progress_and_home_rows() {
     assert_eq!(ids(&body), vec![a as i64]);
     assert_eq!(body["episodes"][0]["show_name"], json!("Morning"));
     assert_eq!(body["episodes"][0]["title"], json!("Spring special"));
+    // The month's list says where each was left.
+    let show = body["episodes"][0]["show_id"].clone();
+    let (_, body) = server
+        .get_json(&format!("/api/v1/shows/{show}/months/2026/3/episodes"))
+        .await;
+    let listed = &body["episodes"][0];
+    assert_eq!(listed["id"], json!(a));
+    assert_eq!(listed["position_ms"], json!(6000));
+    assert_eq!(listed["duration_ms"], json!(600000));
+    assert_eq!(listed["completed"], json!(false));
+    assert!(listed["last_played_at"].is_string());
     let (_, body) = server.get_json("/api/v1/player/recent-completed").await;
     assert_eq!(ids(&body), vec![c as i64]);
     let (status, _) = server.get_json("/api/v1/player/in-progress?limit=51").await;

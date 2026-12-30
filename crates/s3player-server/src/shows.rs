@@ -9,6 +9,7 @@ use sqlx::types::Json as SqlJson;
 use sqlx::{FromRow, PgPool};
 
 use crate::error::AppError;
+use crate::player::ProgressResponse;
 use crate::server::{ApiPath, ApiQuery, AppState, limit_param, positive_id};
 use crate::show_metadata::Chapter;
 
@@ -104,10 +105,21 @@ pub struct Episode {
     chapters: Option<SqlJson<Vec<Chapter>>>,
 }
 
+/// An episode as a month's list has it: with where it was left.
+#[derive(Serialize, FromRow)]
+pub struct ListedEpisode {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    episode: Episode,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    progress: ProgressResponse,
+}
+
 #[derive(Serialize)]
 pub struct EpisodesResponse {
     show: ShowDetail,
-    episodes: Vec<Episode>,
+    episodes: Vec<ListedEpisode>,
 }
 
 #[derive(Serialize)]
@@ -313,7 +325,8 @@ fn month_range(year: i32, month: u32) -> Option<(NaiveDate, NaiveDate)> {
     Some((start, end))
 }
 
-/// `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` — the month's episodes.
+/// `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` — the month's
+/// episodes with their play state.
 pub async fn list_episodes(
     State(state): State<AppState>,
     ApiPath((show_id, year, month)): ApiPath<(i32, i32, u32)>,
@@ -323,10 +336,15 @@ pub async fn list_episodes(
         .ok_or_else(|| AppError::unprocessable("year must be 1900-2999 and month 1-12"))?;
     let show = show_detail(&state.pool, show_id).await?;
     let episodes = sqlx::query_as(
-        "SELECT id, aired_on, time_slot, title, s3_key, chapters
-         FROM episodes
-         WHERE show_id = $1 AND aired_on >= $2 AND aired_on < $3 AND deleted = FALSE
-         ORDER BY aired_on, time_slot NULLS LAST",
+        "SELECT e.id, e.aired_on, e.time_slot, e.title, e.s3_key, e.chapters,
+                COALESCE(ps.position_ms, 0) AS position_ms,
+                ps.duration_ms,
+                COALESCE(ps.completed, FALSE) AS completed,
+                ps.last_played_at
+         FROM episodes e
+         LEFT JOIN episode_play_state ps ON ps.episode_id = e.id
+         WHERE e.show_id = $1 AND e.aired_on >= $2 AND e.aired_on < $3 AND e.deleted = FALSE
+         ORDER BY e.aired_on, e.time_slot NULLS LAST",
     )
     .bind(show_id)
     .bind(start)

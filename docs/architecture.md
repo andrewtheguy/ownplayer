@@ -82,7 +82,7 @@ Clients hold the version in one place and move with the server: the desktop clie
 | `POST`/`DELETE /api/v1/shows/{show_id}/favorite` | site | Idempotent favorite toggle; POST 404s for a missing show |
 | `GET /api/v1/shows/{show_id}/recent-episodes?limit=` | site | Latest episodes (default 20, 1–50) with play state |
 | `GET /api/v1/shows/{show_id}/months` | site | (year, month) buckets with counts |
-| `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` | site | Episodes of a month, with chapters |
+| `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` | site | Episodes of a month, with chapters and play state |
 | `GET /api/v1/shows/episodes/{episode_id}` | site | Episode detail with chapters and parent show |
 | `GET /api/v1/shows/episodes/{episode_id}/audio` | site | Audio stream proxy (see below) |
 | `GET /api/v1/shows/episodes/{episode_id}/audio_url` | site | Presigned S3 URL (1h) for direct fetch; 502 if presigning fails |
