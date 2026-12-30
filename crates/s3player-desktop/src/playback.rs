@@ -256,6 +256,12 @@ impl Playback {
         self.load_error.borrow().clone()
     }
 
+    /// [`Self::load_error`] is only that there is no sound device: what is
+    /// loaded is fine, and can be marked completed.
+    pub fn without_sound_device(&self) -> bool {
+        self.load_error.borrow().as_deref() == Some(NO_SOUND_DEVICE)
+    }
+
     fn set_load_error(&self, error: Option<&str>) {
         self.changes
             .replace(&self.load_error, error.map(str::to_owned));
@@ -426,7 +432,7 @@ impl Playback {
                 }
                 self.changes.touch();
                 if is_playing {
-                    if self.load_error().as_deref() == Some(NO_SOUND_DEVICE) {
+                    if self.without_sound_device() {
                         self.set_load_error(None);
                     }
                     self.start_progress_timer();

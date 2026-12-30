@@ -261,9 +261,8 @@ It plays to PipeWire, else to PulseAudio, and straight to ALSA where neither
 runs. It needs no ALSA bridge such as `pipewire-alsa`.
 
 Known limit: a PipeWire that has an input device but no output is still the one
-it plays to, not PulseAudio or ALSA, so Play pauses again after a few seconds,
-and picking another episode in that moment may freeze the app. A desktop with
-`pipewire-pulse` always has an output, if only a dummy one.
+it plays to, not PulseAudio or ALSA, so Play pauses again after a few seconds. A
+desktop with `pipewire-pulse` always has an output, if only a dummy one.
 
 It needs no GPU: without one, OpenGL is Mesa's, in software, which comes with the
 package's dependencies. Where OpenGL does not work at all, the app does not start

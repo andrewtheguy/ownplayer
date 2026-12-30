@@ -11,10 +11,11 @@ use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source, cpal};
 use tokio_util::sync::CancellationToken;
@@ -44,6 +45,10 @@ const OUTPUT_KEPT: Duration = Duration::from_secs(60);
 /// pauses. A Bluetooth headphone takes a moment to become usable after the
 /// system has switched to it.
 const OUTPUT_AWAITED: Duration = Duration::from_secs(5);
+
+/// How long one of those tries waits for the device to open. Opening one that
+/// stalls may never return, and the player must go on without it.
+const OUTPUT_OPENING: Duration = Duration::from_millis(500);
 
 /// The time between two of those tries.
 const OUTPUT_RETRY: Duration = Duration::from_millis(500);
@@ -360,6 +365,25 @@ impl Output {
         })
     }
 
+    /// [`Self::open`] on a thread of its own, which may stall there. An output
+    /// that nobody waits for any more is closed there.
+    fn open_apart(target: &OutputTarget) -> anyhow::Result<Receiver<anyhow::Result<Self>>> {
+        // cpal keeps a COM object of the first thread that uses it, which must
+        // outlive all others (RustAudio/cpal#1302): that is this one.
+        #[cfg(windows)]
+        if matches!(target, OutputTarget::Device) {
+            use rodio::cpal::traits::HostTrait;
+            let _ = cpal::default_host().default_output_device();
+        }
+        let (opened, opening) = sync_channel(1);
+        let target = target.clone();
+        std::thread::Builder::new()
+            .name("audio-open".to_owned())
+            .spawn(move || drop(opened.send(Self::open(&target))))
+            .context("cannot start opening the sound device")?;
+        Ok(opening)
+    }
+
     /// Replace what is played with `source`, paused.
     ///
     /// Each source has a player of its own. The mixer converts a player's sound
@@ -427,6 +451,8 @@ struct Engine {
     target: OutputTarget,
     /// Opened to play, and closed again by [`Self::close_output`].
     output: Option<Output>,
+    /// The output to come, while its device takes long to open.
+    opening: Option<Receiver<anyhow::Result<Output>>>,
     loaded: Option<Loaded>,
 }
 
@@ -435,6 +461,7 @@ impl Engine {
         Self {
             target,
             output: None,
+            opening: None,
             loaded: None,
         }
     }
@@ -483,6 +510,7 @@ impl Engine {
     }
 
     fn unload(&mut self) {
+        self.stop_opening();
         if self.output_lost() {
             self.close_output();
         }
@@ -498,7 +526,7 @@ impl Engine {
             self.close_output();
         }
         if self.output.is_none() {
-            let mut output = Output::open(&self.target)?;
+            let mut output = self.open_output()?;
             if let Some(loaded) = &self.loaded {
                 output.set_source(loaded.source());
             }
@@ -510,7 +538,33 @@ impl Engine {
         Ok(())
     }
 
-    fn pause(&self) {
+    /// Fails when it takes too long. The next call goes on waiting for it.
+    fn open_output(&mut self) -> anyhow::Result<Output> {
+        let opening = match self.opening.take() {
+            Some(opening) => opening,
+            None => Output::open_apart(&self.target)?,
+        };
+        match opening.recv_timeout(OUTPUT_OPENING) {
+            Ok(opened) => opened,
+            Err(RecvTimeoutError::Timeout) => {
+                self.opening = Some(opening);
+                bail!("the sound device is still opening")
+            }
+            Err(RecvTimeoutError::Disconnected) => bail!("cannot open the sound device"),
+        }
+    }
+
+    /// Do without the output that is still opening.
+    fn stop_opening(&mut self) {
+        if let Some(opening) = self.opening.take()
+            && let Ok(Ok(output)) = opening.try_recv()
+        {
+            output.close();
+        }
+    }
+
+    fn pause(&mut self) {
+        self.stop_opening();
         if let Some(player) = self.player() {
             player.pause();
         }
@@ -1391,6 +1445,37 @@ mod tests {
             std::fs::create_dir(&dir).unwrap();
             wait_until(|| player.elapsed_seconds() > 1.1, "the sound").await;
             assert!(player.is_playing());
+        });
+    }
+
+    /// Opening a pipe to write stalls until somebody reads from it.
+    #[cfg(unix)]
+    #[test]
+    fn a_sound_device_that_stalls_when_opened_is_given_up_and_not_used_later() {
+        run(async {
+            let f = Fixture::new();
+            let pipe = f.dir.path().join("pipe");
+            let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.unwrap().success());
+            f.player.with_engine(|engine| {
+                engine.target = OutputTarget::File(pipe.clone());
+            });
+            f.player.output_awaited.set(Duration::from_millis(700));
+            f.player.prepare(&aac(), 1.0, "title", "artist");
+
+            let since = Instant::now();
+            f.player.toggle_playback();
+            assert!(since.elapsed() < Duration::from_millis(900));
+            wait_until(|| !f.player.is_playing(), "the pause").await;
+            assert_eq!(f.events().last(), Some(&PlayerEvent::OutputUnavailable));
+            assert_eq!(f.player.elapsed_seconds(), 1.0);
+
+            // It opens after all, and is closed again: the pipe has an end.
+            let read = tokio::task::spawn_blocking(move || std::fs::read(pipe));
+            let read = tokio::time::timeout(Duration::from_secs(5), read).await;
+            read.expect("the output to close").unwrap().unwrap();
+            assert!(f.player.with_engine(|engine| engine.output.is_none()));
+            assert!(!f.player.is_playing());
         });
     }
 
