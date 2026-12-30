@@ -18,7 +18,13 @@ to see that it depends on every library the app loads
 
 The compiled dependencies are kept for the next build in a Docker volume for each
 suite and architecture, or in the directory DEB_TARGET_DIR (an absolute path),
-which is for one suite and architecture.
+which is for one suite and architecture. With DEB_TARGET_DIR no volume is made at
+all: the crates are downloaded anew.
+
+With DEB_IMAGE_DIR (an absolute path) the image a suite is built in is kept there
+as an archive, for a cache to hold, and not in Docker: it is loaded from there, or
+built and saved when the Dockerfile or stable Rust has changed, and removed after
+the build.
 USAGE
 }
 
@@ -51,6 +57,31 @@ work="$(mktemp -d "$PWD/$OUT_DIR/.build-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 [[ -z "${DEB_TARGET_DIR:-}" ]] || mkdir -p "$DEB_TARGET_DIR"
+[[ -z "${DEB_IMAGE_DIR:-}" ]] || mkdir -p "$DEB_IMAGE_DIR"
+
+# build_image: $name for $arch from $image, or its archive in DEB_IMAGE_DIR.
+build_image() {
+  local rust key archive=""
+  if [[ -n "${DEB_IMAGE_DIR:-}" ]]; then
+    rust="$(curl -fsSL https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256 | cut -c1-64)"
+    key="$({ cat "$LINUX_DIR/Dockerfile"; echo "$image $rust"; } | sha256sum | cut -c1-16)"
+    archive="$DEB_IMAGE_DIR/$name-$key.tar"
+    if [[ -f "$archive" ]]; then
+      echo "loading $name from $archive"
+      docker load -i "$archive"
+      return
+    fi
+  fi
+  docker build \
+    --platform "linux/$arch" \
+    --build-arg "BASE_IMAGE=$image" \
+    --tag "$name" \
+    "$LINUX_DIR"
+  if [[ -n "$archive" ]]; then
+    rm -f "$DEB_IMAGE_DIR/$name-"*.tar
+    docker save -o "$archive" "$name"
+  fi
+}
 
 # Only what the build needs: not .env, for one, which the dependencies' build
 # scripts could read.
@@ -68,22 +99,23 @@ for suite in "${SUITES[@]}"; do
   for arch in "${ARCHES[@]}"; do
     name="s3player-desktop-deb-$suite-$arch"
     deb="s3player-desktop-client-$suite-$arch.deb"
-    docker build \
-      --platform "linux/$arch" \
-      --build-arg "BASE_IMAGE=$image" \
-      --tag "$name" \
-      "$LINUX_DIR"
+    build_image
+    if [[ -n "${DEB_TARGET_DIR:-}" ]]; then
+      caches=(--volume "$DEB_TARGET_DIR:/build/target")
+    else
+      caches=(--volume "$name-target:/build/target" --volume "$name-registry:/usr/local/cargo/registry")
+    fi
     docker run --rm --platform "linux/$arch" \
       "${sources[@]}" \
       --volume "$PWD/$LINUX_DIR/build-deb.sh:/build-deb.sh:ro" \
-      --volume "${DEB_TARGET_DIR:-$name-target}:/build/target" \
-      --volume "$name-registry:/usr/local/cargo/registry" \
+      "${caches[@]}" \
       --volume "$work:/out" \
       "$name" /build-deb.sh "$deb"
     docker run --rm --platform "linux/$arch" \
       --volume "$PWD/$LINUX_DIR/check-deb.sh:/check-deb.sh:ro" \
       --volume "$work/$deb:/out/$deb:ro" \
       "$image" /check-deb.sh
+    [[ -z "${DEB_IMAGE_DIR:-}" ]] || docker rmi "$name"
     mv "$work/$deb" "$OUT_DIR/$deb"
     echo "built $OUT_DIR/$deb"
   done

@@ -8,7 +8,7 @@ default-members = ["crates/s3player-core", "crates/s3player-server"]
 # The release's version: of the server and of the desktop client, which are
 # released together (.github/workflows/release.yml reads it here).
 [workspace.package]
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 
 # What more than one crate uses, so that they stay on one version of it. The
