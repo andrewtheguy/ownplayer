@@ -236,6 +236,30 @@ impl Fixture {
         controller
     }
 
+    fn downloads(&self) -> usize {
+        self.server.calls_to("GET", "/audio").len()
+    }
+
+    /// A controller that was playing episode A when another device took over.
+    async fn interrupted_controller(&self) -> Rc<Playback> {
+        let controller = self.controller(true);
+        controller.play(track_a());
+        wait_until(|| self.player.is_playing(), "playback to start").await;
+        controller.auth().set_player_session_token(None);
+        assert!(controller.starts_on_claim());
+        assert!(!self.player.is_playing());
+        controller
+    }
+
+    /// A controller with episode A loaded, which was paused here when another
+    /// device took over.
+    async fn displaced_controller(&self) -> Rc<Playback> {
+        let controller = self.paused_controller().await;
+        controller.auth().set_player_session_token(None);
+        assert_eq!(controller.session_state(), SessionState::Displaced);
+        controller
+    }
+
     fn progress_posts(&self, episode_id: i64) -> Vec<Value> {
         self.server
             .calls_to("POST", &format!("/player/episodes/{episode_id}/progress"))
@@ -281,29 +305,171 @@ fn playing_downloads_the_episode_and_starts_at_the_saved_position() {
 }
 
 #[test]
-fn without_the_session_the_episode_is_prepared_but_not_played_until_it_is_claimed() {
+fn without_the_session_nothing_is_downloaded_or_played_until_it_is_claimed() {
     run(async {
         let f = Fixture::new();
         let controller = f.controller(false);
 
         controller.play(track_a());
-        wait_until(
-            || controller.phase() == PlaybackPhase::Ready,
-            "the episode to be ready",
-        )
-        .await;
-        assert!(!f.player.is_playing());
+        wait_until(|| controller.starts_on_claim(), "the start to wait").await;
+        pause(150).await;
+        assert_eq!(controller.current_track(), Some(track_a()));
+        assert!(controller.is_expanded());
+        assert_eq!(controller.phase(), PlaybackPhase::Idle);
         assert_eq!(controller.session_state(), SessionState::Inactive);
+        assert_eq!(f.downloads(), 0);
+        assert!(!f.player.has_loaded_audio());
 
-        controller.request_activate();
+        controller.request_claim();
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(controller.session_state(), SessionState::Active);
         assert_eq!(
             controller.auth().player_session_token().as_deref(),
             Some("p1")
         );
-        // The claim is the server's word: the start after it does not ask again.
-        assert_eq!(f.validations(), 0);
+        assert_eq!(f.downloads(), 1);
+        assert_eq!(f.player.elapsed.get(), 30.0);
+        assert!(!controller.starts_on_claim());
+    });
+}
+
+#[test]
+fn taking_over_after_a_launch_neither_downloads_nor_plays_what_was_left_there() {
+    run(async {
+        let f = Fixture::new();
+        played_to_45_seconds(&f).await;
+        let downloads = f.downloads();
+        // Another device played on, and this one's file is gone.
+        std::fs::remove_dir_all(f.file("episodes")).unwrap();
+        f.settings.set(keys::PLAYER_SESSION_TOKEN, None);
+        *f.script.saved_progress.borrow_mut() =
+            r#"{"position_ms":90000,"duration_ms":120000,"completed":false,"last_played_at":null}"#
+                .to_owned();
+        let controller = f.controller(false);
+        assert_eq!(controller.current_track(), Some(track_a()));
+        assert!(!controller.starts_on_claim());
+
+        controller.request_claim();
+        wait_until(
+            || controller.snapshot_resume_seconds() == Some(90.0),
+            "the other device's position",
+        )
+        .await;
+        pause(150).await;
+        assert_eq!(controller.session_state(), SessionState::Active);
+        assert_eq!(f.downloads(), downloads);
+        assert!(!f.player.is_playing());
+
+        controller.resume_from_snapshot();
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.player.elapsed.get(), 90.0);
+    });
+}
+
+#[test]
+fn taking_over_what_was_paused_here_leaves_it_paused_at_the_new_position() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.displaced_controller().await;
+        *f.script.saved_progress.borrow_mut() =
+            r#"{"position_ms":90000,"duration_ms":120000,"completed":false,"last_played_at":null}"#
+                .to_owned();
+
+        controller.request_claim();
+
+        wait_until(|| f.player.elapsed.get() == 90.0, "the new position").await;
+        pause(150).await;
+        assert_eq!(controller.session_state(), SessionState::Active);
+        assert!(!f.player.is_playing());
+    });
+}
+
+#[test]
+fn an_episode_is_not_downloaded_on_a_session_another_device_took() {
+    run(async {
+        let f = Fixture::new();
+        f.script.validate_status.set(409);
+        // What was last heard is that the session is this app's.
+        let controller = f.controller(true);
+
+        controller.play(track_a());
+        wait_until(
+            || controller.session_state() == SessionState::Displaced,
+            "the displacement",
+        )
+        .await;
+        pause(150).await;
+        assert_eq!(f.downloads(), 0);
+        assert_eq!(controller.phase(), PlaybackPhase::Idle);
+
+        f.script.validate_status.set(200);
+        controller.request_claim();
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        assert_eq!(f.downloads(), 1);
+    });
+}
+
+#[test]
+fn losing_the_session_stops_a_download() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        let release = f.hold(None, "/audio");
+        controller.play(track_a());
+        wait_until(|| f.downloads() == 1, "the download").await;
+
+        controller.auth().set_player_session_token(None);
+        assert_eq!(controller.phase(), PlaybackPhase::Idle);
+        release.open();
+        pause(150).await;
+        assert_eq!(controller.session_state(), SessionState::Displaced);
+        assert!(!f.player.has_loaded_audio());
+
+        // It was asked for: it goes on when the session is taken back.
+        controller.request_claim();
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+    });
+}
+
+#[test]
+fn an_episode_picked_while_the_session_is_claimed_starts_with_it() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(false);
+        let release = f.hold(None, "/session/claim");
+        controller.request_claim();
+        wait_until(
+            || !f.server.calls_to("POST", "/session/claim").is_empty(),
+            "the claim",
+        )
+        .await;
+
+        controller.play(track_a());
+        pause(150).await;
+        assert_eq!(controller.session_state(), SessionState::Activating);
+        assert_eq!(f.downloads(), 0);
+        release.open();
+
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+    });
+}
+
+#[test]
+fn a_pause_from_the_media_keys_withdraws_a_start_waiting_for_the_session() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.interrupted_controller().await;
+
+        f.player.remote_pause();
+        controller.request_claim();
+
+        wait_until(
+            || controller.session_state() == SessionState::Active,
+            "the session",
+        )
+        .await;
+        pause(150).await;
+        assert!(!f.player.is_playing());
     });
 }
 
@@ -314,14 +480,15 @@ fn every_other_start_asks_the_server_first() {
         let controller = f.controller(true);
         controller.play(track_a());
         wait_until(|| f.player.is_playing(), "playback to start").await;
-        assert_eq!(f.validations(), 1);
+        // Before the download, and again once it is there.
+        assert_eq!(f.validations(), 2);
 
         controller.toggle_playback();
         controller.toggle_playback();
         wait_until(|| f.player.is_playing(), "playback to resume").await;
-        assert_eq!(f.validations(), 2);
+        assert_eq!(f.validations(), 3);
         let validations = f.server.calls_to("POST", "/session/validate");
-        assert_eq!(validations[1].player_session.as_deref(), Some("p1"));
+        assert_eq!(validations[2].player_session.as_deref(), Some("p1"));
     });
 }
 
@@ -524,7 +691,7 @@ fn a_save_refused_with_409_means_another_device_took_over() {
         *f.script.saved_progress.borrow_mut() =
             r#"{"position_ms":90000,"duration_ms":120000,"completed":false,"last_played_at":null}"#
                 .to_owned();
-        controller.request_take_over();
+        controller.request_claim();
         wait_until(|| f.player.is_playing(), "playback to resume").await;
         assert_eq!(f.player.elapsed.get(), 90.0);
         assert_eq!(controller.session_state(), SessionState::Active);
@@ -729,7 +896,10 @@ fn offline_with_the_file_on_disk_plays_from_the_snapshot() {
         f.script.offline.set(true);
         f.settings.set(keys::PLAYER_SESSION_TOKEN, None);
         let controller = f.controller(false);
-        controller.request_activate();
+        controller.request_claim();
+        wait_until(|| controller.is_offline(), "the claim to find no network").await;
+        assert!(!f.player.is_playing());
+        controller.resume_from_snapshot();
 
         wait_until(|| f.player.is_playing(), "offline playback").await;
         assert!(controller.is_offline());
@@ -741,11 +911,8 @@ fn offline_with_the_file_on_disk_plays_from_the_snapshot() {
         f.script.offline.set(false);
         controller.play(track_b());
         wait_until(
-            || {
-                controller.phase() == PlaybackPhase::Ready
-                    && controller.current_track() == Some(track_b())
-            },
-            "the other episode to be ready",
+            || controller.starts_on_claim() && controller.current_track() == Some(track_b()),
+            "the other episode to wait",
         )
         .await;
         assert_eq!(controller.session_state(), SessionState::Inactive);
@@ -761,7 +928,9 @@ fn going_back_offline_to_where_playback_started_is_kept() {
         f.script.offline.set(true);
         f.settings.set(keys::PLAYER_SESSION_TOKEN, None);
         let controller = f.controller(false);
-        controller.request_activate();
+        controller.resume_from_snapshot();
+        wait_until(|| controller.starts_on_claim(), "the start to wait").await;
+        controller.request_claim();
         wait_until(|| f.player.is_playing(), "offline playback").await;
 
         controller.seek_to_milliseconds(77_000);
@@ -784,20 +953,27 @@ fn an_offline_start_ends_when_the_server_answers_before_it_plays() {
         f.script.claim_offline.set(true);
         f.settings.set(keys::PLAYER_SESSION_TOKEN, None);
         let controller = f.controller(false);
-        controller.request_activate();
+        controller.resume_from_snapshot();
+        wait_until(|| controller.starts_on_claim(), "the start to wait").await;
+        let asked = f.server.calls_to("GET", "/progress").len();
+        controller.request_claim();
 
         wait_until(
-            || controller.phase() == PlaybackPhase::Ready,
-            "the episode to be ready",
+            || {
+                f.server.calls_to("GET", "/progress").len() > asked
+                    && controller.session_state() == SessionState::Inactive
+            },
+            "the server's answer",
         )
         .await;
-        assert_eq!(controller.session_state(), SessionState::Inactive);
+        pause(150).await;
+        assert!(controller.starts_on_claim());
         assert!(!controller.is_offline());
         assert!(!f.player.is_playing());
         assert_eq!(controller.pending_progress_count(), 0);
 
         f.script.claim_offline.set(false);
-        controller.request_activate();
+        controller.request_claim();
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(
             controller.auth().player_session_token().as_deref(),
@@ -880,7 +1056,7 @@ fn a_session_claim_answered_after_sign_out_leaves_nothing_behind() {
         let release = f.hold(None, "/session/claim");
 
         let claiming = controller.clone();
-        let claim = tokio::task::spawn_local(async move { claiming.claim_session().await });
+        let claim = tokio::task::spawn_local(async move { claiming.claim().await });
         wait_until(
             || !f.server.calls_to("POST", "/session/claim").is_empty(),
             "the claim",
@@ -901,17 +1077,11 @@ fn a_session_claim_answered_after_sign_out_leaves_nothing_behind() {
 fn a_session_lost_while_the_position_is_fetched_after_a_claim_starts_nothing() {
     run(async {
         let f = Fixture::new();
-        let controller = f.controller(false);
-        controller.play(track_a());
-        wait_until(
-            || controller.phase() == PlaybackPhase::Ready,
-            "the episode to be ready",
-        )
-        .await;
+        let controller = f.interrupted_controller().await;
         let fetches = f.server.calls_to("GET", "/progress").len();
         let release = f.hold(Some("GET"), "/progress");
 
-        controller.request_activate();
+        controller.request_claim();
         wait_until(
             || f.server.calls_to("GET", "/progress").len() == fetches + 1,
             "the position to be asked for",
@@ -1109,21 +1279,17 @@ fn a_save_still_waiting_at_sign_out_is_dropped() {
 }
 
 #[test]
-fn a_position_queued_offline_is_sent_when_a_prepared_episode_is_claimed() {
+fn a_position_queued_offline_is_sent_when_a_waiting_episode_is_claimed() {
     run(async {
         let f = Fixture::new();
         f.script.server_keeps_progress.set(true);
         queue_100_seconds(&f);
         let controller = f.controller(false);
         controller.play(track_a());
-        wait_until(
-            || controller.phase() == PlaybackPhase::Ready,
-            "the episode to be ready",
-        )
-        .await;
+        wait_until(|| controller.starts_on_claim(), "the start to wait").await;
         assert_eq!(controller.pending_progress_count(), 1);
 
-        controller.request_activate();
+        controller.request_claim();
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(f.player.elapsed.get(), 100.0);
@@ -1164,17 +1330,11 @@ fn a_queued_position_that_cannot_be_sent_is_where_the_episode_starts() {
 fn a_queued_position_that_cannot_be_sent_after_a_claim_is_where_the_episode_starts() {
     run(async {
         let f = Fixture::new();
-        let controller = f.controller(false);
-        controller.play(track_a());
-        wait_until(
-            || controller.phase() == PlaybackPhase::Ready,
-            "the episode to be ready",
-        )
-        .await;
+        let controller = f.interrupted_controller().await;
         controller.enqueue_pending_progress(TrackId::Episode(7), 100_000, Some(120_000), false);
         f.script.progress_post_status.set(500);
 
-        controller.request_activate();
+        controller.request_claim();
 
         wait_until(|| f.player.is_playing(), "playback to start").await;
         assert_eq!(f.player.elapsed.get(), 100.0);

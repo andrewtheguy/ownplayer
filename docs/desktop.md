@@ -159,6 +159,14 @@ One system, so that a screen added later looks like the others:
   page between the top bar and the bar, not a screen of its own: it adds the
   chapters, their scrubber and their summaries, and has no play button. Back
   or Escape leaves it for the page under it.
+- **Take over first.** Nothing is downloaded or played while another device
+  may hold the player session. An episode picked without the session is only
+  shown, and before a download the server is asked whether a session stored
+  here still stands. Taking over plays only what the user had asked for: what
+  was picked, or was playing when another device took over. What the last run
+  left in the bar, or was paused, stays as it is. The button says which it
+  will be ("Take over", "Take over and play", "Start playback"); the rule is
+  `Playback::starts_on_claim`.
 - **One track, shown one way.** An episode's page and Now playing show a
   track with the same parts (`ui/track.slint`): `TrackHeader` (station, name,
   title, when it aired, and its marks), `ChapterList` and `Summaries`. The
@@ -183,7 +191,7 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 |---|---|
 | Ctrl+P | Play or pause, on any page |
 | Ctrl+Right, Ctrl+Left | Forward 30 s, back 15 s, on any page |
-| Ctrl+T | Take over or start playback on this device |
+| Ctrl+T | Take over playback on this device, as the bar's button says |
 | Ctrl+E, Escape | Open or close Now playing; Escape closes it, or a dialog |
 | Ctrl+], Ctrl+[ | Next, previous chapter, on Now playing |
 | Ctrl+K | Mark as completed |

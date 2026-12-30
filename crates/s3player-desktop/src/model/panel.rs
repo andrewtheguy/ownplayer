@@ -268,19 +268,14 @@ impl Panel {
         }
     }
 
-    /// Claim playback for this device. With a track loaded it then plays,
-    /// from where the other device left it; with none there is only the
-    /// session to take.
+    /// Claim playback for this device. It plays only what the user had asked
+    /// for, which the button says.
     pub fn claim(&self) {
-        let loaded = self.playback.current_track_id().is_some();
-        match self.playback.session_state() {
-            SessionState::Displaced if loaded => self.playback.request_take_over(),
-            SessionState::Inactive if loaded => self.playback.request_activate(),
-            SessionState::Displaced | SessionState::Inactive => {
-                let playback = self.playback.clone();
-                start(async move { playback.claim_session().await });
-            }
-            SessionState::Activating | SessionState::Active => {}
+        if matches!(
+            self.playback.session_state(),
+            SessionState::Displaced | SessionState::Inactive
+        ) {
+            self.playback.request_claim();
         }
     }
 
@@ -326,12 +321,11 @@ impl Panel {
                 SessionState::Active => Controls::Transport,
             }
         };
-        // Taking it from another device, or with nothing to play, is a
-        // take-over; starting what is loaded here is a start.
-        t.claim_text = if state == SessionState::Displaced || track.is_none() {
-            "Take over"
-        } else {
-            "Start playback"
+        // The button says whether anything plays once it is pressed.
+        t.claim_text = match (playback.starts_on_claim(), state) {
+            (false, _) => "Take over",
+            (true, SessionState::Displaced) => "Take over and play",
+            (true, _) => "Start playback",
         }
         .into();
         t.download_text = if downloading {
@@ -523,7 +517,12 @@ impl Panel {
                     true,
                 ),
                 SessionState::Inactive => (
-                    "Start playback claims playback on this device.".to_owned(),
+                    if playback.starts_on_claim() {
+                        "Start playback claims playback on this device."
+                    } else {
+                        "Take over to listen on this device."
+                    }
+                    .to_owned(),
                     false,
                     false,
                 ),

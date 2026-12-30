@@ -815,6 +815,44 @@ fn playing_an_episode_opens_the_player_which_follows_and_scrubs_by_chapter() {
 }
 
 #[test]
+fn playing_without_the_session_downloads_nothing_and_the_bar_says_what_claiming_does() {
+    run(async {
+        let f = Fixture::new(true, false);
+        assert_eq!(f.home().await.transport.claim_text, "Take over");
+        f.open_episode().await;
+
+        f.act(Action::PlayEpisode);
+        let view = f
+            .until("the way to start it", |view| {
+                view.transport.claim_text == "Start playback"
+            })
+            .await;
+        assert_eq!(view.transport.controls, Controls::Claim);
+        assert!(view.transport.has_track && view.player.expanded);
+        assert!(view.player.status.starts_with("Start playback"));
+        assert!(f.server.calls_to("GET", "/audio").is_empty());
+
+        f.act(Action::TakeOver);
+        f.until("the transport", |view| view.transport.play_label == "Pause")
+            .await;
+
+        // Paused here and then taken: taking it back leaves it paused.
+        f.act(Action::TogglePlayback);
+        f.auth.set_player_session_token(None);
+        assert_eq!(f.view().transport.claim_text, "Take over");
+        f.act(Action::TakeOver);
+        let view = f
+            .until("the transport", |view| {
+                view.transport.controls == Controls::Transport
+            })
+            .await;
+        assert_eq!(view.transport.play_label, "Play");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!f.player.is_playing());
+    });
+}
+
+#[test]
 fn what_plays_is_marked_only_while_this_device_holds_the_session() {
     run(async {
         let f = Fixture::new(true, true);
@@ -844,7 +882,7 @@ fn what_plays_is_marked_only_while_this_device_holds_the_session() {
         assert!(!view.in_progress[0].playing_here);
         // The bar offers to take it back, and the page says why it is silent.
         assert_eq!(view.transport.controls, Controls::Claim);
-        assert_eq!(view.transport.claim_text, "Take over");
+        assert_eq!(view.transport.claim_text, "Take over and play");
         assert!(view.player.status.starts_with("Another device is playing"));
         assert!(view.player.status_warning);
         assert!(!view.player.live);
