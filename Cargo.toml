@@ -19,6 +19,7 @@ default-members = ["crates/s3player-core", "crates/s3player-server"]
 [workspace.package]
 version = "0.2.10"
 edition = "2024"
+license = "MIT"
 
 # What more than one crate uses, so that they stay on one version of it. The
 # features each needs are in its own Cargo.toml.

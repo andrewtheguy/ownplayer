@@ -238,3 +238,7 @@ clients; see `docs/architecture.md`.
   before the end) and *Recently Completed* (history). Each is hidden when
   empty. The stations are on their own page (`/stations`), linked from the
   header.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
