@@ -17,7 +17,7 @@ default-members = ["crates/s3player-core", "crates/s3player-server"]
 # released together (.github/workflows/release.yml reads it here). The other
 # crates stay at 0.0.0: a new version builds again every crate that carries it.
 [workspace.package]
-version = "0.2.9"
+version = "0.2.10"
 edition = "2024"
 
 # What more than one crate uses, so that they stay on one version of it. The
