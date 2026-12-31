@@ -1,0 +1,223 @@
+// The screens in front of the browse pages: sign-in, waiting, and failure.
+
+import { LineEdit, Palette, Spinner, ScrollView } from "std-widgets.slint";
+import { Action, Bridge, Fields, State } from "state.slint";
+import { Colors, Icons, Space, Type } from "theme.slint";
+import { AppButton, Muted, Segmented } from "widgets.slint";
+
+component FieldLabel inherits Text {
+    font-size: Type.caption;
+    font-weight: 600;
+    color: Palette.foreground;
+}
+
+export component LoginScreen inherits Rectangle {
+    ScrollView {
+        content-width: self.visible-width;
+        content-height: Math.max(self.visible-height, form.preferred-height + 48px);
+        form := VerticalLayout {
+            x: (parent.content-width - self.width) / 2;
+            y: Math.max(24px, (parent.content-height - self.preferred-height) / 2);
+            width: Math.min(488px, parent.content-width - 48px);
+            height: self.preferred-height;
+            spacing: Space.m;
+
+            Text {
+                text: "OwnPlayer";
+                font-size: Type.display;
+                font-weight: 700;
+                accessible-role: AccessibleRole.text;
+            }
+
+            Muted {
+                text: State.login.subtitle;
+                font-size: Type.body;
+                wrap: word-wrap;
+            }
+
+            Segmented {
+                accessible-role: groupbox;
+                accessible-label: "Connection";
+                choices: [
+                    { id: "LoginModeUrl", text: "API URL" },
+                    { id: "LoginModeP2P", text: "P2P (experimental)" },
+                ];
+                current: State.login.p2p ? 1 : 0;
+                enabled: !State.login.busy;
+                chosen(index) => {
+                    Bridge.act(index == 1 ? Action.mode-p2p : Action.mode-url, 0, "", 0);
+                }
+            }
+
+            if !State.login.p2p: VerticalLayout {
+                spacing: Space.xs;
+                FieldLabel {
+                    text: "Host";
+                }
+
+                host := LineEdit {
+                    placeholder-text: "https://ownplayer.example.com";
+                    accessible-label: "Host";
+                    accessible-id: "LoginHost";
+                    text <=> Fields.host;
+                    edited(text) => {
+                        Bridge.act(Action.host-edited, 0, text, 0);
+                    }
+                    accepted => {
+                        Bridge.act(Action.login, 0, "", 0);
+                    }
+                }
+            }
+            if State.login.p2p: VerticalLayout {
+                spacing: Space.xs;
+                FieldLabel {
+                    text: "Server endpoint ID";
+                }
+
+                server-id := LineEdit {
+                    placeholder-text: "64 letters and digits";
+                    accessible-label: "Server endpoint ID";
+                    accessible-id: "LoginServerId";
+                    text <=> Fields.server-id;
+                    edited(text) => {
+                        Bridge.act(Action.server-id-edited, 0, text, 0);
+                    }
+                    accepted => {
+                        Bridge.act(Action.login, 0, "", 0);
+                    }
+                }
+
+                Muted {
+                    text: "The server logs it at startup when it runs with P2P enabled. No server URL is needed.";
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                spacing: Space.xs;
+                FieldLabel {
+                    text: "Password";
+                }
+
+                LineEdit {
+                    input-type: password;
+                    accessible-label: "Password";
+                    accessible-id: "LoginPassword";
+                    text <=> Fields.password;
+                    edited(text) => {
+                        Bridge.act(Action.password-edited, 0, text, 0);
+                    }
+                    accepted => {
+                        Bridge.act(Action.login, 0, "", 0);
+                    }
+                }
+            }
+
+            if State.login.error != "": Text {
+                text: State.login.error;
+                color: Colors.error;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "LoginError";
+            }
+            HorizontalLayout {
+                spacing: Space.s;
+                if State.login.busy: Spinner {
+                    indeterminate: true;
+                    width: 24px;
+                    height: 24px;
+                }
+                AppButton {
+                    text: State.login.submit-text;
+                    label: "Sign in";
+                    accessible-id: "LoginSubmit";
+                    primary: true;
+                    enabled: !State.login.busy;
+                    horizontal-stretch: 1;
+                    min-height: 36px;
+                    clicked => {
+                        Bridge.act(Action.login, 0, "", 0);
+                    }
+                }
+            }
+
+            Muted {
+                text: State.login.version;
+                horizontal-alignment: center;
+                accessible-role: AccessibleRole.text;
+                accessible-id: "LoginVersion";
+            }
+        }
+    }
+}
+
+// Waiting for something (no title), or a failure with a way on.
+export component GateScreen inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: Math.min(480px, root.width - 48px);
+                spacing: Space.m;
+                alignment: center;
+                if State.gate.title == "": HorizontalLayout {
+                    alignment: center;
+                    Spinner {
+                        indeterminate: true;
+                        width: 40px;
+                        height: 40px;
+                    }
+                }
+                if State.gate.title != "": HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.warning;
+                        colorize: Colors.warning;
+                        width: 36px;
+                        height: 36px;
+                    }
+                }
+                if State.gate.title != "": Text {
+                    text: State.gate.title;
+                    font-size: Type.heading;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: "GateTitle";
+                }
+                Muted {
+                    text: State.gate.message;
+                    font-size: Type.body;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
+                    accessible-id: "GateMessage";
+                }
+
+                if State.gate.title != "": HorizontalLayout {
+                    alignment: center;
+                    spacing: Space.s;
+                    AppButton {
+                        text: "Retry";
+                        icon: Icons.refresh;
+                        has-icon: true;
+                        primary: true;
+                        accessible-id: "GateRetry";
+                        clicked => {
+                            Bridge.act(Action.gate-retry, 0, "", 0);
+                        }
+                    }
+
+                    AppButton {
+                        text: State.gate.secondary;
+                        accessible-id: State.gate.secondary-id;
+                        clicked => {
+                            Bridge.act(Action.gate-secondary, 0, "", 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

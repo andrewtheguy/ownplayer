@@ -36,11 +36,11 @@ jobs:
         run: gha-cargo-cache restore ci-desktop-macos
 
       - name: Lint (clippy)
-        run: cargo clippy --locked -p 's3player-desktop*' --all-targets --features test-driver -- -D warnings
+        run: cargo clippy --locked -p 'ownplayer-desktop*' --all-targets --features test-driver -- -D warnings
 
       # Includes the window's own test, which needs no display.
       - name: Test
-        run: cargo test --locked -p 's3player-desktop*'
+        run: cargo test --locked -p 'ownplayer-desktop*'
 
       - name: Save the cargo target dir (self-hosted runner, restic)
         if: success() && runner.environment == 'self-hosted'

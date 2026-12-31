@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OwnPlayer
+GenericName=Radio Recordings Player
+Comment=Play the radio recordings of an OwnPlayer server
+Exec=ownplayer-desktop
+Icon=ownplayer
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=radio;recordings;episodes;
+StartupWMClass=ownplayer
+SingleMainWindow=true

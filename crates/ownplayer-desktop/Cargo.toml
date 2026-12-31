@@ -1,0 +1,104 @@
+[package]
+name = "ownplayer-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The OwnPlayer desktop client (macOS, Windows, Linux)"
+
+# What `cargo packager` makes of it: build-macos-dmg.sh, and the .msi of
+# .github/workflows/release.yml.
+[package.metadata.packager]
+product-name = "OwnPlayer"
+identifier = "andrewtheguy.ownplayer.desktop"
+icons = ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
+
+[package.metadata.packager.wix]
+fragment-paths = ["windows/vc-runtime.wxs"]
+custom-action-refs = ["OpenVcRuntimeDownload"]
+
+# The Debian package, which build-linux-debs.sh makes with cargo-deb.
+[package.metadata.deb]
+name = "ownplayer-desktop"
+maintainer = "Andrew Chen <hello@andrewtheguy.com>"
+extended-description = """The desktop player for the radio recordings of an OwnPlayer server, which it
+reaches by URL or peer to peer. It resumes each episode where any of the
+server's players left it."""
+section = "sound"
+priority = "optional"
+# $auto names what the binary links. The rest are libraries it loads by name,
+# which $auto cannot see: when it opens its window, on X11 or on Wayland, and
+# D-Bus for the dialog to choose files. The Dockerfile's `check` stage stops a
+# build that loads one not named here. And the certificates it checks servers
+# by: with none it cannot start.
+depends = """$auto, ca-certificates, libdbus-1-3, libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, \
+libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"""
+# What it uses of the desktop, installed by default but not required: the
+# keyring its sign-in is kept in, a font for the shows' Chinese names, and what
+# shows the dialog to choose files.
+recommends = """gnome-keyring | org.freedesktop.secrets, fonts-noto-cjk | fonts-wqy-microhei, \
+xdg-desktop-portal | zenity"""
+assets = [
+    ["target/release/ownplayer-desktop", "usr/bin/", "755"],
+    ["linux/ownplayer.desktop", "usr/share/applications/", "644"],
+    ["../ownplayer-desktop-window/ui/icons/window.png", "usr/share/icons/hicolor/256x256/apps/ownplayer.png", "644"],
+]
+
+[features]
+# Lets the end-to-end scenario scripts (scripts/desktop) drive the window:
+# src/test_driver.rs. Never in a release.
+test-driver = ["dep:serde", "dep:serde_json", "ownplayer-desktop-window/test-driver"]
+
+[dependencies]
+ownplayer-desktop-audio.workspace = true
+ownplayer-desktop-base.workspace = true
+ownplayer-desktop-client.workspace = true
+ownplayer-desktop-window.workspace = true
+anyhow.workspace = true
+slint.workspace = true
+# The system's dialog to choose files. On Linux it is the desktop portal's, over
+# a libdbus loaded by name, or zenity's where there is no portal.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+tokio = { workspace = true, features = ["sync", "time", "fs"] }
+tokio-util.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+log.workspace = true
+env_filter = "2"
+dirs = "6"
+rand.workspace = true
+base64 = "0.22"
+sha2.workspace = true
+interprocess = "2.4"
+# Seals the secrets of the settings file under the "OwnPlayer Safe Storage"
+# keychain master key (see secrets.rs).
+aes-gcm = "0.11"
+keyring-core = "1"
+# The requests of the test driver.
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+# What the system asks the app outside its window: src/macos.rs. The versions
+# that Slint uses.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSOperation", "NSString"] }
+
+[target.'cfg(windows)'.dependencies]
+# The window's handle, for the system's media controls.
+raw-window-handle = "0.6"
+# The messages of src/windows.rs. The version that Slint and cpal use.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-native-keyring-store = "1"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+
+[dev-dependencies]
+ownplayer-desktop-client = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+urlencoding.workspace = true

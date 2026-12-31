@@ -24,7 +24,7 @@ function renderRefusal(root: HTMLElement): void {
     'fixed inset-0 flex flex-col items-center justify-center gap-2 p-8 text-center'
   const heading = document.createElement('h1')
   heading.className = 'text-xl font-semibold'
-  heading.textContent = 's3player needs a secure connection'
+  heading.textContent = 'OwnPlayer needs a secure connection'
   const why = document.createElement('p')
   why.className = 'max-w-md text-muted-foreground'
   why.textContent =

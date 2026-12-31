@@ -58,8 +58,8 @@ cleanup() {
 trap cleanup EXIT
 
 info "building the app"
-cargo build -p s3player-desktop --features test-driver
-app="${CARGO_TARGET_DIR:-${project_root}/target}/debug/s3player-desktop"
+cargo build -p ownplayer-desktop --features test-driver
+app="${CARGO_TARGET_DIR:-${project_root}/target}/debug/ownplayer-desktop"
 
 mkdir -p "$out"
 info "starting the dev stack on port ${port}"

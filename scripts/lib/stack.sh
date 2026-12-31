@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 #
 # Sourced by scripts/e2e.sh and scripts/dev-stack.sh: a Silo S3 server and a
-# throwaway Postgres to run the real `s3player` binary against.
+# throwaway Postgres to run the real `ownplayer` binary against.
 #
 # Silo (https://github.com/pgsty/silo) is a MinIO fork: one binary, a data
 # directory, and root credentials in the environment. Its configuration and

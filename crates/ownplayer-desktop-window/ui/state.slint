@@ -1,0 +1,414 @@
+// What the screens show, and what they ask for. The app's own thread makes
+// the values and takes the requests (src/model.rs of ownplayer-desktop); nothing
+// is decided here.
+
+export enum Screen { login, waiting, failure, main }
+
+export enum Page { home, stations, shows, months, episodes, recent, episode, uploads }
+
+// The parts of the app the sidebar leads to. `none` while the Now playing
+// page is shown: it belongs to none of them.
+export enum Section { none, home, stations, uploads }
+
+export enum LoadPhase { loading, failed, empty, ready }
+
+// Everything a control can ask for. `index`, `text` and `value` of
+// `Bridge.act` carry what the request is about, where it needs it.
+export enum Action {
+    // Sign-in. `text` is the field's content.
+    mode-url,
+    mode-p2p,
+    host-edited,
+    server-id-edited,
+    password-edited,
+    login,
+    gate-retry,
+    gate-secondary,
+    // Browsing. `index` is the row, the card or the crumb.
+    back,
+    home,
+    open-stations,
+    open-crumb,
+    refresh,
+    open-row,
+    toggle-favorite,
+    open-favorite,
+    open-in-progress,
+    open-completed,
+    remove-in-progress,
+    retry-rails,
+    retry-page,
+    retry-summaries,
+    // The episode page.
+    play-episode,
+    mark-episode-completed,
+    // The uploads page. `index` is the row, or the number of a file being
+    // sent.
+    open-uploads,
+    choose-uploads,
+    dismiss-sending,
+    ask-delete-upload,
+    // The player bar and the Now playing page.
+    expand,
+    collapse,
+    // Claim playback for this device.
+    take-over,
+    cancel-download,
+    toggle-playback,
+    skip-back,
+    skip-forward,
+    replay,
+    mark-completed,
+    show-track-details,
+    previous-chapter,
+    next-chapter,
+    // `value` is the slider's.
+    scrub-start,
+    scrub-commit,
+    seek-progress,
+    seek-chapter,
+    // Dialogs.
+    open-status,
+    ask-sign-out,
+    // The window is asked to close while files are being sent.
+    ask-quit,
+    dialog-primary,
+    dialog-secondary,
+    dialog-close,
+    status-refresh,
+    status-refresh-server,
+    status-refresh-progress,
+    status-refresh-connection,
+}
+
+export global Bridge {
+    callback act(action: Action, index: int, text: string, value: float);
+}
+
+export struct LoginState {
+    p2p: bool,
+    subtitle: string,
+    error: string,
+    busy: bool,
+    submit-text: string,
+    version: string,
+}
+
+// The waiting and the failure screens. A waiting screen has no title.
+export struct GateState {
+    title: string,
+    message: string,
+    secondary: string,
+    secondary-id: string,
+}
+
+export struct HeaderState {
+    // What the page is called.
+    title: string,
+    section: Section,
+    can-go-back: bool,
+    refreshing: bool,
+    has-uploads: bool,
+}
+
+// A page under the one shown, in the top bar: a way back to it.
+export struct CrumbState {
+    id: string,
+    text: string,
+}
+
+// A part of a page that is loaded on its own.
+export struct SectionState {
+    phase: LoadPhase,
+    // The error, or what to say when there is nothing.
+    message: string,
+}
+
+// A row of a list page: a station, a show, a month, an episode, an upload.
+export struct RowState {
+    id: string,
+    label: string,
+    // A heading above the row: the year, on the months page.
+    heading: string,
+    title: string,
+    // Beside the title, smaller.
+    aside: string,
+    // Below the title: an episode's own title. Empty when it has none.
+    subtitle: string,
+    caption: string,
+    // How many it holds, in words: "12 shows".
+    count: string,
+    // This device is playing it: the id of the mark that says so.
+    playing-here: bool,
+    playing-id: string,
+    // How far it was listened to; below zero when that is not shown.
+    fraction: float,
+    // 0: no star, 1: not a favourite, 2: a favourite.
+    star: int,
+    star-id: string,
+    // Opening it plays it.
+    plays: bool,
+    // The id of its delete button; empty when it has none.
+    delete-id: string,
+    delete-label: string,
+}
+
+// What the uploads page says beside its list.
+export struct UploadsState {
+    types: string,
+    // There are more uploads than are listed.
+    truncated: bool,
+}
+
+// A file on its way to the server, or that did not get there.
+export struct SendingState {
+    number: int,
+    id: string,
+    status-id: string,
+    // Empty when it is all sent, too late to take it back.
+    dismiss-id: string,
+    dismiss-label: string,
+    name: string,
+    text: string,
+    failed: bool,
+    // Below zero when it failed.
+    fraction: float,
+}
+
+// A card of one of the home page's rails.
+export struct CardState {
+    id: string,
+    label: string,
+    overline: string,
+    title: string,
+    // An episode's own title. Empty when it has none.
+    subtitle: string,
+    caption: string,
+    footer: string,
+    // This device is playing it.
+    playing-here: bool,
+    fraction: float,
+    // The id of its dismiss button; empty when it has none.
+    remove-id: string,
+    remove-label: string,
+}
+
+export struct EpisodeState {
+    station: string,
+    show-name: string,
+    // The episode's own title. Empty when it has none.
+    title: string,
+    // When it aired.
+    line: string,
+    // This device is playing it.
+    playing-here: bool,
+    format: string,
+    play-text: string,
+    saved-position: string,
+    completed: bool,
+    can-mark: bool,
+    mark-error: string,
+    details: SectionState,
+    summaries: SectionState,
+    summary-count: string,
+}
+
+export struct ChapterState {
+    id: string,
+    label: string,
+    title: string,
+    time: string,
+    current: bool,
+    fraction: float,
+}
+
+export struct SummaryState {
+    id: string,
+    title: string,
+    content: string,
+}
+
+export enum Badge { inactive, activating, active, displaced, offline }
+
+// What the player bar offers: the download with its Cancel, the button that
+// claims playback for this device, a wait, the way to the replay, or play,
+// pause, skip and the timeline.
+export enum Controls { busy, claim, connecting, completed, transport }
+
+export enum PlayIcon { play, pause, checking }
+
+// The player bar: what is loaded, and the one set of controls that plays it.
+export struct TransportState {
+    // There is something to play: an episode, or an upload.
+    has-track: bool,
+    // The show's name or the upload's file name; without a track, that there
+    // is none.
+    name: string,
+    // When it aired or was uploaded, that it is completed, or why it did not
+    // load; without a track, what to do.
+    line: string,
+    line-error: bool,
+    controls: Controls,
+    // What the button that claims playback says.
+    claim-text: string,
+    download-text: string,
+    // Below zero while the download has not started.
+    download-fraction: float,
+    can-skip: bool,
+    play-icon: PlayIcon,
+    play-label: string,
+    can-toggle: bool,
+    can-seek: bool,
+    elapsed: string,
+    duration: string,
+    // How far the track is, or its download; below zero when that is not
+    // shown.
+    fraction: float,
+    badge: Badge,
+    badge-text: string,
+}
+
+// The Now playing page: the loaded track, its chapters and their summaries.
+export struct PlayerState {
+    // The page is shown in place of the browse page.
+    expanded: bool,
+    title: string,
+    // An episode's station. Empty for an upload.
+    station: string,
+    // The show's name, or the upload's file name.
+    show-name: string,
+    // The episode's own title. Empty when it has none.
+    episode-title: string,
+    episode-line: string,
+    details-text: string,
+    unplayable-title: string,
+    unplayable-text: string,
+    replay-title: string,
+    replay-text: string,
+    format: string,
+    unplayable: bool,
+    replay: bool,
+    can-replay: bool,
+    // This device plays it: the chapters seek, and their scrubber is shown.
+    live: bool,
+    has-chapters: bool,
+    chapter-title: string,
+    chapter-label: string,
+    can-previous: bool,
+    can-next: bool,
+    can-seek: bool,
+    // The playhead is in another chapter than the one shown.
+    dimmed: bool,
+    chapter-minimum: float,
+    chapter-maximum: float,
+    chapter-end: string,
+    summary-count: string,
+    // What the page says above everything else: why nothing plays here.
+    status: string,
+    status-error: bool,
+    status-warning: bool,
+    show-mark: bool,
+    can-mark: bool,
+}
+
+export enum DialogKind { none, message, status }
+
+export struct DialogState {
+    kind: DialogKind,
+    title: string,
+    message: string,
+    // Empty: no such button.
+    primary: string,
+    // The first button deletes or ends something.
+    destructive: bool,
+    secondary: string,
+    close: string,
+}
+
+export struct StatusState {
+    app-version: string,
+    server-version: string,
+    server-error: string,
+    last-synced: string,
+    // Empty when nothing waits.
+    pending: string,
+    p2p: bool,
+    connection-label: string,
+    connection-value: string,
+    p2p-state: string,
+    connected-for: string,
+    previous-connection: string,
+    // The connection is there and has no path.
+    no-path: bool,
+    taken-at: string,
+}
+
+export struct PathState {
+    id: string,
+    active-id: string,
+    // 0: direct, 1: relay, 2: another kind.
+    kind: int,
+    display: string,
+    active: bool,
+}
+
+export global State {
+    in property <Screen> screen;
+    in property <LoginState> login;
+    in property <GateState> gate;
+    in property <HeaderState> header;
+    in property <[CrumbState]> crumbs;
+    in property <Page> page;
+    // The page's list; on the home page, the stations.
+    in property <SectionState> list;
+    in property <[RowState]> rows;
+    in property <string> version;
+    in property <bool> has-favorites;
+    in property <[CardState]> favorites;
+    in property <SectionState> in-progress-section;
+    in property <[CardState]> in-progress;
+    in property <SectionState> completed-section;
+    in property <[CardState]> completed;
+    in property <UploadsState> uploads;
+    in property <[SendingState]> sending;
+    in property <EpisodeState> episode;
+    in property <[ChapterState]> episode-chapters;
+    in property <[SummaryState]> episode-summaries;
+    in property <TransportState> transport;
+    in property <PlayerState> player;
+    in property <[ChapterState]> player-chapters;
+    in property <[SummaryState]> player-summaries;
+    in property <DialogState> dialog;
+    in property <StatusState> status;
+    in property <[PathState]> status-paths;
+}
+
+// What the user edits or drags. The app's thread writes these only when it
+// has seen every edit made here, and never while a slider is held.
+export global Fields {
+    in-out property <string> host;
+    in-out property <string> server-id;
+    in-out property <string> password;
+    // Seconds from the start of the episode.
+    in-out property <float> chapter-value;
+    // From 0 to 1.
+    in-out property <float> timeline-value;
+    in-out property <bool> scrubbing-chapter;
+    in-out property <bool> scrubbing-timeline;
+    // The row the keyboard is on; -1 for none.
+    in-out property <int> selected-row: -1;
+    // How far the page is scrolled.
+    in-out property <length> page-offset;
+
+    public pure function clock(seconds: float) -> string {
+        Fields.clock-of(Math.floor(Math.max(0, seconds)))
+    }
+
+    pure function two(n: int) -> string {
+        n < 10 ? "0" + n : "" + n
+    }
+
+    pure function clock-of(total: int) -> string {
+        total >= 3600 ? Math.floor(total / 3600) + ":" + two(Math.mod(Math.floor(total / 60), 60)) + ":" + two(Math.mod(total, 60)) : Math.floor(total / 60) + ":" + two(Math.mod(total, 60))
+    }
+}

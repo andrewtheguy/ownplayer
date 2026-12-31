@@ -11,7 +11,7 @@ with Developer ID, notarized by Apple and stapled, so that it opens on any Mac
 without a Gatekeeper warning. TARGET is a Rust target triple
 (aarch64-apple-darwin); the host's by default.
 
-cargo-packager makes s3player.app, which is signed, notarized and stapled;
+cargo-packager makes OwnPlayer.app, which is signed, notarized and stapled;
 create-dmg then wraps it, and the image is signed, notarized and stapled too.
 cargo-packager's own dmg format is not used because it always takes the app icon
 as the mounted volume's icon; here the volume gets icons/dmg-volume.icns instead
@@ -156,13 +156,13 @@ notarize() {
   }
 }
 
-cargo build --release -p s3player-desktop ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
-cargo packager --release -p s3player-desktop --formats app ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
+cargo build --release -p ownplayer-desktop ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
+cargo packager --release -p ownplayer-desktop --formats app ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
 
 STAGE="$TEMP_DIR/stage"
-APP="$STAGE/s3player.app"
+APP="$STAGE/OwnPlayer.app"
 mkdir "$STAGE"
-ditto "$RELEASE_DIR/s3player.app" "$APP"
+ditto "$RELEASE_DIR/OwnPlayer.app" "$APP"
 
 if [[ "$SIGN" -eq 1 ]]; then
   # The hardened runtime and a secure timestamp are what notarization asks for.
@@ -176,40 +176,40 @@ fi
 if [[ "$NOTARIZE" -eq 1 ]]; then
   # Before it goes into the image, so that the copy in /Applications carries its
   # own ticket and opens without asking Apple's servers.
-  ditto -c -k --keepParent "$APP" "$TEMP_DIR/s3player.zip"
-  notarize "$TEMP_DIR/s3player.zip"
+  ditto -c -k --keepParent "$APP" "$TEMP_DIR/ownplayer.zip"
+  notarize "$TEMP_DIR/ownplayer.zip"
   xcrun stapler staple "$APP"
 fi
 
 OUT_DIR="dist/macos"
-DMG="$OUT_DIR/s3player-desktop-client-macos-$ARCH.dmg"
+DMG="$OUT_DIR/ownplayer-desktop-client-macos-$ARCH.dmg"
 mkdir -p "$OUT_DIR"
 rm -f "$DMG"
 
 # Same window layout as cargo-packager's dmg defaults.
 DMG_ARGS=(
-  --volname s3player
-  --volicon crates/s3player-desktop/icons/dmg-volume.icns
+  --volname OwnPlayer
+  --volicon crates/ownplayer-desktop/icons/dmg-volume.icns
   --window-size 600 400
-  --icon s3player.app 180 170
-  --hide-extension s3player.app
+  --icon OwnPlayer.app 180 170
+  --hide-extension OwnPlayer.app
   --app-drop-link 480 170
 )
 [[ "${CI:-}" == "true" ]] && DMG_ARGS+=(--skip-jenkins)
 
 # Made in the temp dir and moved out once finished, so that a failed run never
 # leaves an image that only looks like a release.
-create-dmg "${DMG_ARGS[@]}" "$TEMP_DIR/s3player.dmg" "$STAGE"
+create-dmg "${DMG_ARGS[@]}" "$TEMP_DIR/ownplayer.dmg" "$STAGE"
 if [[ "$SIGN" -eq 1 ]]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" \
-    ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} "$TEMP_DIR/s3player.dmg"
+    ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} "$TEMP_DIR/ownplayer.dmg"
 fi
 if [[ "$NOTARIZE" -eq 1 ]]; then
-  notarize "$TEMP_DIR/s3player.dmg"
-  xcrun stapler staple "$TEMP_DIR/s3player.dmg"
+  notarize "$TEMP_DIR/ownplayer.dmg"
+  xcrun stapler staple "$TEMP_DIR/ownplayer.dmg"
   # What Gatekeeper will say of the image and of the app copied out of it.
-  spctl -a -t open --context context:primary-signature -vv "$TEMP_DIR/s3player.dmg"
+  spctl -a -t open --context context:primary-signature -vv "$TEMP_DIR/ownplayer.dmg"
   spctl -a -t exec -vv "$APP"
 fi
-mv "$TEMP_DIR/s3player.dmg" "$DMG"
+mv "$TEMP_DIR/ownplayer.dmg" "$DMG"
 echo "built $DMG"

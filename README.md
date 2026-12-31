@@ -1,19 +1,21 @@
-# s3player
+# OwnPlayer
 
-A password-gated player for S3-hosted radio recordings. Episodes are indexed
-from S3 — the indexer treats `{audio_key}.metadata.json` sidecar files as the
-anchor (skipping any whose audio file is missing) and reads chapter info from
-those sidecars. Playback position is persisted to Postgres so reloading or
-returning later resumes where you left off. Only one tab/device can be in
-active player mode at a time — opening a new player displaces the previous
-one.
+A self-hosted personal media player that works seamlessly across devices.
+
+Today it plays radio recordings kept in S3-compatible storage, behind a
+password. Episodes are indexed from S3 — the indexer treats
+`{audio_key}.metadata.json` sidecar files as the anchor (skipping any whose
+audio file is missing) and reads chapter info from those sidecars. Playback
+position is persisted to Postgres so reloading or returning later resumes where
+you left off. Only one tab/device can be in active player mode at a time —
+opening a new player displaces the previous one.
 
 It ships as a single Rust binary with the React frontend embedded.
 
 ## Configuration
 
 Every setting is read from the environment (a `.env` in the working directory
-works) or the matching command-line flag (`s3player server --help`):
+works) or the matching command-line flag (`ownplayer server --help`):
 
 | Variable                | Purpose                                |
 | ----------------------- | -------------------------------------- |
@@ -80,9 +82,9 @@ step. Run the indexer to populate `shows` and `episodes` from S3.
 ## Usage
 
 ```
-s3player server                 # serves on http://127.0.0.1:8000
-s3player index                  # one-shot S3 → Postgres indexer
-s3player index --overwrite      # also rewrite already-indexed episodes from their sidecars
+ownplayer server                 # serves on http://127.0.0.1:8000
+ownplayer index                  # one-shot S3 → Postgres indexer
+ownplayer index --overwrite      # also rewrite already-indexed episodes from their sidecars
 ```
 
 The web UI requires a secure context: reach it over HTTPS (a TLS-terminating
@@ -91,17 +93,17 @@ A LAN address over plain HTTP is refused, because the player caches the
 playing episode in browser storage that only secure contexts get.
 
 The Docker image defaults `SERVER_HOST=0.0.0.0` so the container is reachable;
-its command is `s3player server`, overridable at run time (e.g. `s3player index`).
+its command is `ownplayer server`, overridable at run time (e.g. `ownplayer index`).
 
 ## Apps
 
 Besides the web UI the server embeds, there are two native players:
 
 - The **desktop client** for macOS, Windows and Linux, in this repository
-  (`crates/s3player-desktop*`, Rust with a [Slint](https://slint.dev) window).
+  (`crates/ownplayer-desktop*`, Rust with a [Slint](https://slint.dev) window).
   Each release has its `.dmg` (signed and notarized), its `.msi`, and a `.deb`
   for Debian 13 and for Ubuntu 26.04. See [docs/desktop.md](docs/desktop.md).
-- The [iOS app](https://github.com/andrewtheguy/s3player-ios).
+- The [iOS app](https://github.com/andrewtheguy/ownplayer-ios).
 
 ## P2P (experimental)
 
@@ -112,14 +114,14 @@ otherwise. Nothing has to be opened, forwarded or given a hostname. The web UI
 is unaffected and still needs the HTTP listener.
 
 ```
-s3player p2p-keygen             # prints P2P_SECRET_KEY and the endpoint ID it belongs to
-s3player server --p2p           # with P2P_SECRET_KEY set; logs the endpoint ID at startup
+ownplayer p2p-keygen             # prints P2P_SECRET_KEY and the endpoint ID it belongs to
+ownplayer server --p2p           # with P2P_SECRET_KEY set; logs the endpoint ID at startup
 ```
 
 | Variable         | Purpose                                                        |
 | ---------------- | -------------------------------------------------------------- |
 | `P2P_ENABLED`    | `true` to serve over iroh as well (same as `--p2p`)            |
-| `P2P_SECRET_KEY` | The server's iroh key, from `s3player p2p-keygen`. Required with P2P: the endpoint ID is derived from it, so it must stay the same across restarts |
+| `P2P_SECRET_KEY` | The server's iroh key, from `ownplayer p2p-keygen`. Required with P2P: the endpoint ID is derived from it, so it must stay the same across restarts |
 | `P2P_PORT`       | Fixed UDP port (IPv4 and IPv6) instead of a random one, for a firewall rule or port forward that makes direct connections more likely |
 
 In the app, choose **P2P** on the sign-in screen and enter the endpoint ID and
@@ -147,14 +149,14 @@ cd frontend && bun run dev      # UI on http://localhost:5173, proxies /api and 
 ```
 
 Dev builds do not embed the UI; open the Vite dev server instead. `cargo build
---release` runs `bun run build` from `crates/s3player-server/build.rs` and embeds the result
-(`S3PLAYER_EMBED_FRONTEND=1` forces that in a dev build;
-`S3PLAYER_PREBUILT_FRONTEND=<dir>` embeds an already-built bundle).
+--release` runs `bun run build` from `crates/ownplayer-server/build.rs` and embeds the result
+(`OWNPLAYER_EMBED_FRONTEND=1` forces that in a dev build;
+`OWNPLAYER_PREBUILT_FRONTEND=<dir>` embeds an already-built bundle).
 
 Checks: `cargo clippy --all-targets -- -D warnings`, `cargo test`, and in
 `frontend/` `bun run lint` and `bun run typecheck`.
 
-End-to-end tests (`crates/s3player-server/tests/e2e.rs`) run the real binary against a
+End-to-end tests (`crates/ownplayer-server/tests/e2e.rs`) run the real binary against a
 [Silo](https://github.com/pgsty/silo) S3 server and Postgres:
 
 ```
@@ -165,7 +167,7 @@ End-to-end tests (`crates/s3player-server/tests/e2e.rs`) run the real binary aga
 
 The script downloads Silo into `tmp/tools`, starts it and a throwaway
 Postgres container, and tears both down afterwards. Set
-`S3PLAYER_E2E_DATABASE_URL` to use an existing Postgres instead (its user
+`OWNPLAYER_E2E_DATABASE_URL` to use an existing Postgres instead (its user
 must be able to create databases).
 
 To try the web UI or an app against a real server without setting one
@@ -183,15 +185,15 @@ so `Cargo.lock` picks it up, commit both, merge to `main`,
 then run the **Release** workflow (`.github/workflows/release.yml`) from the
 Actions tab. It derives the tag from `Cargo.toml` (`0.0.1` → `v0.0.1`), builds
 the frontend once, builds the server for Linux and macOS
-(`s3player-server-linux-amd64.gz`, `s3player-server-linux-arm64.gz` and
-`s3player-server-macos-arm64.gz`; after `gunzip`, `chmod +x`), publishes it as a GitHub release together with the desktop client
-(`s3player-desktop-client-macos-arm64.dmg`, signed and notarized,
-`s3player-desktop-client-windows-amd64.msi`, and
-`s3player-desktop-client-<suite>-<arch>.deb` for `trixie` and `resolute` on
+(`ownplayer-server-linux-amd64.gz`, `ownplayer-server-linux-arm64.gz` and
+`ownplayer-server-macos-arm64.gz`; after `gunzip`, `chmod +x`), publishes it as a GitHub release together with the desktop client
+(`ownplayer-desktop-client-macos-arm64.dmg`, signed and notarized,
+`ownplayer-desktop-client-windows-amd64.msi`, and
+`ownplayer-desktop-client-<suite>-<arch>.deb` for `trixie` and `resolute` on
 `amd64` and `arm64`; see [docs/desktop.md](docs/desktop.md))
 and the iOS app's P2P core
-(`libs3player-apple.xcframework.zip`, see `build-apple.sh`), and pushes
-multi-arch images to `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
+(`libownplayer-apple.xcframework.zip`, see `build-apple.sh`), and pushes
+multi-arch images to `ghcr.io/andrewtheguy/ownplayer`. Dispatching from a branch other than `main`
 marks the release as a prerelease and skips the `latest` image tag.
 
 The run starts by checking the macOS signing certificate and notarization key
@@ -207,7 +209,7 @@ from a branch other than `main`, which the `macvm` runner group does not serve.
 ## Auth
 
 Visit `/login` and enter `SITE_PASSWORD`. An HMAC token is set as the
-`s3player_auth` httponly browser-session cookie. All `/api/v1/*` endpoints except
+`ownplayer_auth` httponly browser-session cookie. All `/api/v1/*` endpoints except
 `/api/v1/auth/login` require the cookie (or `Authorization: Bearer <token>`, with
 the token from `POST /api/v1/auth/login`); UI routes redirect to `/login?next=…`
 and the SPA redirects there automatically on a 401.

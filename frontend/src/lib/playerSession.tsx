@@ -10,7 +10,7 @@ import {
 import { ApiError, playerApi } from '@/lib/api'
 
 // Global per tab — the backend session row is single-row, not scoped per episode.
-const STORAGE_KEY = 's3player.session_token'
+const STORAGE_KEY = 'ownplayer.session_token'
 
 export function readStoredToken(): string | null {
   try {
@@ -35,7 +35,7 @@ function clearStoredToken(): void {
 
 // When the server last accepted a progress write from this tab, for the
 // status page. Kept with the token, so a reload does not forget it.
-const LAST_PROGRESS_SAVED_KEY = 's3player.last_progress_saved_at'
+const LAST_PROGRESS_SAVED_KEY = 'ownplayer.last_progress_saved_at'
 
 function readLastProgressSavedAt(): number | null {
   try {

@@ -1,0 +1,42 @@
+[package]
+name = "ownplayer-desktop-audio"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The OwnPlayer desktop client's playback: decoding, the sound device, and the system's media controls"
+
+[dependencies]
+ownplayer-desktop-base.workspace = true
+anyhow.workspace = true
+log.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tokio-util.workspace = true
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+# Over zbus on Linux, as the keyring store is: nothing links libdbus.
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "ogg", "mp3", "id3v2"] }
+# libopus, prebuilt and linked statically: nothing of Opus is compiled here.
+opus = { package = "opus-prebuilt", git = "https://github.com/andrewtheguy/libopus-prebuilt", tag = "v1.6.1-20261106175320-d681e6f" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# AudioToolbox, for HE-AAC. The versions that cpal uses.
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AudioConverter", "bitflags", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes", "bitflags"] }
+
+[target.'cfg(windows)'.dependencies]
+# Media Foundation, for HE-AAC. The version that cpal uses.
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Only for its features, which rodio does not pass on: with them it plays to
+# PipeWire, else to PulseAudio, and to ALSA where neither runs. ALSA alone
+# reaches a desktop's sound server only through a package of its own.
+cpal = { version = "0.18", features = ["pipewire", "pulseaudio"] }
+# libavcodec of the distribution, for HE-AAC. This one crate builds against each
+# version of FFmpeg that a supported distribution has.
+ffmpeg-sys-next = { version = "9.1", default-features = false, features = ["avcodec"] }
+
+[dev-dependencies]
+tempfile.workspace = true

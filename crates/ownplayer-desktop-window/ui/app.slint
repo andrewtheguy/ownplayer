@@ -1,0 +1,386 @@
+// The app's one window. What it shows comes in through `State`, what its
+// controls ask for goes out through `Bridge` (state.slint).
+
+import { Palette } from "std-widgets.slint";
+import { Action, Bridge, Controls, DialogKind, Fields, Page, Screen, State } from "state.slint";
+import { GateScreen, LoginScreen } from "gate.slint";
+import { PageHost } from "browse.slint";
+import { Sidebar, TopBar } from "shell.slint";
+import { NowPlaying, PlayerBar } from "player.slint";
+import { DialogLayer } from "dialogs.slint";
+import { Type } from "theme.slint";
+
+export * from "state.slint";
+export { AppTray } from "tray.slint";
+
+export component AppWindow inherits Window {
+    title: "OwnPlayer";
+    // The title bar's and the taskbar's; a packaged Mac app shows its
+    // bundle's instead.
+    icon: @image-url("icons/window.png");
+    // Show names are Traditional Chinese. On Windows Slint asks the system for
+    // one font for all Chinese characters, without saying which Chinese, and
+    // on an English system gets a Japanese one, in which some of them (粵) are
+    // missing and show as blanks. This is Windows' own Traditional Chinese UI
+    // font, whose Latin letters match Segoe UI. Empty is the system default.
+    default-font-family: Platform.os == OperatingSystemType.windows ? "Microsoft JhengHei UI" : "";
+    default-font-size: Type.body;
+    preferred-width: 900px;
+    preferred-height: 820px;
+    min-width: 480px;
+    min-height: 560px;
+    background: Palette.background;
+    forward-focus: shortcuts;
+
+    private property <bool> main: State.screen == Screen.main;
+    private property <bool> dialog-open: State.dialog.kind != DialogKind.none;
+    // The Now playing page is shown in place of the browse page.
+    private property <bool> expanded: root.main && State.player.expanded;
+    // The sidebar, the top bar and the player bar take the keyboard: no dialog
+    // over them.
+    private property <bool> open: root.main && !root.dialog-open;
+    // And so do the rows of the browse page.
+    private property <bool> browsing: root.open && !root.expanded;
+    private property <bool> transport: root.open && State.transport.controls == Controls.transport;
+    private property <Screen> screen: State.screen;
+    private property <Page> page: State.page;
+    private property <string> page-title: State.header.title;
+
+    // The keyboard goes back to the shortcuts: with nothing focused Slint
+    // drops every key. The app calls this when a new view has removed the
+    // control that had the focus.
+    public function focus-shortcuts() {
+        shortcuts.focus();
+    }
+
+    // A change of what is on screen takes the keyboard from whatever had it.
+    changed screen => {
+        shortcuts.focus();
+    }
+    changed page => {
+        Fields.selected-row = -1;
+        shortcuts.focus();
+    }
+    changed page-title => {
+        Fields.selected-row = -1;
+    }
+    changed expanded => {
+        shortcuts.focus();
+    }
+    changed dialog-open => {
+        shortcuts.focus();
+    }
+
+    function act(action: Action) {
+        Bridge.act(action, 0, "", 0);
+    }
+
+    function move-selection(by: int) {
+        if (root.browsing && State.rows.length > 0) {
+            Fields.selected-row = Math.max(0, Math.min(State.rows.length - 1, Fields.selected-row + by));
+        }
+    }
+
+    function skip(action: Action) {
+        if (root.transport && State.transport.can-skip) {
+            root.act(action);
+        }
+    }
+
+    function step-chapter(action: Action, can: bool) {
+        if (root.expanded && !root.dialog-open && State.player.live && State.player.has-chapters && can) {
+            root.act(action);
+        }
+    }
+
+    // What the sidebar and the top bar offer.
+    function go(action: Action) {
+        if (root.open) {
+            root.act(action);
+        }
+    }
+
+    function back() {
+        if (root.open && State.header.can-go-back) {
+            root.act(Action.back);
+        }
+    }
+
+    function refresh() {
+        if (root.open && !State.header.refreshing) {
+            root.act(Action.refresh);
+        }
+    }
+
+    // What Return does where the keyboard is: the dialog's last button, the
+    // replay the page asks about, the episode's Play, or the selected row.
+    function confirm() {
+        if (root.dialog-open) {
+            root.act(State.dialog.primary != "" ? Action.dialog-primary : Action.dialog-close);
+        } else if (root.expanded) {
+            if (State.player.replay && State.player.can-replay) {
+                root.act(Action.replay);
+            }
+        } else if (root.main && State.page == Page.episode) {
+            if (!State.episode.playing-here) {
+                root.act(Action.play-episode);
+            }
+        } else if (root.main && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
+            Bridge.act(Action.open-row, Fields.selected-row, "", 0);
+        }
+    }
+
+    function mark-completed() {
+        if (root.expanded) {
+            if (!root.dialog-open && State.player.show-mark && State.player.can-mark) {
+                root.act(Action.mark-completed);
+            }
+        } else if (root.browsing && State.page == Page.episode && !State.episode.completed && State.episode.can-mark) {
+            root.act(Action.mark-episode-completed);
+        }
+    }
+
+    // Keyboard shortcuts. Control is Command on macOS. Key events bubble up
+    // from the focused control, so these fire wherever the keyboard is.
+    shortcuts := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        KeyBinding {
+            keys: @keys(Control + "1");
+            activated => {
+                if (State.screen == Screen.login && !State.login.busy) {
+                    root.act(Action.mode-url);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "2");
+            activated => {
+                if (State.screen == Screen.login && !State.login.busy) {
+                    root.act(Action.mode-p2p);
+                }
+            }
+        }
+
+        // The player bar's, on every page.
+        KeyBinding {
+            keys: @keys(Control + "p");
+            activated => {
+                if (root.transport && State.transport.can-toggle) {
+                    root.act(Action.toggle-playback);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + RightArrow);
+            activated => {
+                root.skip(Action.skip-forward);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + LeftArrow);
+            activated => {
+                root.skip(Action.skip-back);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "t");
+            activated => {
+                if (root.open && State.transport.controls == Controls.claim) {
+                    root.act(Action.take-over);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "e");
+            activated => {
+                if (root.open && State.transport.has-track) {
+                    root.act(State.player.expanded ? Action.collapse : Action.expand);
+                }
+            }
+        }
+
+        // The Now playing page's.
+        KeyBinding {
+            keys: @keys(Control + "]");
+            activated => {
+                root.step-chapter(Action.next-chapter, State.player.can-next);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "[");
+            activated => {
+                root.step-chapter(Action.previous-chapter, State.player.can-previous);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Escape);
+            activated => {
+                if (root.dialog-open) {
+                    root.act(Action.dialog-close);
+                } else if (root.expanded) {
+                    root.act(Action.collapse);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "k");
+            activated => {
+                root.mark-completed();
+            }
+        }
+
+        // The top bar's and the sidebar's.
+        KeyBinding {
+            keys: @keys(Control + "b");
+            activated => {
+                root.back();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Alt + LeftArrow);
+            activated => {
+                root.back();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "0");
+            activated => {
+                root.go(Action.home);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "s");
+            activated => {
+                root.go(Action.open-stations);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "r");
+            activated => {
+                root.refresh();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(F5);
+            activated => {
+                root.refresh();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "u");
+            activated => {
+                if (State.header.has-uploads) {
+                    root.go(Action.open-uploads);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "i");
+            activated => {
+                root.go(Action.open-status);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Shift + "x");
+            activated => {
+                root.go(Action.ask-sign-out);
+            }
+        }
+
+        // The browse page's.
+        KeyBinding {
+            keys: @keys(Control + "o");
+            activated => {
+                if (root.browsing && State.page == Page.uploads) {
+                    root.act(Action.choose-uploads);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Shift + "d");
+            activated => {
+                if (root.browsing && State.page == Page.uploads && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
+                    Bridge.act(Action.ask-delete-upload, Fields.selected-row, "", 0);
+                }
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + DownArrow);
+            activated => {
+                root.move-selection(1);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + UpArrow);
+            activated => {
+                root.move-selection(-1);
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Return);
+            activated => {
+                root.confirm();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + "d");
+            activated => {
+                if (root.browsing && State.page == Page.shows && Fields.selected-row >= 0 && Fields.selected-row < State.rows.length) {
+                    Bridge.act(Action.toggle-favorite, Fields.selected-row, "", 0);
+                }
+            }
+        }
+
+        if State.screen == Screen.login: LoginScreen { }
+        if State.screen == Screen.waiting || State.screen == Screen.failure: GateScreen { }
+        // The sidebar, the top bar and the player bar stay; between them,
+        // the browse page or, over it, the Now playing page.
+        if root.main: VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Sidebar {
+                    compact: root.width < 760px;
+                }
+
+                VerticalLayout {
+                    TopBar {
+                        tight: root.width < 580px;
+                    }
+
+                    if !State.player.expanded: PageHost {
+                        vertical-stretch: 1;
+                    }
+                    if State.player.expanded: NowPlaying {
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+
+            PlayerBar { }
+        }
+        if root.main && root.dialog-open: DialogLayer { }
+    }
+}
