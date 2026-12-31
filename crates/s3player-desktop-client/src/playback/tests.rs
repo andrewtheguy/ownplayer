@@ -1230,6 +1230,12 @@ fn progress_the_user_deleted_is_not_sent_from_the_queue_afterwards() {
 
         assert_eq!(controller.pending_progress_count(), 0);
         assert!(PendingProgressStore::new(f.file("pending-progress.json")).is_empty());
+
+        // Nor by quitting.
+        let before = f.progress_posts(7).len();
+        controller.shutdown().await;
+        assert_eq!(f.progress_posts(7).len(), before);
+        assert_eq!(controller.pending_progress_count(), 0);
     });
 }
 

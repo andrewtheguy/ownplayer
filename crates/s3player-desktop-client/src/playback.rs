@@ -816,7 +816,12 @@ impl Playback {
         }
         let result = client.delete_progress(episode_id, player_token).await;
         if result.is_ok() {
-            self.forget_queued(&TrackId::Episode(episode_id), Utc::now());
+            let track = TrackId::Episode(episode_id);
+            self.forget_queued(&track, Utc::now());
+            // Nor does quitting save where it is paused.
+            if self.current_track_id() == Some(track) {
+                self.last_saved_position_ms.set(self.player_position_ms());
+            }
         }
         Some(result)
     }

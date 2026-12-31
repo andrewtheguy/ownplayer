@@ -200,14 +200,22 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     let paths = AppPaths::from_environment()?;
     logging::init(&paths.logs());
     let lock = match acquire_instance_lock(&paths) {
-        Ok(lock) => lock,
         Err(LockError::AlreadyRunning) => {
             // The app is running: bring its window forward and leave.
             #[cfg(windows)]
             crate::windows::give_foreground_away();
-            if !activate_running_instance(&paths, ACTIVATION_TIMEOUT) {
-                log::warn!("s3player is running but did not answer");
+            if activate_running_instance(&paths, ACTIVATION_TIMEOUT) {
+                return Ok(());
             }
+            // Without an answer it may have been ending.
+            acquire_instance_lock(&paths)
+        }
+        lock => lock,
+    };
+    let lock = match lock {
+        Ok(lock) => lock,
+        Err(LockError::AlreadyRunning) => {
+            log::warn!("s3player is running but did not answer");
             return Ok(());
         }
         Err(error) => return Err(error).context("cannot tell whether s3player is running"),
@@ -250,7 +258,7 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     attach_media_controls(window.as_weak(), commands.clone(), MEDIA_CONTROLS_TRIES);
 
     let weak = window.as_weak();
-    let _activation = ActivationServer::start(&paths, &lock, move || {
+    let activation = ActivationServer::start(&paths, &lock, move || {
         log::info!("A second launch asks for the window");
         let _ = weak.upgrade_in_event_loop(|window| bring_forward(&window));
     })
@@ -272,6 +280,8 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     // Not `run_event_loop`, which ends when the window is closed.
     let result = slint::run_event_loop_until_quit().context("the window's event loop failed");
     stop.cancel();
+    // There is no window left to show: a launch from now on waits for the lock.
+    drop(activation);
     // The sessions get a moment to end; the process does not wait for a
     // network that is gone.
     if has_stopped.recv_timeout(SHUTDOWN_TIMEOUT).is_ok() {
