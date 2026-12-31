@@ -14,7 +14,7 @@ pub enum Purpose {
     /// Take an episode off Continue listening.
     RemoveInProgress(RecentEpisode),
     DeleteUpload(Upload),
-    /// Close the app while files are being uploaded.
+    /// Quit the app while it plays or files are being uploaded.
     Quit,
     /// The Status dialog, which has its own content.
     Status,

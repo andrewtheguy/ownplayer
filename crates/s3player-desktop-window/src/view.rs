@@ -44,7 +44,8 @@ pub struct ViewState {
     pub uploads: UploadsState,
     /// The files on their way to the server.
     pub sending: Vec<SendingState>,
-    /// Closing the window would stop one of them.
+    /// Quitting would stop one of them, or what plays where that may be by
+    /// accident: the user is asked first.
     pub confirm_close: bool,
     pub episode: EpisodeState,
     pub episode_chapters: Vec<ChapterState>,

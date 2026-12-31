@@ -79,10 +79,18 @@ serde_json = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+# What the system asks the app outside its window: src/macos.rs. The versions
+# that Slint uses.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSOperation", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
 # The window's handle, for the system's media controls.
 raw-window-handle = "0.6"
+# The messages of src/windows.rs. The version that Slint and cpal use.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-native-keyring-store = "1"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]

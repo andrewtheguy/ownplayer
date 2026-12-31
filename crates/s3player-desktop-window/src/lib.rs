@@ -108,7 +108,7 @@ impl Presenter {
         }
     }
 
-    /// Whether the user is asked before the window closes.
+    /// Whether the user is asked before the app quits.
     pub fn confirm_close(&self) -> bool {
         self.last.confirm_close
     }

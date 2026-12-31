@@ -1,0 +1,31 @@
+// The icon in Windows' notification area, by which the app is reached while its
+// window is closed. The other systems have none.
+
+export component AppTray inherits SystemTrayIcon {
+    callback open();
+    callback quit();
+
+    icon: @image-url("icons/window.png");
+    tooltip: "s3player";
+    clicked => {
+        root.open();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Open s3player";
+            activated => {
+                root.open();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Quit";
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

@@ -56,6 +56,9 @@ REPOSITORY = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 RATE = 48_000
 CHANNELS = 2
 
+# There the app goes on without its window, and Cmd+Q or its tray icon quits it.
+RUNS_WITHOUT_WINDOW = sys.platform in ("darwin", "win32")
+
 
 class Failed(Exception):
     pass
@@ -191,6 +194,79 @@ class Run:
         if self.log is not None:
             self.log.close()
             self.log = None
+
+    def launch_again(self):
+        """A second launch, which leaves to the app that runs."""
+        second = subprocess.Popen([self.o.app], env={
+            **os.environ, "S3PLAYER_DATA_DIR": self.data, "S3PLAYER_KEYCHAIN": "mock"},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            second.wait(30)
+        except subprocess.TimeoutExpired:
+            second.kill()
+            raise Failed("a second launch did not end by itself") from None
+
+    def visible(self):
+        return self.app.call("window")["visible"]
+
+    def close_while_playing(self):
+        """Closing the window ends nothing that plays, or asks first."""
+        app = self.app
+        app.call("close")
+        if RUNS_WITHOUT_WINDOW:
+            self.wait_until(lambda: not self.visible(), "the window to close")
+            self.hear_sound("closed", 3)
+            self.launch_again()
+            self.wait_until(self.visible, "the window to come back")
+            self.say("ok: closing the window plays on, and a second launch brings it back")
+            return
+        app.find("PrimaryButton")
+        self.shot("quit-while-playing")
+        app.click("CloseButton")
+        app.wait_gone("PrimaryButton")
+        self.hear_sound("not-quit", 3)
+        self.check(self.process.poll() is None and self.visible(), "closing while it plays asks first")
+
+    def quit_while_uploading(self, large):
+        """Quitting asks first on every system: the upload would be lost."""
+        app = self.app
+        app.call("upload", paths=[large])
+        sending = self.wait_until(lambda: self.rows("SendingDismiss_"), "the large file to be on its way")[0]
+        app.call("close")
+        if RUNS_WITHOUT_WINDOW:
+            self.wait_until(lambda: not self.visible(), "the window to close")
+            app.call("quit")
+            self.wait_until(self.visible, "the window to come back with the question")
+        app.find("PrimaryButton")
+        self.shot("quit-while-uploading")
+        app.click("CloseButton")
+        app.wait_gone("PrimaryButton")
+        self.check(self.process.poll() is None and self.visible() and app.exists(sending),
+                   "quitting while a file is uploaded asks first, and Keep uploading goes on with it")
+        app.click(sending)
+        app.wait_gone(sending)
+
+    def quit_unasked(self, paused_at):
+        """The app ends at once: with nothing to lose where closing it quits, and
+        while it plays where quitting is a choice of its own. Where it was left."""
+        app = self.app
+        left_at = paused_at
+        if RUNS_WITHOUT_WINDOW:
+            app.invoke("PlayerPlayPause")
+            app.wait_text("PlayerPlayPause", "^Pause$")
+            time.sleep(4)
+            left_at, _ = self.bar_position()
+            self.check(left_at > paused_at, "it plays when it is quit")
+            app.call("close")
+            self.wait_until(lambda: not self.visible(), "the window to close")
+        app.call("quit" if RUNS_WITHOUT_WINDOW else "close")
+        try:
+            status = self.process.wait(20)
+        except subprocess.TimeoutExpired:
+            raise Failed("the app did not quit") from None
+        self.check(status == 0, "quitting while it plays asks nothing" if RUNS_WITHOUT_WINDOW
+                   else "closing while nothing plays asks nothing")
+        return left_at
 
     def sign_in_arguments(self):
         arguments = ["-auth.token", self.token]
@@ -397,8 +473,9 @@ class Run:
             self.check(first.startswith("Chapter 1 of") and 3 <= at <= 12,
                        f"the chapter scrubber follows playback ({first}, {app.text('PlayerChapterElapsed')})")
             app.invoke("PlayerNextChapter")
+            self.wait_until(lambda: app.text("PlayerChapterTitle") != first, "Next chapter to show another chapter")
             second = app.text("PlayerChapterTitle")
-            self.check(second != first, f"Next chapter shows another chapter ({second}) without seeking")
+            self.say(f"ok: Next chapter shows another chapter ({second}) without seeking")
             minimum, maximum, _ = app.slider("PlayerChapterSlider")
             target = round((minimum + maximum) / 2)
             app.set_value("PlayerChapterSlider", target)
@@ -474,6 +551,7 @@ class Run:
         app.wait_text("PlayerPlayPause", "^Pause$", 60)
         self.say("ok: Ctrl+T takes over")
         self.hear_sound("taken-over", 3)
+        self.close_while_playing()
         app.invoke("PlayerPlayPause")
         app.wait_text("PlayerPlayPause", "^Play$")
         paused_at = self.seconds(app.text("PlayerElapsed"))
@@ -518,14 +596,7 @@ class Run:
         # Where no window manager runs (a bare X server) nothing minimizes.
         time.sleep(1)
         minimized = app.call("window")["minimized"]
-        second = subprocess.Popen([self.o.app], env={
-            **os.environ, "S3PLAYER_DATA_DIR": self.data, "S3PLAYER_KEYCHAIN": "mock"},
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            second.wait(30)
-        except subprocess.TimeoutExpired:
-            second.kill()
-            raise Failed("a second launch did not end by itself") from None
+        self.launch_again()
         self.say("ok: a second launch ends by itself")
         if minimized:
             self.wait_until(lambda: not app.call("window")["minimized"], "the running app's window to come back")
@@ -537,11 +608,12 @@ class Run:
         self.shot("second-launch")
 
         # ---- Start again: the sign-in, the episode and the session are still there ----
+        left_at = self.quit_unasked(paused_at)
         self.stop_app()
         self.start_app()
         app.wait_text("PageTitle", "^Home$", 90)
         resume_at, resume_text = self.bar_position(30)
-        self.check(abs(resume_at - paused_at) <= 2,
+        self.check(abs(resume_at - left_at) <= 2,
                    f"after a restart the player bar shows where it was left ({resume_text})")
         app.wait_text("PlayerSessionBadge", "^Active$", 30)
         self.wait_until(lambda: self.rows("InProgress_"), "the episode under Continue listening", 30)
@@ -727,6 +799,12 @@ class Run:
         self.shot("uploads")
         app.click(refused[0].replace("Status", "Dismiss"))
         app.wait_gone(refused[0])
+        large = os.path.join(files, "large.mp3")
+        with open(large, "wb") as file:
+            file.truncate(2 << 30)
+        self.quit_while_uploading(large)
+        os.remove(large)
+        self.check(len(self.uploads()) == 2, "a cancelled upload leaves nothing on the server")
 
         # ---- Play ----
         app.click(long_row)
