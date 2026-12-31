@@ -98,7 +98,9 @@ The app is not ended by accident, in the way each system has for that:
   away too, as music players there do. The app has an icon in the notification
   area: a click on it, or starting the app again, brings the window back, and
   Quit in its menu ends the app. Windows 11 shows a new icon only behind
-  the arrow until the user drags it out.
+  the arrow until the user drags it out. If the icon cannot be made, closing the
+  window ends the app; Slint does not tell when Windows itself then refuses it,
+  and only the Task Manager ends the app in that case.
 - **On Linux** closing the window ends the app: not every desktop has a place
   for such an icon.
 

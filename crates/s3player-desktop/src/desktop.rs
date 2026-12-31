@@ -122,6 +122,10 @@ fn bring_forward(window: &AppWindow) {
     let _ = window.show();
     #[cfg(target_os = "macos")]
     crate::macos::after_showing(window);
+    #[cfg(windows)]
+    if let Some(handle) = native_window(window) {
+        crate::windows::to_front(handle);
+    }
 }
 
 /// Open the system's dialog for audio files, unless it is open.
@@ -294,14 +298,24 @@ fn handle_closing(window: &AppWindow, commands: &mpsc::UnboundedSender<Command>)
 
 /// Closing the window only puts it away, and the app plays on. The system's own
 /// place for running apps brings it back or quits: the Dock on a Mac, the
-/// notification area on Windows. Without that the window closes all the same,
-/// and a second launch brings it back.
+/// notification area on Windows. Without an icon there, closing quits.
 #[cfg(any(target_os = "macos", windows))]
 fn handle_closing(window: &AppWindow, commands: &mpsc::UnboundedSender<Command>) {
     #[cfg(windows)]
-    window
-        .window()
-        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    {
+        let (weak, commands) = (window.as_weak(), commands.clone());
+        window.window().on_close_requested(move || {
+            let has_tray = WINDOW_SIDE
+                .with_borrow(|side| side.as_ref().is_some_and(|side| side.tray.is_some()));
+            if has_tray {
+                return slint::CloseRequestResponse::HideWindow;
+            }
+            if let Some(window) = weak.upgrade() {
+                request_quit(&window, &commands);
+            }
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+    }
     #[cfg(target_os = "macos")]
     crate::macos::put_away_on_close(window);
     let commands = commands.clone();
@@ -396,7 +410,8 @@ fn attach_media_controls(
     });
 }
 
-/// The window's native handle, where the system's media controls need it.
+/// The window's native handle, on Windows, where the media controls and what is
+/// in `windows.rs` need it.
 fn native_window(window: &AppWindow) -> Option<*mut c_void> {
     #[cfg(windows)]
     {

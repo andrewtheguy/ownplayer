@@ -6,7 +6,9 @@ use std::ffi::c_void;
 use anyhow::ensure;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, WM_ENDSESSION};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, SetForegroundWindow, WM_ENDSESSION,
+};
 
 const SUBCLASS_ID: usize = 1;
 
@@ -37,6 +39,15 @@ unsafe extern "system" fn on_message(
     }
     // SAFETY: the message as it came.
     unsafe { DefSubclassProc(window, message, wparam, lparam) }
+}
+
+/// Put the window in front of the others. Showing it does that only when it was
+/// hidden.
+pub fn to_front(window: *mut c_void) {
+    // SAFETY: takes any handle, and refuses what is no window.
+    if !unsafe { SetForegroundWindow(HWND(window)) }.as_bool() {
+        log::warn!("Windows keeps the window behind the others");
+    }
 }
 
 /// Let the app that runs take the foreground, which Windows has given to this

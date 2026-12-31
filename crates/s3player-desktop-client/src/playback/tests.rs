@@ -474,10 +474,12 @@ fn an_episode_picked_while_the_session_is_claimed_starts_with_it() {
             "the claim",
         )
         .await;
+        assert!(!controller.is_playing_or_starting());
 
         controller.play(track_a());
         pause(150).await;
         assert_eq!(controller.session_state(), SessionState::Activating);
+        assert!(controller.is_playing_or_starting());
         assert_eq!(f.downloads(), 0);
         release.open();
 
@@ -685,6 +687,41 @@ fn quitting_while_it_plays_stops_it_and_saves_where_it_was_left() {
         controller.shutdown().await;
         assert!(!f.player.is_playing());
         assert_eq!(f.posted_positions(7)[before..], [33000]);
+        assert_eq!(controller.pending_progress_count(), 0);
+    });
+}
+
+#[test]
+fn quitting_does_not_lose_the_position_to_a_server_that_does_not_answer() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+
+        let _never = f.hold(Some("POST"), "/progress");
+        f.player.elapsed.set(33.0);
+        let quitting = tokio::time::timeout(Duration::from_millis(150), controller.shutdown());
+        assert!(quitting.await.is_err());
+        let left = PendingProgressStore::new(f.file("pending-progress.json")).entries();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].position_ms, 33000);
+    });
+}
+
+#[test]
+fn quitting_after_another_device_took_over_leaves_its_position() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+
+        f.script.progress_post_status.set(409);
+        f.player.elapsed.set(33.0);
+        controller.shutdown().await;
+        assert_eq!(controller.session_state(), SessionState::Displaced);
+        assert_eq!(controller.pending_progress_count(), 0);
     });
 }
 

@@ -305,9 +305,12 @@ impl Playback {
     }
 
     /// Something plays, or is on its way to: it is made ready, or its start
-    /// waits for the server.
+    /// waits for the server, or for the claim under way.
     pub fn is_playing_or_starting(&self) -> bool {
-        self.player.is_playing() || self.pending_start.get().is_some() || self.is_busy()
+        self.player.is_playing()
+            || self.pending_start.get().is_some()
+            || self.is_busy()
+            || (self.session_state.get() == SessionState::Activating && self.starts_on_claim())
     }
 
     pub fn is_offline(&self) -> bool {
@@ -1318,23 +1321,39 @@ impl Playback {
             self.suppress_next_pause_progress_save.set(true);
             self.player.toggle_playback();
         }
-        self.save_progress_if_active().await;
+        let Some(track) = self
+            .current_track_id()
+            .filter(|_| self.has_position_to_save())
+        else {
+            return;
+        };
+        let (position_ms, duration_ms) = (self.player_position_ms(), self.player_duration_ms());
+        // Queued first: the app does not wait for a server that does not
+        // answer, and the next launch would go on from the server's position.
+        self.enqueue_pending_progress(track.clone(), position_ms, duration_ms, false);
+        let is_saved = self.save_progress(position_ms, duration_ms, false).await;
+        // Refused because another device plays: its position stands.
+        if is_saved || self.session_state.get() == SessionState::Displaced {
+            self.forget_queued(&track, Utc::now());
+        }
     }
 
     async fn save_progress_if_active(&self) {
+        if self.has_position_to_save() {
+            self.save_progress(self.player_position_ms(), self.player_duration_ms(), false)
+                .await;
+        }
+    }
+
+    fn has_position_to_save(&self) -> bool {
         // Not at the natural end: the pause and the end both come from it,
         // and this completed=false write would race the completed=true one.
-        if self.session_state.get() != SessionState::Active
-            || self.replay_confirm_needed.get()
-            || self.player.has_finished_playback()
-            || self.is_completing_current()
-            || self.player.playback_unsupported()
-            || !self.player.has_loaded_audio()
-        {
-            return;
-        }
-        self.save_progress(self.player_position_ms(), self.player_duration_ms(), false)
-            .await;
+        self.session_state.get() == SessionState::Active
+            && !self.replay_confirm_needed.get()
+            && !self.player.has_finished_playback()
+            && !self.is_completing_current()
+            && !self.player.playback_unsupported()
+            && self.player.has_loaded_audio()
     }
 
     /// Whether the server accepted the write.
