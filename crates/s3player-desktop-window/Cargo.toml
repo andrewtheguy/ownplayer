@@ -2,6 +2,7 @@
 name = "s3player-desktop-window"
 version = "0.0.0"
 edition.workspace = true
+license.workspace = true
 publish = false
 description = "The s3player desktop client's window: ui/*.slint, what it shows and what it sends"
 

@@ -2,6 +2,7 @@
 name = "s3player-server"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 description = "The s3player server and indexer, with the web UI embedded in release builds"
 
