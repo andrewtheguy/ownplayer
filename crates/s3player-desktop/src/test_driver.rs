@@ -14,6 +14,8 @@
 //! | `{"op":"ids"}` | `ids`: every accessible id on screen |
 //! | `{"op":"window"}` | `visible`, `minimized`, `width`, `height` |
 //! | `{"op":"minimize"}` | minimizes the window |
+//! | `{"op":"close"}` | presses the window's close button |
+//! | `{"op":"quit"}` | what Cmd+Q does on a Mac, and Quit in the tray's menu on Windows |
 //! | `{"op":"resize","width":520,"height":640}` | asks for that size, in logical pixels |
 //! | `{"op":"screenshot"}` | `width`, `height`, `rgba` (base64) |
 //!
@@ -63,6 +65,8 @@ enum Request {
     Ids,
     Window,
     Minimize,
+    Close,
+    Quit,
     Resize {
         width: f32,
         height: f32,
@@ -203,6 +207,16 @@ fn handle(window: &AppWindow, request: Request) -> anyhow::Result<Value> {
         }
         Request::Minimize => {
             window.window().set_minimized(true);
+            Ok(json!({}))
+        }
+        Request::Close => {
+            window
+                .window()
+                .dispatch_event_with_result(slint::platform::WindowEvent::CloseRequested)?;
+            Ok(json!({}))
+        }
+        Request::Quit => {
+            crate::desktop::press_quit()?;
             Ok(json!({}))
         }
         Request::Resize { width, height } => {

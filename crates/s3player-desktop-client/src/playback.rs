@@ -304,6 +304,12 @@ impl Playback {
         )
     }
 
+    /// Something plays, or is on its way to: it is made ready, or its start
+    /// waits for the server.
+    pub fn is_playing_or_starting(&self) -> bool {
+        self.player.is_playing() || self.pending_start.get().is_some() || self.is_busy()
+    }
+
     pub fn is_offline(&self) -> bool {
         self.is_offline.get()
     }
@@ -1263,8 +1269,7 @@ impl Playback {
     /// The session is another device's. What played here, or was on its way
     /// to, stops, a download included, and goes on when it is taken back.
     fn handle_displacement(&self) {
-        let was_starting =
-            self.player.is_playing() || self.pending_start.get().is_some() || self.is_busy();
+        let was_starting = self.is_playing_or_starting();
         if self.auth.player_session_token().is_some() {
             self.auth.set_player_session_token(None);
         }
@@ -1304,6 +1309,16 @@ impl Playback {
         if let Some(timer) = self.progress_timer.take() {
             timer.cancel();
         }
+    }
+
+    /// Stop what plays and save where it was left: the app is closing, and the
+    /// last save may be seconds old.
+    pub async fn shutdown(&self) {
+        if self.player.is_playing() {
+            self.suppress_next_pause_progress_save.set(true);
+            self.player.toggle_playback();
+        }
+        self.save_progress_if_active().await;
     }
 
     async fn save_progress_if_active(&self) {

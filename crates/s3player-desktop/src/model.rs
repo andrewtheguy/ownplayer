@@ -35,6 +35,10 @@ use self::status::Status;
 use self::uploads::UploadQueue;
 use crate::VERSION;
 
+/// Closing the window quits the app. Elsewhere it only puts the window away, and
+/// quitting is a choice of its own, which needs no question for what plays.
+const CLOSING_QUITS: bool = !cfg!(any(target_os = "macos", windows));
+
 /// What the app asks of the system around its window.
 pub trait Shell {
     /// Open the system's dialog to choose audio files, which are answered
@@ -312,15 +316,32 @@ impl Model {
             Action::AskQuit => {
                 // Over any other: the window's own button asked.
                 self.dialogs.close();
+                // An upload is lost, playback goes on another time: with both,
+                // the upload is what to ask about.
+                let (title, message, close) = if self.uploads.is_busy() {
+                    (
+                        "Quit while uploading?",
+                        "Files are still being uploaded. What is not finished is lost.",
+                        "Keep uploading",
+                    )
+                } else if self.quitting_stops_playback() {
+                    (
+                        "Quit while playing?",
+                        "Playback stops. The next time, it goes on from here.",
+                        "Keep playing",
+                    )
+                } else {
+                    // It ended since the window asked.
+                    return self.shell.quit();
+                };
                 self.dialogs.open(Dialog {
                     purpose: Purpose::Quit,
-                    title: "Quit while uploading?".to_owned(),
-                    message: "Files are still being uploaded. What is not finished is lost."
-                        .to_owned(),
+                    title: title.to_owned(),
+                    message: message.to_owned(),
                     primary: Some("Quit".to_owned()),
                     destructive: true,
                     secondary: None,
-                    close: "Keep uploading".to_owned(),
+                    close: close.to_owned(),
                 });
             }
             Action::DialogPrimary => match self.dialogs.current().map(|dialog| dialog.purpose) {
@@ -360,9 +381,16 @@ impl Model {
         }
     }
 
-    /// End the app's sessions: the window is closing.
+    /// Save where playback is and end the app's sessions: the app is closing.
     pub async fn shutdown(&self) {
+        // Over the session that ends next.
+        self.playback.shutdown().await;
         self.auth.shutdown().await;
+    }
+
+    /// Quitting would stop what plays, and may be by accident.
+    fn quitting_stops_playback(&self) -> bool {
+        CLOSING_QUITS && self.playback.is_playing_or_starting()
     }
 
     pub fn view(&self) -> ViewState {
@@ -424,7 +452,7 @@ impl Model {
         }
 
         view.header.has_uploads = self.library.has_uploads();
-        view.confirm_close = self.uploads.is_busy();
+        view.confirm_close = self.uploads.is_busy() || self.quitting_stops_playback();
         self.library.view(&mut view, Utc::now());
         self.panel.view(&mut view);
         if view.player.expanded {

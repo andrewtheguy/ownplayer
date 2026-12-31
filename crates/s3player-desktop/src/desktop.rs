@@ -19,6 +19,8 @@ use s3player_desktop_client::p2p::P2pCore;
 use s3player_desktop_client::playback::Playback;
 use s3player_desktop_client::settings::{JsonFileSettings, LaunchSettings, SettingsStore};
 use s3player_desktop_client::stores::{PendingProgressStore, SnapshotStore};
+#[cfg(windows)]
+use s3player_desktop_window::AppTray;
 use s3player_desktop_window::command::Command;
 use s3player_desktop_window::view::ViewState;
 use s3player_desktop_window::{Action, AppWindow, Presenter};
@@ -64,6 +66,8 @@ struct WindowSide {
     media: MediaSide,
     /// The dialog to choose files is open.
     choosing: bool,
+    #[cfg(windows)]
+    tray: Option<AppTray>,
 }
 
 /// What the app's thread asks of the window's thread besides showing things.
@@ -81,10 +85,43 @@ impl Shell for WindowShell {
     }
 
     fn quit(&self) {
-        let _ = slint::invoke_from_event_loop(|| {
-            let _ = slint::quit_event_loop();
-        });
+        let _ = self
+            .window
+            .upgrade_in_event_loop(|window| leave_event_loop(&window));
     }
+}
+
+/// End the app, unless that would stop something the user is asked about: then
+/// ask first.
+fn request_quit(window: &AppWindow, commands: &mpsc::UnboundedSender<Command>) {
+    let confirm = WINDOW_SIDE.with_borrow(|side| {
+        side.as_ref()
+            .is_some_and(|side| side.presenter.confirm_close())
+    });
+    if confirm {
+        // The question is in the window, which may be minimized or closed.
+        bring_forward(window);
+        let _ = commands.send(Command::ui(Action::AskQuit));
+    } else {
+        leave_event_loop(window);
+    }
+}
+
+/// The app ends after this: see the end of [`run`]. What is on screen does not
+/// wait for that.
+fn leave_event_loop(window: &AppWindow) {
+    let _ = window.hide();
+    #[cfg(windows)]
+    WINDOW_SIDE.with_borrow_mut(|side| side.as_mut().and_then(|side| side.tray.take()));
+    let _ = slint::quit_event_loop();
+}
+
+/// Show the window, also when it was minimized or closed.
+fn bring_forward(window: &AppWindow) {
+    window.window().set_minimized(false);
+    let _ = window.show();
+    #[cfg(target_os = "macos")]
+    crate::macos::after_showing(window);
 }
 
 /// Open the system's dialog for audio files, unless it is open.
@@ -153,8 +190,8 @@ fn on_window_thread(work: impl FnOnce(&mut WindowSide) + Send + 'static) {
     });
 }
 
-/// Run the app until its window is closed. `arguments` are the launch
-/// arguments after the program's name.
+/// Run the app until it is quit (see [`handle_closing`]).
+/// `arguments` are the launch arguments after the program's name.
 pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     let paths = AppPaths::from_environment()?;
     logging::init(&paths.logs());
@@ -162,6 +199,8 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
         Ok(lock) => lock,
         Err(LockError::AlreadyRunning) => {
             // The app is running: bring its window forward and leave.
+            #[cfg(windows)]
+            crate::windows::give_foreground_away();
             if !activate_running_instance(&paths, ACTIVATION_TIMEOUT) {
                 log::warn!("s3player is running but did not answer");
             }
@@ -196,19 +235,10 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
         presenter,
         media: MediaSide::Waiting(Vec::new()),
         choosing: false,
+        #[cfg(windows)]
+        tray: None,
     }));
-    let close_commands = commands.clone();
-    window.window().on_close_requested(move || {
-        let confirm = WINDOW_SIDE.with_borrow(|side| {
-            side.as_ref()
-                .is_some_and(|side| side.presenter.confirm_close())
-        });
-        if !confirm {
-            return slint::CloseRequestResponse::HideWindow;
-        }
-        let _ = close_commands.send(Command::ui(Action::AskQuit));
-        slint::CloseRequestResponse::KeepWindowShown
-    });
+    handle_closing(&window, &commands);
     let shell = WindowShell {
         window: window.as_weak(),
         commands: commands.clone(),
@@ -218,10 +248,7 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     let weak = window.as_weak();
     let _activation = ActivationServer::start(&paths, &lock, move || {
         log::info!("A second launch asks for the window");
-        let _ = weak.upgrade_in_event_loop(|window| {
-            window.window().set_minimized(false);
-            let _ = window.show();
-        });
+        let _ = weak.upgrade_in_event_loop(|window| bring_forward(&window));
     })
     .inspect_err(|error| log::warn!("A second launch will not find this one: {error}"));
 
@@ -238,7 +265,8 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
         })
         .context("cannot start the app's thread")?;
 
-    let result = slint::run_event_loop().context("the window's event loop failed");
+    // Not `run_event_loop`, which ends when the window is closed.
+    let result = slint::run_event_loop_until_quit().context("the window's event loop failed");
     stop.cancel();
     // The sessions get a moment to end; the process does not wait for a
     // network that is gone.
@@ -250,6 +278,75 @@ pub fn run(arguments: Vec<String>) -> anyhow::Result<()> {
     log::logger().flush();
     drop(lock);
     result
+}
+
+/// Closing the window quits the app.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn handle_closing(window: &AppWindow, commands: &mpsc::UnboundedSender<Command>) {
+    let (weak, commands) = (window.as_weak(), commands.clone());
+    window.window().on_close_requested(move || {
+        if let Some(window) = weak.upgrade() {
+            request_quit(&window, &commands);
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+}
+
+/// Closing the window only puts it away, and the app plays on. The system's own
+/// place for running apps brings it back or quits: the Dock on a Mac, the
+/// notification area on Windows. Without that the window closes all the same,
+/// and a second launch brings it back.
+#[cfg(any(target_os = "macos", windows))]
+fn handle_closing(window: &AppWindow, commands: &mpsc::UnboundedSender<Command>) {
+    #[cfg(windows)]
+    window
+        .window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    #[cfg(target_os = "macos")]
+    crate::macos::put_away_on_close(window);
+    let commands = commands.clone();
+    let (quitting, opening) = (window.as_weak(), window.as_weak());
+    // Both in the event loop, not in the middle of the system's own call.
+    let quit = move || {
+        let commands = commands.clone();
+        let _ = quitting.upgrade_in_event_loop(move |window| request_quit(&window, &commands));
+    };
+    let open = move || {
+        let _ = opening.upgrade_in_event_loop(|window| bring_forward(&window));
+    };
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::macos::handle_app_requests(quit, open) {
+        log::error!("The app does not hear Cmd+Q or its Dock icon: {error:#}");
+    }
+    #[cfg(windows)]
+    match AppTray::new() {
+        Ok(tray) => {
+            tray.on_quit(quit);
+            tray.on_open(open);
+            WINDOW_SIDE.with_borrow_mut(|side| {
+                if let Some(side) = side {
+                    side.tray = Some(tray);
+                }
+            });
+        }
+        Err(error) => log::error!("No icon in the notification area: {error}"),
+    }
+}
+
+/// What Cmd+Q does on a Mac, and Quit in the tray's menu on Windows.
+#[cfg(feature = "test-driver")]
+pub fn press_quit() -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    crate::macos::press_quit();
+    #[cfg(windows)]
+    WINDOW_SIDE.with_borrow(|side| {
+        let tray = side.as_ref().and_then(|side| side.tray.as_ref());
+        tray.context("no tray icon").map(AppTray::invoke_quit)
+    })?;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    anyhow::bail!("only the close button quits here");
+    #[cfg(any(target_os = "macos", windows))]
+    Ok(())
 }
 
 /// Bring up the system's media controls once the window has its native
@@ -265,6 +362,12 @@ fn attach_media_controls(
             return;
         };
         let handle = native_window(&app);
+        #[cfg(windows)]
+        if let Some(handle) = handle
+            && let Err(error) = crate::windows::end_with_session(handle)
+        {
+            log::warn!("{error:#}");
+        }
         let media = if cfg!(windows) && handle.is_none() {
             if tries_left > 0 {
                 return attach_media_controls(window, commands, tries_left - 1);

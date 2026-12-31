@@ -1171,6 +1171,61 @@ fn an_upload_plays_from_its_row_and_shows_how_far_it_is() {
     });
 }
 
+/// On a Mac and on Windows closing the window does not quit.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn quitting_while_something_plays_asks_nothing() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![("memo.mp3".to_owned(), 0)];
+        f.open_uploads().await;
+        f.act_on(Action::OpenRow, 0);
+        f.until("it to play", |view| view.transport.play_label == "Pause")
+            .await;
+        assert!(!f.view().confirm_close);
+        f.act(Action::AskQuit);
+        assert_eq!(f.view().dialog.kind, DialogKind::None);
+        assert_eq!(f.shell.quits.get(), 1);
+    });
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[test]
+fn closing_while_something_plays_asks_first() {
+    run(async {
+        let f = Fixture::new(true, true);
+        *f.script.uploads.borrow_mut() = vec![("memo.mp3".to_owned(), 0)];
+        f.open_uploads().await;
+        assert!(!f.view().confirm_close);
+
+        // From the click on, not only once it is heard.
+        f.act_on(Action::OpenRow, 0);
+        assert!(f.view().confirm_close);
+        f.until("it to play", |view| view.transport.play_label == "Pause")
+            .await;
+        assert!(f.view().confirm_close);
+        f.act(Action::AskQuit);
+        let view = f.view();
+        assert_eq!(view.dialog.title, "Quit while playing?");
+        assert_eq!(view.dialog.close, "Keep playing");
+        f.act(Action::DialogClose);
+        assert!(f.player.is_playing());
+        assert_eq!(f.shell.quits.get(), 0);
+
+        f.act(Action::AskQuit);
+        f.act(Action::DialogPrimary);
+        assert_eq!(f.shell.quits.get(), 1);
+
+        // Paused, nothing is lost. It may pause just as the window asks.
+        f.act(Action::TogglePlayback);
+        let view = f.view();
+        assert!(!view.confirm_close);
+        f.act(Action::AskQuit);
+        assert_eq!(f.view().dialog.kind, DialogKind::None);
+        assert_eq!(f.shell.quits.get(), 2);
+    });
+}
+
 #[test]
 fn an_upload_is_deleted_only_once_confirmed() {
     run(async {

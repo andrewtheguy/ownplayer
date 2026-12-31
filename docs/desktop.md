@@ -19,6 +19,7 @@ touches, here and from the [build cache](#what-a-change-builds):
 |---|---|---|
 | `s3player-desktop` | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
 | | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
+| | `src/macos.rs`, `windows.rs` | What each system asks of an app whose window may be closed: to quit, and to show it again |
 | | `src/secrets.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The key that seals the settings' secrets, the data directory, single instance, the log |
 | | `linux/`, `windows/`, `icons/` | What the packages are made with |
 | `s3player-desktop-window` | `src/lib.rs`, `ui/*.slint` | The window: it shows a `ViewState` (`src/view.rs`) and sends `Command`s (`src/command.rs`), and decides nothing |
@@ -81,12 +82,36 @@ Known limits:
   uploaded.
 - An MP3 joined from several files as they are (`cat a.mp3 b.mp3`) ends after
   the first: that is the length its header states.
-- While files are being uploaded, closing the window asks first. On a Mac,
-  Cmd+Q and Quit in the menu do not: they end the app, and the uploads with it.
 
 Everything but the window lives on one thread in `Rc`s (no locks). The window
 thread sends `Command`s over a channel; the app thread answers with a whole
 `ViewState`, of which the window applies what changed.
+
+## Closing and quitting
+
+The app is not ended by accident, in the way each system has for that:
+
+- **On a Mac** closing the window only puts it away, as in other players: the
+  app plays on, and a click on its Dock icon (or opening it again) brings the
+  window back. Cmd+Q, and Quit in the menu or the Dock, end it.
+- **On Windows** closing the window (its button, Alt+F4, the taskbar) puts it
+  away too, as music players there do. The app has an icon in the notification
+  area: a click on it, or starting the app again, brings the window back, and
+  Quit in its menu ends the app. Windows 11 shows a new icon only behind
+  the arrow until the user drags it out.
+- **On Linux** closing the window ends the app: not every desktop has a place
+  for such an icon.
+
+While a file is being uploaded, quitting asks first on every system, as the upload
+would be lost, and brings the window forward to ask. While something plays, only
+Linux asks: elsewhere quitting is never what closing the window does, and
+playback goes on from its saved position the next time. Logging out, restarting
+and shutting down are not held up by a question, nor is an installer on Windows
+that needs the app's files; what is being uploaded then is lost.
+
+What the systems ask is answered in `src/macos.rs` and `src/windows.rs`, and the
+icon is `ui/tray.slint`; when to ask the user is
+`ViewState::confirm_close`, and what is `Action::AskQuit` in `src/model.rs`.
 
 ## Running it
 

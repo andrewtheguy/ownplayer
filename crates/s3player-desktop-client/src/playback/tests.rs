@@ -673,6 +673,22 @@ fn pausing_saves_the_position_once() {
 }
 
 #[test]
+fn quitting_while_it_plays_stops_it_and_saves_where_it_was_left() {
+    run(async {
+        let f = Fixture::new();
+        let controller = f.controller(true);
+        controller.play(track_a());
+        wait_until(|| f.player.is_playing(), "playback to start").await;
+        let before = f.progress_posts(7).len();
+
+        f.player.elapsed.set(33.0);
+        controller.shutdown().await;
+        assert!(!f.player.is_playing());
+        assert_eq!(f.posted_positions(7)[before..], [33000]);
+    });
+}
+
+#[test]
 fn the_natural_end_saves_one_completion_and_asks_before_replaying() {
     run(async {
         let f = Fixture::new();

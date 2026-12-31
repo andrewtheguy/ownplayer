@@ -16,6 +16,11 @@ slint.workspace = true
 # The element queries of the tests, for the test driver.
 i-slint-backend-testing = { workspace = true, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+# ui/tray.slint, which is an empty shell without it. On Linux it would bring in
+# a D-Bus client for nothing.
+slint = { workspace = true, features = ["system-tray"] }
+
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
 tokio = { workspace = true, features = ["sync"] }
