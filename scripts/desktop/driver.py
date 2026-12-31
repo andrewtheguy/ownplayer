@@ -1,7 +1,7 @@
 """Drive the desktop client through its test driver.
 
-A build with `--features test-driver`, started with `S3PLAYER_TEST_PORT`,
-answers on that loopback port (`crates/s3player-desktop/src/test_driver.rs`).
+A build with `--features test-driver`, started with `OWNPLAYER_TEST_PORT`,
+answers on that loopback port (`crates/ownplayer-desktop/src/test_driver.rs`).
 Controls are found by the `accessible-id` they carry in `ui/*.slint` and used
 through their accessibility actions, as a screen reader would use them.
 """

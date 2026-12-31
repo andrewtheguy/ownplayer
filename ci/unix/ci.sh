@@ -35,8 +35,8 @@ if [ "$(uname -s)" != Darwin ]; then
     step 'Server: clippy' clippy --locked --all-targets -- -D warnings
     step 'Server: test' test --locked
 fi
-step 'Desktop client: clippy' clippy --locked -p 's3player-desktop*' --all-targets --features test-driver -- -D warnings
-step 'Desktop client: test' test --locked -p 's3player-desktop*'
+step 'Desktop client: clippy' clippy --locked -p 'ownplayer-desktop*' --all-targets --features test-driver -- -D warnings
+step 'Desktop client: test' test --locked -p 'ownplayer-desktop*'
 
 echo ''
 echo 'all steps passed'

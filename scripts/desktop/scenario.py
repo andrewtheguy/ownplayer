@@ -14,9 +14,9 @@
                --api) or over P2P (--server-id)
   --out        where the run's data, sound and screenshots go
 
-The app plays into a file (S3PLAYER_AUDIO_OUT) that the steps listen to, keeps
-its data under --out (S3PLAYER_DATA_DIR) and asks no keychain
-(S3PLAYER_KEYCHAIN=mock), so a run touches nothing of the user's. It needs a
+The app plays into a file (OWNPLAYER_AUDIO_OUT) that the steps listen to, keeps
+its data under --out (OWNPLAYER_DATA_DIR) and asks no keychain
+(OWNPLAYER_KEYCHAIN=mock), so a run touches nothing of the user's. It needs a
 display: on Linux scripts/desktop/e2e.sh brings one up. Python 3.9, no
 packages.
 
@@ -169,10 +169,10 @@ class Run:
         os.makedirs(self.out, exist_ok=True)
         environment = dict(os.environ)
         environment.update({
-            "S3PLAYER_DATA_DIR": self.data,
-            "S3PLAYER_AUDIO_OUT": self.audio,
-            "S3PLAYER_KEYCHAIN": "mock",
-            "S3PLAYER_TEST_PORT": str(self.o.port),
+            "OWNPLAYER_DATA_DIR": self.data,
+            "OWNPLAYER_AUDIO_OUT": self.audio,
+            "OWNPLAYER_KEYCHAIN": "mock",
+            "OWNPLAYER_TEST_PORT": str(self.o.port),
         })
         open(self.audio, "wb").close()
         self.log = open(os.path.join(self.out, "app.log"), "ab")
@@ -198,7 +198,7 @@ class Run:
     def launch_again(self):
         """A second launch, which leaves to the app that runs."""
         second = subprocess.Popen([self.o.app], env={
-            **os.environ, "S3PLAYER_DATA_DIR": self.data, "S3PLAYER_KEYCHAIN": "mock"},
+            **os.environ, "OWNPLAYER_DATA_DIR": self.data, "OWNPLAYER_KEYCHAIN": "mock"},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             second.wait(30)
@@ -767,7 +767,7 @@ class Run:
         os.makedirs(files, exist_ok=True)
         long = self.download_episode(self.all_episodes()[0]["id"], os.path.join(files, "戲曲 & memo"))
         short, other = (os.path.join(files, name) for name in ("steps.mp3", "notes.txt"))
-        shutil.copyfile(os.path.join(REPOSITORY, "crates", "s3player-desktop-audio", "testdata", "steps.mp3"), short)
+        shutil.copyfile(os.path.join(REPOSITORY, "crates", "ownplayer-desktop-audio", "testdata", "steps.mp3"), short)
         with open(other, "w", encoding="utf-8") as file:
             file.write("not audio")
 

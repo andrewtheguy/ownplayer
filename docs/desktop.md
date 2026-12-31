@@ -1,11 +1,11 @@
 # The desktop client
 
-`crates/s3player-desktop` is the player for macOS, Windows and Linux: a Rust
+`crates/ownplayer-desktop` is the player for macOS, Windows and Linux: a Rust
 app with a [Slint](https://slint.dev) window. The iOS app is a separate SwiftUI
-app in `../s3player-ios`.
+app in `../ownplayer-ios`.
 
 It is a client of the JSON API like the web UI: it signs in by the server's URL
-or over P2P (`crates/s3player-core`, linked directly, with mDNS), downloads an
+or over P2P (`crates/ownplayer-core`, linked directly, with mDNS), downloads an
 episode whole before playing it, and holds the player session the way the other
 clients do. Where the server has an uploads bucket, its Uploads page takes, plays
 and deletes files of the user's own (see [Uploads](architecture.md#uploads)).
@@ -17,20 +17,20 @@ touches, here and from the [build cache](#what-a-change-builds):
 
 | Crate | Path | What |
 |---|---|---|
-| `s3player-desktop` | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
+| `ownplayer-desktop` | `src/model.rs`, `src/model/` | What the screens show (`ViewState`) and what their controls do (`Command`); `uploads.rs` is the queue of files being sent |
 | | `src/desktop.rs` | Start-up: the window on the main thread, everything else on one thread of its own; the system's dialog to choose files |
 | | `src/macos.rs`, `windows.rs` | What each system asks of an app whose window may be closed: to quit, and to show it again |
 | | `src/secrets.rs`, `paths.rs`, `instance.rs`, `logging.rs` | The key that seals the settings' secrets, the data directory, single instance, the log |
 | | `linux/`, `windows/`, `icons/` | What the packages are made with |
-| `s3player-desktop-window` | `src/lib.rs`, `ui/*.slint` | The window: it shows a `ViewState` (`src/view.rs`) and sends `Command`s (`src/command.rs`), and decides nothing |
-| `s3player-desktop-client` | `src/api.rs`, `catalog.rs` | The API client and its types |
+| `ownplayer-desktop-window` | `src/lib.rs`, `ui/*.slint` | The window: it shows a `ViewState` (`src/view.rs`) and sends `Command`s (`src/command.rs`), and decides nothing |
+| `ownplayer-desktop-client` | `src/api.rs`, `catalog.rs` | The API client and its types |
 | | `src/auth.rs`, `p2p.rs` | Sign-in by URL or P2P, launch validation, the heartbeat |
 | | `src/playback.rs`, `downloader.rs`, `stores.rs`, `scrubber.rs` | The player session, the progress queue, the one cached file, the chapter scrubber |
 | | `src/settings.rs` | The settings file |
-| `s3player-desktop-audio` | `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
+| `ownplayer-desktop-audio` | `src/audio.rs`, `player.rs` | Decoding (symphonia for AAC `.m4a` and for `.mp3`, libopus for Opus `.ogg`) and output (rodio, or a file) |
 | | `src/audio/he_aac.rs`, `src/audio/he_aac/` | HE-AAC `.m4a`, which symphonia does not decode: how it is told from AAC, and the system's decoder on each platform |
 | | `src/media_controls.rs` | Media keys and the system's Now Playing |
-| `s3player-desktop-base` | `src/lib.rs`, `changes.rs`, `audio_player.rs`, `now_playing.rs` | What the others share: tasks of the app's thread, and the interfaces between the player and its users |
+| `ownplayer-desktop-base` | `src/lib.rs`, `changes.rs`, `audio_player.rs`, `now_playing.rs` | What the others share: tasks of the app's thread, and the interfaces between the player and its users |
 
 ### What a change builds
 
@@ -39,15 +39,15 @@ build cache of `../devtools` does the same for a crate with any file changed.
 
 | A change in | Builds again |
 |---|---|
-| the model, start-up, packaging files, the version | `s3player-desktop` |
-| the API, sign-in, the player session | `-client`, `s3player-desktop` |
-| `ui/*.slint` | `-window`, `s3player-desktop` |
-| decoding, the sound device, media keys | `-audio`, `s3player-desktop` |
-| P2P (`s3player-core`) | it, `-client`, `s3player-desktop` |
+| the model, start-up, packaging files, the version | `ownplayer-desktop` |
+| the API, sign-in, the player session | `-client`, `ownplayer-desktop` |
+| `ui/*.slint` | `-window`, `ownplayer-desktop` |
+| decoding, the sound device, media keys | `-audio`, `ownplayer-desktop` |
+| P2P (`ownplayer-core`) | it, `-client`, `ownplayer-desktop` |
 | `-base` | all five |
 
 `-client`, `-window` and `-audio` do not depend on each other. All but
-`s3player-desktop` stay at version `0.0.0`, so a release does not build them
+`ownplayer-desktop` stay at version `0.0.0`, so a release does not build them
 again. A change of `ui/*.slint` builds the model too, since a `ViewState` is made
 of the types that Slint generates from `ui/state.slint`.
 
@@ -118,7 +118,7 @@ icon is `ui/tray.slint`; when to ask the user is
 ## Running it
 
 ```
-cargo run -p s3player-desktop
+cargo run -p ownplayer-desktop
 ```
 
 against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
@@ -127,11 +127,11 @@ against a server, for example `./scripts/dev-stack.sh --p2p`. On Linux it needs
 
 | Environment | |
 |---|---|
-| `S3PLAYER_DATA_DIR` | Where settings, the cached episode and logs go, instead of the user's data directory |
-| `S3PLAYER_KEYCHAIN=mock` | Ask no keychain: secrets are sealed with a well-known key. Testing only |
-| `S3PLAYER_AUDIO_OUT` | Play into this file (f32le, 48 kHz, stereo) instead of the sound device |
-| `S3PLAYER_TEST_PORT` | With the `test-driver` feature: answer the scenario scripts on this port |
-| `RUST_LOG` | The log filter; the log is `logs/s3player.log` in the data directory |
+| `OWNPLAYER_DATA_DIR` | Where settings, the cached episode and logs go, instead of the user's data directory |
+| `OWNPLAYER_KEYCHAIN=mock` | Ask no keychain: secrets are sealed with a well-known key. Testing only |
+| `OWNPLAYER_AUDIO_OUT` | Play into this file (f32le, 48 kHz, stereo) instead of the sound device |
+| `OWNPLAYER_TEST_PORT` | With the `test-driver` feature: answer the scenario scripts on this port |
+| `RUST_LOG` | The log filter; the log is `logs/ownplayer.log` in the data directory |
 
 Launch arguments sign in without the form: `-auth.mode url -auth.host <url>
 -auth.token <token>`, or `-auth.mode p2p -auth.p2p.serverID <id> -auth.token
@@ -145,12 +145,12 @@ queued progress and the stored player session. Pointed at another server than
 the stored sign-in's, the app takes one server's audio for the other's (files
 are named by episode ID) and sends it the other's queued progress. What the run
 changes is stored as usual, and signing out removes the stored sign-in too. To
-keep a run apart, give it an empty data directory with `S3PLAYER_DATA_DIR`, as
+keep a run apart, give it an empty data directory with `OWNPLAYER_DATA_DIR`, as
 the scenarios do. To change servers in normal use, sign out and in again:
 signing out clears all of it.
 
 The sign-in token and the P2P key are sealed in the settings file with a key
-kept in the system's keychain ("s3player Safe Storage": the macOS Keychain, the
+kept in the system's keychain ("OwnPlayer Safe Storage": the macOS Keychain, the
 Windows Credential Manager, the Secret Service on Linux).
 
 ## The window's look
@@ -245,15 +245,15 @@ the shortcuts live in one place, the `KeyBinding`s of `ui/app.slint`.
 ## Tests
 
 ```
-cargo clippy -p 's3player-desktop*' --all-targets --features test-driver -- -D warnings
-cargo test -p 's3player-desktop*'
+cargo clippy -p 'ownplayer-desktop*' --all-targets --features test-driver -- -D warnings
+cargo test -p 'ownplayer-desktop*'
 ./scripts/desktop/e2e.sh
 ```
 
 - **Unit tests** run the logic against a fake server and a fake player, and
   the decoder and the real player against test media, playing into a file.
   `src/model/tests.rs` drives the screens' state as the window does.
-- **The window's test** (`src/tests.rs` of `s3player-desktop-window`) runs the
+- **The window's test** (`src/tests.rs` of `ownplayer-desktop-window`) runs the
   real window without a display (`i-slint-backend-testing`, pinned to the Slint
   version): what a `ViewState` shows, and what controls and shortcuts send.
 - **The scenarios** (`scripts/desktop/scenario.py`) drive the real window
@@ -276,7 +276,7 @@ and run the scenarios there with its port forwarded:
 ./scripts/dev-stack.sh --p2p                       # prints the endpoint ID
 ssh -f -N -R 8010:127.0.0.1:8010 <the machine>
 # on that machine, from a desktop session:
-python3 scripts/desktop/scenario.py all --app target/debug/s3player-desktop \
+python3 scripts/desktop/scenario.py all --app target/debug/ownplayer-desktop \
     --api http://localhost:8010 --mode p2p --server-id <endpoint ID> \
     --show Morning --day 2026-12-20 --chapters
 ```
@@ -290,9 +290,9 @@ given: a dev stack only.
 
 ## Packages
 
-The release workflow publishes `s3player-desktop-client-macos-arm64.dmg`,
-`s3player-desktop-client-windows-amd64.msi` and
-`s3player-desktop-client-<suite>-<arch>.deb` with the server, under the same version
+The release workflow publishes `ownplayer-desktop-client-macos-arm64.dmg`,
+`ownplayer-desktop-client-windows-amd64.msi` and
+`ownplayer-desktop-client-<suite>-<arch>.deb` with the server, under the same version
 (`[workspace.package]` in the root `Cargo.toml`). The first two are made with
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
 (`[package.metadata.packager]` in the crate's `Cargo.toml`), the `.deb` with
@@ -305,12 +305,12 @@ There is a `.deb` for Debian 13 (`trixie`) and one for Ubuntu 26.04
 what it depends on; `dpkg -i` does not:
 
 ```
-sudo apt install ./s3player-desktop-client-trixie-amd64.deb
+sudo apt install ./ownplayer-desktop-client-trixie-amd64.deb
 ```
 
-The package is `s3player-desktop`, the program `s3player-desktop`, and the
-application menu has it as s3player (`linux/s3player.desktop`). `sudo apt remove
-s3player-desktop` removes it and leaves the data in `~/.local/share/s3player`.
+The package is `ownplayer-desktop`, the program `ownplayer-desktop`, and the
+application menu has it as OwnPlayer (`linux/ownplayer.desktop`). `sudo apt remove
+ownplayer-desktop` removes it and leaves the data in `~/.local/share/ownplayer`.
 
 - **Depends** names the libraries the app links (`$auto`), FFmpeg's libavcodec
   among them, whose version is the suite's own, and, by hand, those
@@ -354,7 +354,7 @@ C++ toolset that builds the app; the installer asks for a runtime at least as ne
 
 ```
 $env:CARGO_PACKAGER_VC_VERSION = "14.51"
-cargo packager --release -p s3player-desktop --formats wix
+cargo packager --release -p ownplayer-desktop --formats wix
 ```
 
 ### macOS: signing and notarizing
@@ -376,10 +376,10 @@ xcrun notarytool store-credentials <profile> --key AuthKey_XXXX.p8 --key-id <KEY
 
 `--skip-notarize` signs only and `--unsigned` does neither; Gatekeeper blocks a
 downloaded copy of either. The result is
-`dist/macos/s3player-desktop-client-macos-arm64.dmg`.
+`dist/macos/ownplayer-desktop-client-macos-arm64.dmg`.
 
 The release workflow reads five organization secrets, shared with
-`s3player-ios`. Its first job imports the certificate and has Apple check the
+`ownplayer-ios`. Its first job imports the certificate and has Apple check the
 API key, so a missing or wrong one stops the run before anything is built:
 
 | Secret | Value |
@@ -404,6 +404,6 @@ is one).
 To check an image:
 
 ```
-spctl -a -t open --context context:primary-signature -vv s3player-desktop-client-macos-arm64.dmg
-xcrun stapler validate s3player-desktop-client-macos-arm64.dmg
+spctl -a -t open --context context:primary-signature -vv ownplayer-desktop-client-macos-arm64.dmg
+xcrun stapler validate ownplayer-desktop-client-macos-arm64.dmg
 ```

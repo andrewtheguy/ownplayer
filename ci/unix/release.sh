@@ -6,20 +6,20 @@
 # installer is ci/windows/ci.ps1 -Package.
 #
 # The macOS disk image is notarized with a notarytool keychain profile on the Mac,
-# s3player-notary unless S3PLAYER_NOTARY_PROFILE names another (docs/desktop.md).
+# s3player-notary unless OWNPLAYER_NOTARY_PROFILE names another (docs/desktop.md).
 # A build that is not published is signed only.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 target_dir="${CARGO_TARGET_DIR:-target}"
-notary_profile="${S3PLAYER_NOTARY_PROFILE:-s3player-notary}"
+notary_profile="${OWNPLAYER_NOTARY_PROFILE:-s3player-notary}"
 
 # server ASSET — the server's binary, gzipped as tmp/release/ASSET.gz.
 server() {
   # The server alone: the workspace's default members also hold the crate shared
   # with the apps.
-  S3PLAYER_PREBUILT_FRONTEND=frontend/dist cargo build --release --locked -p s3player-server
-  gzip -c "$target_dir/release/s3player" > "tmp/release/$1.gz"
+  OWNPLAYER_PREBUILT_FRONTEND=frontend/dist cargo build --release --locked -p ownplayer-server
+  gzip -c "$target_dir/release/ownplayer" > "tmp/release/$1.gz"
 }
 
 case "$*" in
@@ -37,8 +37,8 @@ case "$*" in
 
   linux-amd64 | linux-arm64)
     arch=${1#linux-}
-    server "s3player-server-linux-$arch"
-    cp "$target_dir/release/s3player" tmp/image/s3player
+    server "ownplayer-server-linux-$arch"
+    cp "$target_dir/release/ownplayer" tmp/image/ownplayer
     # Debian's and Ubuntu's packages, each built in its suite's own image. Their
     # target dirs and those images go below the server's target dir, which the build
     # cache keeps, so none of it stays on the machine. That cache also gives the
@@ -51,9 +51,9 @@ case "$*" in
     ;;
 
   macos-arm64)
-    server s3player-server-macos-arm64
+    server ownplayer-server-macos-arm64
     ./build-apple.sh release
-    (cd dist/apple && zip -qr ../../tmp/release/libs3player-apple.xcframework.zip libs3player-app.xcframework)
+    (cd dist/apple && zip -qr ../../tmp/release/libownplayer-apple.xcframework.zip libownplayer-app.xcframework)
     if [ "$RELEASE_PUBLISH" = true ]; then
       notarize=(--notary-profile "$notary_profile")
     else

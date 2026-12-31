@@ -52,7 +52,7 @@ export function AppHeader() {
             aria-hidden="true"
             className="h-6 w-6 rounded-sm"
           />
-          s3player
+          OwnPlayer
         </Link>
         <nav
           aria-label="Main"

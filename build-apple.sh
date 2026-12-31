@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# Build the P2P client core (crates/s3player-core) for the iOS app: a static
+# Build the P2P client core (crates/ownplayer-core) for the iOS app: a static
 # library for iOS devices and the iOS Simulator, both Apple Silicon only,
-# bundled with its C header into dist/apple/libs3player-app.xcframework.
+# bundled with its C header into dist/apple/libownplayer-app.xcframework.
 #
-# The sibling app (../s3player-ios) links it through its own Swift package: by
+# The sibling app (../ownplayer-ios) links it through its own Swift package: by
 # default the copy a release of this repo publishes
-# (libs3player-apple.xcframework.zip), or this local build, reached through a
-# committed symlink, when S3PLAYER_LOCAL_XCFRAMEWORK=1. This script only
+# (libownplayer-apple.xcframework.zip), or this local build, reached through a
+# committed symlink, when OWNPLAYER_LOCAL_XCFRAMEWORK=1. This script only
 # writes dist/apple. It runs on a Mac: xcodebuild makes the bundle.
 #
 # Usage:
@@ -18,7 +18,7 @@ set -euo pipefail
 
 PROFILE="${1:-release}"
 TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
-# The app's deployment target (../s3player-ios/project.yml). A library built
+# The app's deployment target (../ownplayer-ios/project.yml). A library built
 # for a newer OS than the app's makes the linker warn.
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.4}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,12 +32,12 @@ esac
 
 command -v xcodebuild >/dev/null || { echo "xcodebuild not found: this script needs a Mac with Xcode" >&2; exit 1; }
 
-HEADERS="crates/s3player-core/apple"
+HEADERS="crates/ownplayer-core/apple"
 # Where cargo puts the libraries: CARGO_TARGET_DIR when a CI driver moves the
 # build cache out of the checkout, else ./target.
 TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
 DIST="$SCRIPT_DIR/dist/apple"
-XCFRAMEWORK="$DIST/libs3player-app.xcframework"
+XCFRAMEWORK="$DIST/libownplayer-app.xcframework"
 
 libraries=()
 for target in "${TARGETS[@]}"; do
@@ -45,10 +45,10 @@ for target in "${TARGETS[@]}"; do
     echo "Installing Rust target ${target}..."
     rustup target add "$target"
   fi
-  echo "Building libs3player_core.a [$PROFILE] for $target ..."
+  echo "Building libownplayer_core.a [$PROFILE] for $target ..."
   # shellcheck disable=SC2086  # CARGO_FLAGS is empty or one word
-  cargo rustc -p s3player-core --lib --crate-type staticlib --locked ${CARGO_FLAGS} --target "$target"
-  libraries+=(-library "${TARGET_DIR}/${target}/${OUT_SUBDIR}/libs3player_core.a" -headers "$HEADERS")
+  cargo rustc -p ownplayer-core --lib --crate-type staticlib --locked ${CARGO_FLAGS} --target "$target"
+  libraries+=(-library "${TARGET_DIR}/${target}/${OUT_SUBDIR}/libownplayer_core.a" -headers "$HEADERS")
 done
 
 echo "Creating $(basename "$XCFRAMEWORK") ..."
@@ -59,6 +59,6 @@ xcodebuild -create-xcframework "${libraries[@]}" -output "$XCFRAMEWORK"
 echo "Staged: $XCFRAMEWORK"
 echo
 echo "To build the app against it:"
-echo "    cd ../s3player-ios"
-echo "    S3PLAYER_LOCAL_XCFRAMEWORK=1 xcodegen generate"
-echo "    S3PLAYER_LOCAL_XCFRAMEWORK=1 xcodebuild -project s3player-app.xcodeproj -scheme s3player-app ..."
+echo "    cd ../ownplayer-ios"
+echo "    OWNPLAYER_LOCAL_XCFRAMEWORK=1 xcodegen generate"
+echo "    OWNPLAYER_LOCAL_XCFRAMEWORK=1 xcodebuild -project ownplayer-app.xcodeproj -scheme ownplayer-app ..."

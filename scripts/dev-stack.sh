@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# A real server to point a client at: the `s3player` binary built from this
+# A real server to point a client at: the `ownplayer` binary built from this
 # working tree, against a Silo S3 server and a throwaway Postgres, with a few
 # short playable episodes indexed, and an empty bucket for uploads. For trying the web UI or the Apple app
-# (../s3player-ios) by hand, where the e2e suite's own servers are gone as
+# (../ownplayer-ios) by hand, where the e2e suite's own servers are gone as
 # soon as it ends.
 #
 #   ./scripts/dev-stack.sh           # HTTP on 127.0.0.1:8010
@@ -37,8 +37,8 @@ SERVER_PORT="${DEV_STACK_PORT:-8010}"
 S3_PORT="${DEV_STACK_S3_PORT:-9410}"
 PG_PORT="${DEV_STACK_PG_PORT:-55433}"
 check_ports "$SERVER_PORT" "$S3_PORT" "$PG_PORT"
-ACCESS_KEY="s3player-dev"
-SECRET_KEY="s3player-dev-secret"
+ACCESS_KEY="ownplayer-dev"
+SECRET_KEY="ownplayer-dev-secret"
 BUCKET="dev"
 UPLOADS_BUCKET="dev-uploads"
 PASSWORD="dev-stack"
@@ -57,13 +57,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 
-info "building s3player"
-(cd "$project_root" && cargo build -p s3player-server)
-binary="${CARGO_TARGET_DIR:-${project_root}/target}/debug/s3player"
+info "building ownplayer"
+(cd "$project_root" && cargo build -p ownplayer-server)
+binary="${CARGO_TARGET_DIR:-${project_root}/target}/debug/ownplayer"
 
 mkdir -p "${runtime}/audio"
 start_silo "$runtime" "$S3_PORT" "$ACCESS_KEY" "$SECRET_KEY"
-start_postgres "s3player-dev-stack" "$PG_PORT" dev
+start_postgres "ownplayer-dev-stack" "$PG_PORT" dev
 
 # s3 METHOD PATH [FILE], PATH being BUCKET[/KEY]: no S3 client is assumed, so the requests are curl's.
 s3() {

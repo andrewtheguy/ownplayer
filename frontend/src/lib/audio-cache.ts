@@ -6,7 +6,7 @@
 
 import { apiUrl } from '@/lib/api'
 
-const CACHE_NAME = 's3player-audio'
+const CACHE_NAME = 'ownplayer-audio'
 
 /** A file is cached under the API path it comes from. */
 function cacheKey(audioPath: string): string {

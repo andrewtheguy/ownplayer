@@ -23,7 +23,7 @@ import { formatAbsolute, formatPosition, formatRelative } from '@/lib/format'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import { cn } from '@/lib/utils'
 
-// The types the server takes (`audio_type` in crates/s3player-server/src/audio.rs).
+// The types the server takes (`audio_type` in crates/ownplayer-server/src/audio.rs).
 const EXTENSIONS = ['.m4a', '.ogg', '.mp3']
 
 // The most S3 takes in a single PUT.

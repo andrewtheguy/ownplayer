@@ -46,8 +46,8 @@ Write-Host '== toolchain =='
 & cargo clippy --version
 if ($env:CARGO_TARGET_DIR) { Write-Host "   CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR" }
 
-Invoke-Step 'Desktop client: clippy' @('clippy', '--locked', '-p', 's3player-desktop*', '--all-targets', '--features', 'test-driver', '--', '-D', 'warnings')
-Invoke-Step 'Desktop client: test' @('test', '--locked', '-p', 's3player-desktop*')
+Invoke-Step 'Desktop client: clippy' @('clippy', '--locked', '-p', 'ownplayer-desktop*', '--all-targets', '--features', 'test-driver', '--', '-D', 'warnings')
+Invoke-Step 'Desktop client: test' @('test', '--locked', '-p', 'ownplayer-desktop*')
 
 if ($Package) {
     $triple = 'x86_64-pc-windows-msvc'
@@ -56,18 +56,18 @@ if ($Package) {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
     $vc = [version](Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -Raw).Trim()
     $env:CARGO_PACKAGER_VC_VERSION = "$($vc.Major).$($vc.Minor)"
-    Invoke-Step 'Desktop client: release build' @('build', '--release', '--locked', '-p', 's3player-desktop', '--target', $triple)
+    Invoke-Step 'Desktop client: release build' @('build', '--release', '--locked', '-p', 'ownplayer-desktop', '--target', $triple)
     # WiX needs a numeric product version. Only the packager's metadata gets it, in
     # this copy of the tree, so the app keeps its full release version.
     $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
-    $manifest = 'crates/s3player-desktop/Cargo.toml'
+    $manifest = 'crates/ownplayer-desktop/Cargo.toml'
     $section = '[package.metadata.packager]'
     (Get-Content $manifest -Raw).Replace($section, "$section`nversion = '$(($version -split '[-+]', 2)[0])'") |
         Set-Content $manifest -NoNewline
-    Invoke-Step 'Desktop client: installer' @('packager', '--release', '-p', 's3player-desktop', '--formats', 'wix', '--target', $triple)
+    Invoke-Step 'Desktop client: installer' @('packager', '--release', '-p', 'ownplayer-desktop', '--formats', 'wix', '--target', $triple)
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     New-Item -ItemType Directory -Force tmp\release | Out-Null
-    Copy-Item "$targetDir\$triple\release\*.msi" tmp\release\s3player-desktop-client-windows-amd64.msi
+    Copy-Item "$targetDir\$triple\release\*.msi" tmp\release\ownplayer-desktop-client-windows-amd64.msi
 }
 
 Write-Host ''

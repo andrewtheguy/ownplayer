@@ -1,6 +1,6 @@
 # Architecture
 
-s3player is a single Rust binary: an axum server with a JSON API, the React SPA embedded at build time, and a single password gate in front of both. Audio files live in S3; episode metadata, chapters, and per-episode playback state live in Postgres. A one-shot `index` subcommand walks the bucket and idempotently populates Postgres. This document is a map for new contributors; for runbook-style usage, see the README.
+OwnPlayer is a single Rust binary: an axum server with a JSON API, the React SPA embedded at build time, and a single password gate in front of both. Audio files live in S3; episode metadata, chapters, and per-episode playback state live in Postgres. A one-shot `index` subcommand walks the bucket and idempotently populates Postgres. This document is a map for new contributors; for runbook-style usage, see the README.
 
 ## Stack
 
@@ -13,13 +13,13 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 
 ### Structure
 
-The backend is the crate `crates/s3player-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/s3player-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; `crates/s3player-desktop` and the `crates/s3player-desktop-*` under it are the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
+The backend is the crate `crates/ownplayer-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/ownplayer-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; `crates/ownplayer-desktop` and the `crates/ownplayer-desktop-*` under it are the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
 
 - **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `UPLOADS_S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
 - **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
 - **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated and single-page listing, whole-object fetch, error-code helper.
 - **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
-- **P2P (experimental)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are in the workspace crate `crates/s3player-core`.
+- **P2P (experimental)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are in the workspace crate `crates/ownplayer-core`.
 - **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
 - **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
 - **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
@@ -32,14 +32,14 @@ The backend is the crate `crates/s3player-server`, with one module per concern (
 
 ### Entry
 
-`s3player server` connects the pool, bootstraps the schema, builds the S3 client, and binds `$SERVER_HOST:$SERVER_PORT`. Missing required settings fail at argument parsing, before anything connects. With `--p2p` it also binds an iroh endpoint and serves the same router on it; `--p2p` without a valid `P2P_SECRET_KEY` fails before anything connects. `s3player index [--overwrite]` runs the indexer once and exits. `s3player p2p-keygen` prints a new P2P key and its endpoint ID, and needs no settings. SIGINT/SIGTERM stop the server gracefully, both listeners together.
+`ownplayer server` connects the pool, bootstraps the schema, builds the S3 client, and binds `$SERVER_HOST:$SERVER_PORT`. Missing required settings fail at argument parsing, before anything connects. With `--p2p` it also binds an iroh endpoint and serves the same router on it; `--p2p` without a valid `P2P_SECRET_KEY` fails before anything connects. `ownplayer index [--overwrite]` runs the indexer once and exits. `ownplayer p2p-keygen` prints a new P2P key and its endpoint ID, and needs no settings. SIGINT/SIGTERM stop the server gracefully, both listeners together.
 
 ### Auth gate
 
 `auth::site_password_gate` is middleware over every route, including the SPA fallback:
 
 - `/login` — always allowed (the internal HTML form).
-- `/api/v1/*` — require either the `s3player_auth` HMAC cookie or an `Authorization: Bearer <token>` header; unauthenticated → 401 `{"detail": "unauthenticated"}`. Exempt: `/api/v1/auth/login`.
+- `/api/v1/*` — require either the `ownplayer_auth` HMAC cookie or an `Authorization: Bearer <token>` header; unauthenticated → 401 `{"detail": "unauthenticated"}`. Exempt: `/api/v1/auth/login`.
 - Everything else (SPA routes and assets) — unauthenticated → 303 redirect to `/login?next=…`.
 
 The auth token is a deterministic HMAC-SHA256 value keyed by the shared site password over a fixed message. Browsers receive it as a browser-session cookie from the HTML form at `/login`; non-browser clients (mobile apps, CLIs, scripts) obtain the same token by `POST /api/v1/auth/login` with `{"password": "..."}` and present it as a bearer token. There is no per-user identity, and the token does not expire unless `SITE_PASSWORD` rotates. Comparisons are constant-time.
@@ -48,15 +48,15 @@ For standalone native, mobile, desktop, or CLI clients the JSON API is sufficien
 
 ### P2P (experimental)
 
-`s3player server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the apps use it (the desktop client in `crates/s3player-desktop`, the iOS app in `../s3player-ios`); the web UI is served over HTTP as before.
+`ownplayer server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the apps use it (the desktop client in `crates/ownplayer-desktop`, the iOS app in `../ownplayer-ios`); the web UI is served over HTTP as before.
 
-- **Transport** — one iroh connection (QUIC, ALPN `s3player/http/1`) per client; every bi-directional stream on it is one plain HTTP/1.1 connection. The server feeds accepted streams to axum through a custom `axum::serve::Listener` (`p2p::P2pListener`) and serves them the same `server::router` as the TCP listener. The ALPN names this framing and changes with it; the API version stays in the request path.
+- **Transport** — one iroh connection (QUIC, ALPN `ownplayer/http/1`) per client; every bi-directional stream on it is one plain HTTP/1.1 connection. The server feeds accepted streams to axum through a custom `axum::serve::Listener` (`p2p::P2pListener`) and serves them the same `server::router` as the TCP listener. The ALPN names this framing and changes with it; the API version stays in the request path.
 - **Auth** — unchanged, because the router is: `POST /api/v1/auth/login` with the site password, then the bearer token. Nothing in the P2P path authenticates a client. The app makes its iroh key when it signs in and keeps it, with the token, until it signs out, so there is no key to set up and none made again at each start; it identifies nobody and is not a secret to guard. The endpoint ID is an address, as a URL is: knowing it gets a client as far as the password gate.
 - **Identity** — the server's endpoint ID is the public half of `P2P_SECRET_KEY`, which therefore has to be set and kept. A client dials it and never accepts connections itself.
 - **Finding each other** — the server uses iroh's n0 preset: it registers with n0's public relays, publishes its relay address to n0's DNS, and announces itself over mDNS. A client resolves the endpoint ID through n0's DNS, and one started with `ClientConfig::mdns` also looks on the local network over mDNS. The desktop client does that; the iOS app does not: iroh's mDNS sends raw multicast, which iOS refuses without the `com.apple.developer.networking.multicast` entitlement, so the dependency is compiled out there. Connections start on the relay and move to a direct path when hole punching succeeds; `P2P_PORT` fixes the server's UDP port for a firewall rule.
-- **The app's side** — `crates/s3player-core/src/p2p/client.rs`: a loopback TCP listener on a random port, each of whose connections is copied onto a stream of its own. The app's HTTP stack talks to `http://127.0.0.1:<port>` and is otherwise unchanged. The iroh connection is made on demand and replaced when it dies; while the server cannot be reached, local connections are closed unanswered, which the app sees as a transport error. The bridge copies bytes and checks nothing, and any process on the device can connect to it, which gives that process what it would have over a URL: the sign-in.
-- **Status** — `GET /api/v1/status` gives the endpoint ID, which the web UI's status page shows for copying into the app. The app's own status sheet shows how its connection reaches the server: `Session::snapshot` (`crates/s3player-core/src/p2p/paths.rs`) lists the connection's open paths, each direct or through a relay, with the one traffic goes over marked. With them comes how long the connection has been up, or how long the last one that ended was. The paths are read when asked for; all that watches a connection is one task waiting for it to close, so that its time ends then and not when somebody next looks.
-- **Packaging** — the desktop client depends on the crate directly. For the iOS app `build-apple.sh` builds it as a static library with a C interface (its `src/ffi.rs`, compiled for iOS alone and declared by hand in `apple/s3player_p2p.h`), for iOS and the iOS Simulator into `dist/apple/libs3player-app.xcframework`; the release workflow publishes that as `libs3player-apple.xcframework.zip`, which the app pins by URL and checksum.
+- **The app's side** — `crates/ownplayer-core/src/p2p/client.rs`: a loopback TCP listener on a random port, each of whose connections is copied onto a stream of its own. The app's HTTP stack talks to `http://127.0.0.1:<port>` and is otherwise unchanged. The iroh connection is made on demand and replaced when it dies; while the server cannot be reached, local connections are closed unanswered, which the app sees as a transport error. The bridge copies bytes and checks nothing, and any process on the device can connect to it, which gives that process what it would have over a URL: the sign-in.
+- **Status** — `GET /api/v1/status` gives the endpoint ID, which the web UI's status page shows for copying into the app. The app's own status sheet shows how its connection reaches the server: `Session::snapshot` (`crates/ownplayer-core/src/p2p/paths.rs`) lists the connection's open paths, each direct or through a relay, with the one traffic goes over marked. With them comes how long the connection has been up, or how long the last one that ended was. The paths are read when asked for; all that watches a connection is one task waiting for it to close, so that its time ends then and not when somebody next looks.
+- **Packaging** — the desktop client depends on the crate directly. For the iOS app `build-apple.sh` builds it as a static library with a C interface (its `src/ffi.rs`, compiled for iOS alone and declared by hand in `apple/ownplayer_p2p.h`), for iOS and the iOS Simulator into `dist/apple/libownplayer-app.xcframework`; the release workflow publishes that as `libownplayer-apple.xcframework.zip`, which the app pins by URL and checksum.
 
 ### Public API
 
@@ -64,7 +64,7 @@ For standalone native, mobile, desktop, or CLI clients the JSON API is sufficien
 
 #### Versioning
 
-The API is versioned by path, and the server serves exactly one version: `API_PREFIX` in `crates/s3player-core/src/lib.rs`. Every route is nested under it, and `server::api_version_gate`, the outermost middleware, answers any other `/api/*` path — an older version, a newer one, or no version at all — with 400 `{"detail": "unsupported api version, this server serves /api/v1"}`, before the auth gate, so an incompatible client is told so whether or not it is signed in. Nothing else in the API answers 400 (malformed input is 422), so clients recognise a version mismatch by the status alone. There is no negotiation and no overlap: once the server moves to `/api/v2`, `/api/v1` stops working.
+The API is versioned by path, and the server serves exactly one version: `API_PREFIX` in `crates/ownplayer-core/src/lib.rs`. Every route is nested under it, and `server::api_version_gate`, the outermost middleware, answers any other `/api/*` path — an older version, a newer one, or no version at all — with 400 `{"detail": "unsupported api version, this server serves /api/v1"}`, before the auth gate, so an incompatible client is told so whether or not it is signed in. Nothing else in the API answers 400 (malformed input is 422), so clients recognise a version mismatch by the status alone. There is no negotiation and no overlap: once the server moves to `/api/v2`, `/api/v1` stops working.
 
 - **Bump the version** only for a change that breaks existing clients: removing or renaming an endpoint or field, changing a field's type or meaning, a new required input, or changed status codes or auth.
 - **Keep the version** for a change existing clients can ignore: a new endpoint, a new optional parameter, or a new response field.
@@ -147,7 +147,7 @@ The indexer is safe to re-run: every write is an upsert or a conditional update.
 
 #### Sidecar requirements
 
-Any importer can feed s3player: it uploads the audio to `shows/<station>/…/<name>.m4a` (or `.ogg`) and, beside it, a JSON object at the same key plus `.metadata.json`. The station comes from the key; everything else comes from the sidecar:
+Any importer can feed OwnPlayer: it uploads the audio to `shows/<station>/…/<name>.m4a` (or `.ogg`) and, beside it, a JSON object at the same key plus `.metadata.json`. The station comes from the key; everything else comes from the sidecar:
 
 | Field | Required | Without it |
 |---|---|---|
@@ -174,7 +174,7 @@ Chapter times are milliseconds from the start of the audio file, so a show whose
 }
 ```
 
-These are s3player's requirements alone. `radio_show_tools` is one importer, and its `docs/show_sidecar.md` says what its own transcribe and summarize steps read from the same file: `show.date` is optional there, but not here.
+These are OwnPlayer's requirements alone. `radio_show_tools` is one importer, and its `docs/show_sidecar.md` says what its own transcribe and summarize steps read from the same file: `show.date` is optional there, but not here.
 
 ## Frontend
 
@@ -206,28 +206,28 @@ In release builds the SPA is embedded in the binary and served by `assets::stati
 
 - **`frontend/src/lib/api.ts`** — `apiFetch` (GET), `apiPostJson` (POST), and `apiDelete` (DELETE) wrap `fetch` and on 401 redirect to `/login?next=…`. `playerApi` is a small typed object exposing `claim`, `validate`, `progress` (carries `completed`), `getProgress`, `deleteProgress`; progress is addressed by API path, an episode's or an upload's. `uploadsApi` is `list`, `upload` (an `XMLHttpRequest`, for its upload progress) and `remove`.
 - **`components/audio-player.tsx`** — `AudioPlayer`, the player of both the episode and the upload page. It is given an `AudioSource`: where the audio and its position are, what to show, and the chapters, if any.
-- **`lib/audio-cache.ts`** — single-file audio cache in Cache Storage (`s3player-audio`), matching the Apple app, for episodes and uploads alike: opening a player page plays the local copy if this episode is cached, else streams. Once the tab's player session is active, every other episode's file is dropped and the whole file downloads alongside the stream; the player swaps to the local copy at the same position the next time it is paused. A tab that starts playback with the local copy already loaded drops any other episode cached since, but does not put its own copy back if another tab replaced it: it keeps playing from memory, and the next visit downloads again. A local copy the browser cannot load is dropped and the page streams for the rest of the visit, resuming playback if it was playing.
+- **`lib/audio-cache.ts`** — single-file audio cache in Cache Storage (`ownplayer-audio`), matching the Apple app, for episodes and uploads alike: opening a player page plays the local copy if this episode is cached, else streams. Once the tab's player session is active, every other episode's file is dropped and the whole file downloads alongside the stream; the player swaps to the local copy at the same position the next time it is paused. A tab that starts playback with the local copy already loaded drops any other episode cached since, but does not put its own copy back if another tab replaced it: it keeps playing from memory, and the next visit downloads again. A local copy the browser cannot load is dropped and the page streams for the rest of the visit, resuming playback if it was playing.
 - **`useMediaSession(options)`** (`lib/use-media-session.ts`) — publishes the player to the OS media controls (lock screen, notification, headsets, cars) through the Media Session API: title, artwork (`public/artwork/*.png`), playback state, position for the scrubber, and handlers for play, pause, seek and scrub. Next/previous skip 30s forward and 15s back, since headsets often have only those buttons. Everything is cleared when the page closes and while it may not play (not the active session, awaiting a replay confirmation, unplayable audio); in the latter case a play handler that does nothing stays, because without one the browser starts the audio itself on a media key. Known limitation: while the stream loads to replace an unreadable local copy mid-playback, the player shows as paused although it will resume, so a headset's play/pause button needs two presses to cancel the resume.
 - **`useFetch<T>(path)`** (`lib/use-fetch.ts`) — drop-in `{ data, error, loading }` hook used by every list page.
 - **`usePlayerSession(episodeId)`** (`lib/playerSession.ts`) — owns the player session lifecycle:
   - On a fresh tab, starts inactive so opening a player page does not displace another device. The user must explicitly start playback, which calls `claim()`.
-  - The claim token is stored in a ref AND mirrored to `sessionStorage` (key `s3player.session_token`) so the same tab rehydrates as `active` across React remounts, hot reloads, full reloads, and navigation between episodes — no per-episode scoping, since the backend session row is global.
+  - The claim token is stored in a ref AND mirrored to `sessionStorage` (key `ownplayer.session_token`) so the same tab rehydrates as `active` across React remounts, hot reloads, full reloads, and navigation between episodes — no per-episode scoping, since the backend session row is global.
   - Token is sent as `X-Player-Session` on every write.
   - State machine: `inactive → pending → active | displaced | error`. Transient call failures (network, 5xx) keep the active session and surface a non-blocking `transientError`; only HTTP 409 flips to `displaced`.
   - A periodic heartbeat calls `validate` while paused.
   - Exposes `postProgress` (which carries the `completed` flag) and `claim`.
-  - Keeps `lastProgressSavedAt`, when the server last accepted a progress write from this tab (mirrored to `sessionStorage`, key `s3player.last_progress_saved_at`), for the status page. The Stations page's "Mark as completed" writes progress itself and records it with `noteProgressSaved`.
+  - Keeps `lastProgressSavedAt`, when the server last accepted a progress write from this tab (mirrored to `sessionStorage`, key `ownplayer.last_progress_saved_at`), for the status page. The Stations page's "Mark as completed" writes progress itself and records it with `noteProgressSaved`.
 
 ### Build / dev
 
-`frontend/vite.config.ts` proxies `/api` and `/login` to the backend dev server so Vite and the Rust server work as one origin from the browser's perspective. Dev builds of the binary embed no UI. Release builds run `bun run build` from `build.rs` into Cargo's `OUT_DIR` (`S3PLAYER_FRONTEND_OUT_DIR`), compile it in with `rust-embed`, and need no proxy.
+`frontend/vite.config.ts` proxies `/api` and `/login` to the backend dev server so Vite and the Rust server work as one origin from the browser's perspective. Dev builds of the binary embed no UI. Release builds run `bun run build` from `build.rs` into Cargo's `OUT_DIR` (`OWNPLAYER_FRONTEND_OUT_DIR`), compile it in with `rust-embed`, and need no proxy.
 
 ## Key flows
 
 ### Indexing
 
 ```
-s3player index
+ownplayer index
   → sqlx pool + bootstrap_schema
   → S3 ListObjectsV2 (paginated) per station prefix
   → split listing into audio set (.m4a, .ogg) and .metadata.json sidecars
@@ -275,10 +275,10 @@ The two episode filters are mutually exclusive, so an episode should not appear 
 - Router tests through `tower::ServiceExt::oneshot` with a lazy, never-connecting pool (`test_support.rs`): login form and cookie flow, bearer/cookie auth, 401/redirect behaviour, validation 422s, missing session tokens.
 - P2P in process (`p2p.rs`): a server endpoint and the app's bridge on loopback, with relays off and the same lazy pool. Sign-in and the auth gate work through the bridge as they do over HTTP, and a server that is gone shows as a transport error and an `Unreachable` state. One of these waits out the 15s dial timeout.
 
-`tests/e2e.rs` is the end-to-end suite: it runs the real `s3player` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, uploads, the player session, `POSTGRES_*` settings, SIGTERM shutdown, and P2P: the app's bridge against the real binary, by address so no relay is involved, for sign-in, browsing, audio and progress writes. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `S3PLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
+`tests/e2e.rs` is the end-to-end suite: it runs the real `ownplayer` binary (`index` and `server`) against a [Silo](https://github.com/pgsty/silo) S3 server (a MinIO fork) and Postgres, seeding objects with the S3 SDK and asserting over HTTP and SQL. It covers the indexer (skips, overwrite, soft-delete/restore, via its `done:` stats line), every API route, auth flows, audio ranges and presigned URLs, chapter summaries, uploads, the player session, `POSTGRES_*` settings, SIGTERM shutdown, and P2P: the app's bridge against the real binary, by address so no relay is involved, for sign-in, browsing, audio and progress writes. Each test makes its own bucket and database, so tests run in parallel. The tests are `#[ignore]`d; `scripts/e2e.sh` downloads Silo (checksum-pinned, into `tmp/tools`), starts it and a `postgres:17-alpine` container (podman or docker, or an existing server via `OWNPLAYER_E2E_DATABASE_URL`), runs them, and tears everything down. `scripts/e2e.sh --coverage` runs unit and e2e tests under `cargo-llvm-cov` for one combined report (`tmp/coverage/`).
 
 ## Deployment
 
-The Dockerfile compiles nothing: its one stage, `runtime-prebuilt`, copies the Linux binary built by the release workflow (frontend embedded) into a `debian:trixie-slim` runtime with `tini`. `ENTRYPOINT` is `tini --` and `CMD` is `s3player server`, with `SERVER_HOST=0.0.0.0`.
+The Dockerfile compiles nothing: its one stage, `runtime-prebuilt`, copies the Linux binary built by the release workflow (frontend embedded) into a `debian:trixie-slim` runtime with `tini`. `ENTRYPOINT` is `tini --` and `CMD` is `ownplayer server`, with `SERVER_HOST=0.0.0.0`.
 
-CI (`.github/workflows/ci.yml`, started by hand) runs clippy, unit tests, a CLI smoke test, the e2e suite (`scripts/e2e.sh` with a Postgres service container), and the frontend lint/typecheck/build. A separate job lints and tests the desktop client on Linux and Windows; on macOS that is a workflow of its own (`desktop-macos.yml`), also started by hand, which runs on the organization's self-hosted `macvm` runners (they take only workflows as they are on `main`). The release workflow (`release.yml`) builds the frontend once, embeds it into the Linux and macOS server binaries via `S3PLAYER_PREBUILT_FRONTEND`, builds the Apple app's P2P core with `build-apple.sh`, packages the desktop client (a signed and notarized `.dmg`, an `.msi`, and a `.deb` per Debian/Ubuntu release and architecture), publishes a GitHub release, and pushes multi-arch images. There is no automated indexer run; `s3player index` is invoked manually or by an out-of-band scheduler when new files land in S3.
+CI (`.github/workflows/ci.yml`, started by hand) runs clippy, unit tests, a CLI smoke test, the e2e suite (`scripts/e2e.sh` with a Postgres service container), and the frontend lint/typecheck/build. A separate job lints and tests the desktop client on Linux and Windows; on macOS that is a workflow of its own (`desktop-macos.yml`), also started by hand, which runs on the organization's self-hosted `macvm` runners (they take only workflows as they are on `main`). The release workflow (`release.yml`) builds the frontend once, embeds it into the Linux and macOS server binaries via `OWNPLAYER_PREBUILT_FRONTEND`, builds the Apple app's P2P core with `build-apple.sh`, packages the desktop client (a signed and notarized `.dmg`, an `.msi`, and a `.deb` per Debian/Ubuntu release and architecture), publishes a GitHub release, and pushes multi-arch images. There is no automated indexer run; `ownplayer index` is invoked manually or by an out-of-band scheduler when new files land in S3.

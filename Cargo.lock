@@ -5988,6 +5988,161 @@ dependencies = [
 ]
 
 [[package]]
+name = "ownplayer-core"
+version = "0.0.0"
+dependencies = [
+ "env_logger",
+ "hex",
+ "iroh",
+ "iroh-mdns-address-lookup",
+ "log",
+ "serde_json",
+ "swarm-discovery",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ownplayer-desktop"
+version = "0.3.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "apple-native-keyring-store",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "chrono",
+ "dirs",
+ "env_filter",
+ "interprocess",
+ "keyring-core",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "ownplayer-desktop-audio",
+ "ownplayer-desktop-base",
+ "ownplayer-desktop-client",
+ "ownplayer-desktop-window",
+ "rand 0.10.5",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "slint",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+ "windows",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "ownplayer-desktop-audio"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "ffmpeg-sys-next",
+ "log",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "opus-prebuilt",
+ "ownplayer-desktop-base",
+ "rodio",
+ "souvlaki",
+ "symphonia",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "windows",
+]
+
+[[package]]
+name = "ownplayer-desktop-base"
+version = "0.0.0"
+dependencies = [
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "ownplayer-desktop-client"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
+ "ownplayer-core",
+ "ownplayer-desktop-base",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+]
+
+[[package]]
+name = "ownplayer-desktop-window"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "i-slint-backend-testing",
+ "ownplayer-desktop-base",
+ "slint",
+ "slint-build",
+ "tokio",
+]
+
+[[package]]
+name = "ownplayer-server"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "aws-sdk-s3",
+ "aws-smithy-mocks",
+ "axum",
+ "chrono",
+ "clap",
+ "dotenvy",
+ "env_logger",
+ "futures",
+ "hex",
+ "hmac 0.13.0",
+ "http-body",
+ "http-body-util",
+ "log",
+ "new_mime_guess",
+ "ownplayer-core",
+ "rand 0.10.5",
+ "reqwest",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "sqlx",
+ "subtle",
+ "sync_wrapper",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "urlencoding",
+]
+
+[[package]]
 name = "papaya"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7151,161 +7306,6 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
-name = "s3player-core"
-version = "0.0.0"
-dependencies = [
- "env_logger",
- "hex",
- "iroh",
- "iroh-mdns-address-lookup",
- "log",
- "serde_json",
- "swarm-discovery",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "s3player-desktop"
-version = "0.2.10"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "apple-native-keyring-store",
- "base64 0.22.1",
- "block2 0.6.2",
- "chrono",
- "dirs",
- "env_filter",
- "interprocess",
- "keyring-core",
- "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "rand 0.10.5",
- "raw-window-handle",
- "rfd",
- "s3player-desktop-audio",
- "s3player-desktop-base",
- "s3player-desktop-client",
- "s3player-desktop-window",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "slint",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "urlencoding",
- "windows",
- "windows-native-keyring-store",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
-name = "s3player-desktop-audio"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "cpal",
- "ffmpeg-sys-next",
- "log",
- "objc2-audio-toolbox",
- "objc2-core-audio-types",
- "opus-prebuilt",
- "rodio",
- "s3player-desktop-base",
- "souvlaki",
- "symphonia",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "windows",
-]
-
-[[package]]
-name = "s3player-desktop-base"
-version = "0.0.0"
-dependencies = [
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "s3player-desktop-client"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "chrono",
- "http-body-util",
- "hyper",
- "hyper-util",
- "log",
- "reqwest",
- "s3player-core",
- "s3player-desktop-base",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "urlencoding",
-]
-
-[[package]]
-name = "s3player-desktop-window"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "i-slint-backend-testing",
- "s3player-desktop-base",
- "slint",
- "slint-build",
- "tokio",
-]
-
-[[package]]
-name = "s3player-server"
-version = "0.2.10"
-dependencies = [
- "anyhow",
- "aws-sdk-s3",
- "aws-smithy-mocks",
- "axum",
- "chrono",
- "clap",
- "dotenvy",
- "env_logger",
- "futures",
- "hex",
- "hmac 0.13.0",
- "http-body",
- "http-body-util",
- "log",
- "new_mime_guess",
- "rand 0.10.5",
- "reqwest",
- "rust-embed",
- "s3player-core",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "sqlx",
- "subtle",
- "sync_wrapper",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tower",
- "urlencoding",
-]
 
 [[package]]
 name = "same-file"

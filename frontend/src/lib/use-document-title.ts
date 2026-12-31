@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-const BRAND = 's3player'
+const BRAND = 'OwnPlayer'
 
 export function useDocumentTitle(title: string | null | undefined): void {
   useEffect(() => {

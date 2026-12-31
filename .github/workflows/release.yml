@@ -22,7 +22,7 @@ permissions:
   packages: write
 
 env:
-  GHCR_IMAGE: ghcr.io/andrewtheguy/s3player
+  GHCR_IMAGE: ghcr.io/andrewtheguy/ownplayer
 
 jobs:
   # First, so that a bad certificate or notarization key stops the run before
@@ -116,7 +116,7 @@ jobs:
             --generate-notes \
             ${{ steps.version.outputs.is_prerelease == 'true' && '--prerelease' || '' }}
 
-  # Built once and embedded by every target via S3PLAYER_PREBUILT_FRONTEND.
+  # Built once and embedded by every target via OWNPLAYER_PREBUILT_FRONTEND.
   build-frontend:
     needs: prepare
     runs-on: ubuntu-latest
@@ -170,19 +170,19 @@ jobs:
 
       - name: Build
         env:
-          S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
+          OWNPLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
         # crate shared with the apps, which build-ios-core builds for its own targets.
-        run: cargo build --release --locked -p s3player-server
+        run: cargo build --release --locked -p ownplayer-server
 
       - name: Rename binary
-        run: mv target/release/s3player target/release/s3player-server-linux-${{ matrix.arch }}
+        run: mv target/release/ownplayer target/release/ownplayer-server-linux-${{ matrix.arch }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-server-linux-${{ matrix.arch }}
-          path: target/release/s3player-server-linux-${{ matrix.arch }}
+          name: ownplayer-server-linux-${{ matrix.arch }}
+          path: target/release/ownplayer-server-linux-${{ matrix.arch }}
 
   build-server-macos:
     needs: [prepare, build-frontend]
@@ -219,26 +219,26 @@ jobs:
 
       - name: Build
         env:
-          S3PLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
+          OWNPLAYER_PREBUILT_FRONTEND: tmp/frontend-dist
         # The server alone: the workspace's default members also hold the
         # crate shared with the apps, which build-ios-core builds for its own targets.
-        run: cargo build --release --locked -p s3player-server
+        run: cargo build --release --locked -p ownplayer-server
 
       - name: Rename binary
-        run: mv target/release/s3player target/release/s3player-server-macos-${{ matrix.arch }}
+        run: mv target/release/ownplayer target/release/ownplayer-server-macos-${{ matrix.arch }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-server-macos-${{ matrix.arch }}
-          path: target/release/s3player-server-macos-${{ matrix.arch }}
+          name: ownplayer-server-macos-${{ matrix.arch }}
+          path: target/release/ownplayer-server-macos-${{ matrix.arch }}
 
       - name: Save the cargo target dir (self-hosted runner, restic)
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-macos-${{ matrix.arch }}
 
-  # The P2P client core the iOS app links (../s3player-ios pins this asset
-  # by URL and checksum): crates/s3player-core for iOS and the iOS Simulator,
+  # The P2P client core the iOS app links (../ownplayer-ios pins this asset
+  # by URL and checksum): crates/ownplayer-core for iOS and the iOS Simulator,
   # as one xcframework.
   build-ios-core:
     needs: prepare
@@ -265,19 +265,19 @@ jobs:
         # expects it.
         run: |
           cd dist/apple
-          zip -r libs3player-apple.xcframework.zip libs3player-app.xcframework
+          zip -r libownplayer-apple.xcframework.zip libownplayer-app.xcframework
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-ios
-          path: dist/apple/libs3player-apple.xcframework.zip
+          name: ownplayer-ios
+          path: dist/apple/libownplayer-apple.xcframework.zip
 
       - name: Save the cargo target dir (self-hosted runner, restic)
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-apple
 
-  # The desktop client for macOS (crates/s3player-desktop): a disk image, signed
+  # The desktop client for macOS (crates/ownplayer-desktop): a disk image, signed
   # with Developer ID, notarized and stapled.
   build-desktop-client-macos:
     needs: prepare
@@ -313,7 +313,7 @@ jobs:
           # its jobs, which must not upgrade a tool under each other.
           command -v create-dmg >/dev/null || brew install create-dmg
           rustup target add aarch64-apple-darwin
-          cargo build --release --locked -p s3player-desktop --target aarch64-apple-darwin
+          cargo build --release --locked -p ownplayer-desktop --target aarch64-apple-darwin
 
       - name: Import the Developer ID certificate and the notarization key
         env:
@@ -344,8 +344,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-desktop-client-macos-arm64
-          path: dist/macos/s3player-desktop-client-macos-arm64.dmg
+          name: ownplayer-desktop-client-macos-arm64
+          path: dist/macos/ownplayer-desktop-client-macos-arm64.dmg
 
       - name: Save the cargo target dir (self-hosted runner, restic)
         if: success() && runner.environment == 'self-hosted'
@@ -377,22 +377,22 @@ jobs:
           $version = [version](Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -Raw).Trim()
           $env:CARGO_PACKAGER_VC_VERSION = "$($version.Major).$($version.Minor)"
           cargo binstall -y --force cargo-packager@0.11.8
-          cargo build --release --locked -p s3player-desktop --target x86_64-pc-windows-msvc
+          cargo build --release --locked -p ownplayer-desktop --target x86_64-pc-windows-msvc
           # WiX needs a numeric product version. Override only the packager
           # metadata on this runner so the app keeps its full release version.
           $msiVersion = ($env:RELEASE_VERSION -split '[-+]', 2)[0]
-          $manifest = 'crates/s3player-desktop/Cargo.toml'
+          $manifest = 'crates/ownplayer-desktop/Cargo.toml'
           $section = '[package.metadata.packager]'
           (Get-Content $manifest -Raw).Replace($section, "$section`nversion = '$msiVersion'") |
             Set-Content $manifest -NoNewline
-          cargo packager --release -p s3player-desktop --formats wix --target x86_64-pc-windows-msvc
-          Move-Item target/x86_64-pc-windows-msvc/release/*.msi s3player-desktop-client-windows-amd64.msi
+          cargo packager --release -p ownplayer-desktop --formats wix --target x86_64-pc-windows-msvc
+          Move-Item target/x86_64-pc-windows-msvc/release/*.msi ownplayer-desktop-client-windows-amd64.msi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-desktop-client-windows-amd64
-          path: s3player-desktop-client-windows-amd64.msi
+          name: ownplayer-desktop-client-windows-amd64
+          path: ownplayer-desktop-client-windows-amd64.msi
 
   # The desktop client for Linux: a .deb for each Debian and Ubuntu release it
   # supports, each built and test-installed in that release's own image.
@@ -445,8 +445,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: s3player-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}
-          path: dist/linux/s3player-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}.deb
+          name: ownplayer-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}
+          path: dist/linux/ownplayer-desktop-client-${{ matrix.suite }}-${{ matrix.arch }}.deb
           if-no-files-found: error
 
   release:
@@ -457,12 +457,12 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
-          pattern: s3player-*
+          pattern: ownplayer-*
           merge-multiple: true
 
       - name: Compress the server binaries
         # The installers and the xcframework's zip go up as built.
-        run: gzip artifacts/s3player-server-*
+        run: gzip artifacts/ownplayer-server-*
 
       - name: List artifacts
         run: ls -la artifacts/
@@ -471,7 +471,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" artifacts/s3player-* artifacts/libs3player-apple.xcframework.zip --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" artifacts/ownplayer-* artifacts/libownplayer-apple.xcframework.zip --clobber
 
       - name: Publish release (remove draft, creates the tag)
         env:
@@ -503,14 +503,14 @@ jobs:
       - name: Download the release binary
         uses: actions/download-artifact@v8
         with:
-          name: s3player-server-linux-${{ matrix.arch }}
+          name: ownplayer-server-linux-${{ matrix.arch }}
           path: tmp/bin
 
       - name: Stage the binary in the build context
         run: |
-          # The runtime-prebuilt stage copies ./s3player from the context root.
-          cp "tmp/bin/s3player-server-linux-${{ matrix.arch }}" s3player
-          chmod +x s3player
+          # The runtime-prebuilt stage copies ./ownplayer from the context root.
+          cp "tmp/bin/ownplayer-server-linux-${{ matrix.arch }}" ownplayer
+          chmod +x ownplayer
 
       - uses: docker/login-action@v4
         with:
@@ -525,7 +525,7 @@ jobs:
         run: |
           # Proves the release binary runs on the image's base: a glibc mismatch
           # would only surface here.
-          docker run --rm "${GHCR_IMAGE}:${IMAGE_TAG}" s3player --help
+          docker run --rm "${GHCR_IMAGE}:${IMAGE_TAG}" ownplayer --help
 
       - name: Push image
         run: docker push "${GHCR_IMAGE}:${IMAGE_TAG}"

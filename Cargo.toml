@@ -1,23 +1,23 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/s3player-core",
-    "crates/s3player-server",
-    "crates/s3player-desktop",
-    "crates/s3player-desktop-audio",
-    "crates/s3player-desktop-base",
-    "crates/s3player-desktop-client",
-    "crates/s3player-desktop-window",
+    "crates/ownplayer-core",
+    "crates/ownplayer-server",
+    "crates/ownplayer-desktop",
+    "crates/ownplayer-desktop-audio",
+    "crates/ownplayer-desktop-base",
+    "crates/ownplayer-desktop-client",
+    "crates/ownplayer-desktop-window",
 ]
 # All but the desktop client, whose system libraries a bare `cargo clippy` /
 # `cargo test` at the root must not need.
-default-members = ["crates/s3player-core", "crates/s3player-server"]
+default-members = ["crates/ownplayer-core", "crates/ownplayer-server"]
 
 # The release's version: of the server and of the desktop client, which are
 # released together (.github/workflows/release.yml reads it here). The other
 # crates stay at 0.0.0: a new version builds again every crate that carries it.
 [workspace.package]
-version = "0.2.10"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 
@@ -25,11 +25,11 @@ license = "MIT"
 # features each needs are in its own Cargo.toml.
 [workspace.dependencies]
 # Each binary names the crypto library it uses (see its [features]).
-s3player-core = { path = "crates/s3player-core", default-features = false }
-s3player-desktop-audio = { path = "crates/s3player-desktop-audio" }
-s3player-desktop-base = { path = "crates/s3player-desktop-base" }
-s3player-desktop-client = { path = "crates/s3player-desktop-client" }
-s3player-desktop-window = { path = "crates/s3player-desktop-window" }
+ownplayer-core = { path = "crates/ownplayer-core", default-features = false }
+ownplayer-desktop-audio = { path = "crates/ownplayer-desktop-audio" }
+ownplayer-desktop-base = { path = "crates/ownplayer-desktop-base" }
+ownplayer-desktop-client = { path = "crates/ownplayer-desktop-client" }
+ownplayer-desktop-window = { path = "crates/ownplayer-desktop-window" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 env_logger = "0.11"

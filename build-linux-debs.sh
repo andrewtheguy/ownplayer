@@ -8,13 +8,13 @@ Usage:
 
 Builds the desktop client's .deb with Docker (or podman's docker command), for each
 suite it is released for, Debian 13 (trixie) and Ubuntu 26.04 (resolute), into
-dist/linux/s3player-desktop-client-<suite>-<arch>.deb. SUITES picks the suites,
+dist/linux/ownplayer-desktop-client-<suite>-<arch>.deb. SUITES picks the suites,
 both by default. ARCH is amd64 or arm64, this machine's by default; another
 than this machine's needs QEMU's binfmt handlers, and is slow.
 
 Each package is installed on a clean image of its suite before it is written,
 to see that it depends on every library the app loads
-(crates/s3player-desktop/linux/check-deb.sh).
+(crates/ownplayer-desktop/linux/check-deb.sh).
 
 The compiled dependencies are kept for the next build in a Docker volume for each
 suite and architecture, or in the directory DEB_TARGET_DIR (an absolute path),
@@ -52,7 +52,7 @@ read -r -a SUITES <<<"${SUITES:-trixie resolute}"
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-LINUX_DIR="crates/s3player-desktop/linux"
+LINUX_DIR="crates/ownplayer-desktop/linux"
 OUT_DIR="dist/linux"
 mkdir -p "$OUT_DIR"
 # In it, so that a finished package only has to be renamed.
@@ -100,8 +100,8 @@ for suite in "${SUITES[@]}"; do
     *) die "unknown suite '$suite': trixie or resolute" ;;
   esac
   for arch in "${ARCHES[@]}"; do
-    name="s3player-desktop-deb-$suite-$arch"
-    deb="s3player-desktop-client-$suite-$arch.deb"
+    name="ownplayer-desktop-deb-$suite-$arch"
+    deb="ownplayer-desktop-client-$suite-$arch.deb"
     build_image
     if [[ -n "${DEB_TARGET_DIR:-}" ]]; then
       caches=(--volume "$DEB_TARGET_DIR:/build/target")
