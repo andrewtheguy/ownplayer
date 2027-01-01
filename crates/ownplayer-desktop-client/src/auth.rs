@@ -57,7 +57,7 @@ pub enum PlayerSessionCheck {
     Unknown,
 }
 
-/// How the app reaches the server: by URL, or over P2P (experimental) by the
+/// How the app reaches the server: by URL, or over P2P (alpha) by the
 /// server's iroh endpoint ID. Sign-in is the same either way, with the site
 /// password; only the address differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

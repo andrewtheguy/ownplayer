@@ -6,6 +6,8 @@
 
 - This project is optimized for self-hosted S3-compatible storage without API charges, like [Garage](https://garagehq.deuxfleurs.fr/) or [Ceph](https://ceph.io/). It lists and fetches objects freely: every index run lists each station and reads every metadata sidecar, and chapter summaries are listed and fetched on each request. That may cost a lot on commercial providers that charge per request, like AWS S3. Do not add caching, batching, or complexity only to save S3 requests; do it when it makes something faster or simpler.
 
+- This project is tailored to self-hosted environments: the storage (S3-compatible only, so far) might not always be online and might be cold storage that is slow to answer, and a public endpoint for the storage or the server is not always available. Do not make anything depend on the storage that can do without it, take storage that is away for storage that is empty, or need a client to reach the storage directly. See [Environment](docs/architecture.md#environment).
+
 ## Project layout
 
 - Backend: Rust (axum + sqlx + aws-sdk-s3) in `crates/ownplayer-server`, one binary `ownplayer` with `server` and `index` subcommands. Release builds embed the frontend (`build.rs` → `src/assets.rs`).

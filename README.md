@@ -12,6 +12,29 @@ opening a new player displaces the previous one.
 
 It ships as a single Rust binary with the React frontend embedded.
 
+## Made for self-hosting
+
+OwnPlayer is tailored to a server and storage you run yourself, where neither
+can be counted on the way a cloud service can:
+
+- **The storage may not always be online.** S3-compatible storage, the only kind
+  supported so far, can be on a machine that is sometimes off. The server starts
+  and the recordings can be browsed without it, as what the indexer found and
+  your positions are in Postgres. Only what is read from the storage has to wait
+  for it: audio that is not on the device yet, chapter summaries, uploads and
+  indexing.
+- **It may be cold storage**, such as hard drives that spin down and take a while
+  to answer. An archive class that needs a restore request first, such as S3
+  Glacier Flexible Retrieval, is not supported.
+- **There may be no public endpoint.** The storage only has to be reachable from
+  the server, as audio goes through the server. The server itself can stay on a
+  private network or a VPN, or be reached by the apps over
+  [P2P](#p2p-alpha), with no public address or open port. The web UI needs HTTPS
+  or `localhost` on a private network too (see [Usage](#usage)).
+
+See [the architecture doc](docs/architecture.md#environment) for what this means
+for each part.
+
 ## Configuration
 
 Every setting is read from the environment (a `.env` in the working directory
@@ -105,7 +128,7 @@ Besides the web UI the server embeds, there are two native players:
   for Debian 13 and for Ubuntu 26.04. See [docs/desktop.md](docs/desktop.md).
 - The [iOS app](https://github.com/andrewtheguy/ownplayer-ios).
 
-## P2P (experimental)
+## P2P (alpha)
 
 The apps can reach the server without a public URL. With `--p2p`, the server also listens on
 [iroh](https://www.iroh.computer): the app dials the server's endpoint ID, and

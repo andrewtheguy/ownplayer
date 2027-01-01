@@ -1,4 +1,4 @@
-//! Serving over iroh (experimental): the server is reached by its endpoint ID
+//! Serving over iroh (alpha): the server is reached by its endpoint ID
 //! and needs no public address.
 //!
 //! Each bi-directional stream of a connection is one HTTP/1.1 connection,

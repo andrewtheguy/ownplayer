@@ -1,4 +1,4 @@
-//! The P2P transport (experimental): reaches the server by its iroh endpoint
+//! The P2P transport (alpha): reaches the server by its iroh endpoint
 //! ID instead of a URL.
 //!
 //! A started session is a loopback HTTP bridge: every request the app sends to
