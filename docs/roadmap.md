@@ -11,6 +11,24 @@ Not started, in no order.
   audiobook is closed-ended: it is complete as it is, and its parts have an
   order but no date or time of day. Support it as a kind of its own beside
   shows, to browse by book and listen to from beginning to end.
+- **Podcasts, and media like them.** The shows so far are mostly long
+  recordings with many chapters, and the players are made for that: one episode
+  is chosen, downloaded, and listened to for a long time, so a download per
+  episode fits. A podcast can instead have many short episodes, where choosing
+  and waiting for each one gets in the way. Support them as a kind of their own
+  beside shows, either pulled from a podcast's URL (its feed) or as many short
+  episodes already in the storage, with a way to play that suits them: going on
+  from one episode to the next without a wait for a download in between.
+- **Connection health on the player.** Show on the player itself whether it is
+  in touch with the server, so that a failure is seen where one is listening,
+  without opening Status and working it out from "Last synced". Base it on what
+  is already sent: the progress saves while playing, and the check of the
+  player session every 30 seconds. The desktop client's badge says "Offline"
+  only when a save, a take-over or a download cannot reach the server. A save
+  the server answers with an error leaves it at "Active", and so does a failed
+  check, so while paused a lost connection does not show at all. Tell apart at
+  least: in touch, failing for a moment, and failing for long enough that
+  progress is not being saved to the server. The desktop client first.
 - **Local network discovery on iOS.** Over P2P the iOS app finds the server
   through n0's address lookup alone, so it cannot use a server on its own
   network without the internet: iroh's mDNS sends raw multicast, which iOS

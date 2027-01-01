@@ -2,6 +2,14 @@
 
 OwnPlayer is a single Rust binary: an axum server with a JSON API, the React SPA embedded at build time, and a single password gate in front of both. Audio files live in S3; episode metadata, chapters, and per-episode playback state live in Postgres. A one-shot `index` subcommand walks the bucket and idempotently populates Postgres. This document is a map for new contributors; for runbook-style usage, see the README.
 
+## Environment
+
+OwnPlayer is tailored to self-hosting. Its storage, which so far means an S3-compatible store, might not always be online and might be cold, and there might be no public endpoint for the storage or the server. A change should hold up under all three.
+
+- **Storage that is offline** — the server contacts S3 only when a request needs it, so it starts and keeps running without it. Browsing, favorites, the player session, and episode positions need Postgres alone. Episode audio, chapter summaries, and uploads (listing, playing, adding and deleting them, and saving a position in one) need the storage, and answer 502 when it cannot be reached. The desktop client and the iOS app download an episode whole before playing it, and the web UI downloads it alongside the stream and switches to that copy the next time it is paused; from the copy on the device, playback no longer depends on the storage. An index run that cannot list the bucket fails, and one that cannot fetch every sidecar or finds no station skips the soft-delete, so storage that is away does not empty the catalog.
+- **Storage that is cold** — hard drives that spin down can take a while to answer the first request. The S3 client waits up to 60s for data and makes up to 3 attempts; the exception is the check that an upload exists before its position is saved, which gives up after 5s. The indexer fetches one sidecar at a time, which suits hard drives. Archive classes whose objects must be restored before they can be read (S3 Glacier Flexible Retrieval, for one) are not supported: nothing asks for a restore.
+- **No public endpoint** — clients never need to reach the storage: audio and uploads go through the server. Only the presigned `audio_url` points at `S3_ENDPOINT` itself, so it is of use only to a client that can reach that address, and no client here uses it. The server needs no public address either: the apps can reach it over [P2P](#p2p-alpha).
+
 ## Stack
 
 - **Backend**: Rust 2024, axum, sqlx (Postgres, runtime-checked queries), aws-sdk-s3, clap. Chapter info comes from per-episode `.metadata.json` sidecar objects in S3 (no ffprobe / ffmpeg).
@@ -15,11 +23,11 @@ OwnPlayer is a single Rust binary: an axum server with a JSON API, the React SPA
 
 The backend is the crate `crates/ownplayer-server`, with one module per concern (the paths below are from there unless they say otherwise); the frontend is a separate Vite app that release builds embed into the binary. A second workspace crate, `crates/ownplayer-core`, holds what the server and its clients share, the API version and the iroh transport, and nothing only one of them needs; `crates/ownplayer-desktop` and the `crates/ownplayer-desktop-*` under it are the desktop client for macOS, Windows and Linux ([desktop.md](desktop.md)), a client of the JSON API like any other.
 
-- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `UPLOADS_S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
+- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres, builds the S3 client (which contacts nothing yet), and dispatches to `server`, `index` or `p2p-keygen`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `UPLOADS_S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`, `P2P_*`).
 - **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
 - **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated and single-page listing, whole-object fetch, error-code helper.
 - **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
-- **P2P (experimental)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are in the workspace crate `crates/ownplayer-core`.
+- **P2P (alpha)** — the iroh endpoint and the listener that hands its streams to the same router; the transport itself, and the app's side of it, are in the workspace crate `crates/ownplayer-core`.
 - **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
 - **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
 - **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
@@ -46,7 +54,7 @@ The auth token is a deterministic HMAC-SHA256 value keyed by the shared site pas
 
 For standalone native, mobile, desktop, or CLI clients the JSON API is sufficient without CORS: authenticate with `/api/v1/auth/login`, send the bearer token, use the browse/detail/player endpoints for metadata and playback state, and either the proxied audio stream or the presigned audio URL for media.
 
-### P2P (experimental)
+### P2P (alpha)
 
 `ownplayer server --p2p` makes the server reachable by an iroh endpoint ID as well as by its HTTP address, so a client needs no public URL for it. It is off by default, and only the apps use it (the desktop client in `crates/ownplayer-desktop`, the iOS app in `../ownplayer-ios`); the web UI is served over HTTP as before.
 

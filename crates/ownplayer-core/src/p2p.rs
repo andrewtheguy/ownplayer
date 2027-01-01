@@ -1,4 +1,4 @@
-//! The iroh transport between `ownplayer server` and the apps (experimental).
+//! The iroh transport between `ownplayer server` and the apps (alpha).
 //!
 //! The server is addressed by its endpoint ID and needs no public address.
 //! One connection carries any number of bi-directional streams, and each

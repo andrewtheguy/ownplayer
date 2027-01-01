@@ -40,7 +40,7 @@ export component LoginScreen inherits Rectangle {
                 accessible-label: "Connection";
                 choices: [
                     { id: "LoginModeUrl", text: "API URL" },
-                    { id: "LoginModeP2P", text: "P2P (experimental)" },
+                    { id: "LoginModeP2P", text: "P2P (alpha)" },
                 ];
                 current: State.login.p2p ? 1 : 0;
                 enabled: !State.login.busy;

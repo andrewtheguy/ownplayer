@@ -57,13 +57,13 @@ pub struct ServerArgs {
     pub db: DbArgs,
 }
 
-/// Experimental: also serve over iroh, where the server is reached by its
+/// Alpha: also serve over iroh, where the server is reached by its
 /// endpoint ID and needs no public address. Off unless `--p2p` is given; the
 /// other settings are only read then. Clients sign in with the site password
 /// as they do over a URL.
 #[derive(Args)]
 pub struct P2pArgs {
-    /// Also serve over iroh (experimental)
+    /// Also serve over iroh (alpha)
     #[arg(long = "p2p", env = "P2P_ENABLED")]
     pub enabled: bool,
 
